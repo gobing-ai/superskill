@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+## [0.3.49] - 2026-11-29
+
+### Changed
+
+- Raise the workspace `@gobing-ai/ts-*` catalog from 0.8.7 to 0.8.8 (da762b1)
+  <!-- src: package.json:12 · confidence: HIGH -->
+- Refine H22 and task 0165 after upstream 1447 landed, unblocking MCP tool registration and confirming only AC4 still needs a live MCP-enabled serve (365ae2a)
+  <!-- src: docs/tasks/0165_register-cc-cli-mcp-tools-via-plugins-cc-mcp-tools-yaml.md:24 · confidence: HIGH -->
+
 ## [0.3.48] - 2026-11-27
 
 ### Added
