@@ -1304,3 +1304,45 @@ describe('H21 evidence policy — cite it or verify it', () => {
         expect(extractTurnToolNames(jsonl)).toEqual([]);
     });
 });
+
+// Failure list (written before the fix), from a spur session where a true, repo-local version
+// fact blocked the stop:
+//   F1 "ts-db shipped as 0.8.9 (`package.json`)" — a version read from a named local file is
+//      not an external claim; the backticked path in the same sentence is its source.
+//   F2 the exemption must stay sentence-local: a path elsewhere in the reply never excuses an
+//      uncited version in another sentence.
+//   F3 a backticked URL or hostname is not a local file and grants no exemption.
+//   F4 "the gate exits 1" / "exited with code 2" are pasted exit evidence like "exit 1".
+//   F5 "exits" with no number is not evidence.
+describe('version facts sourced from a named local file (F1–F3)', () => {
+    it('F1: a version in the same sentence as a backticked local path is not an external claim', () => {
+        expect(requiresExternalVerification('ts-db shipped as 0.8.9 (`package.json`), not 0.9.0.')).toBe(false);
+        expect(requiresExternalVerification('`apps/cli/package.json` pins v2.1 of the parser.')).toBe(false);
+        expect(
+            verifyAntiHallucinationProtocol('On 1483, ts-db shipped as 0.8.9 (`package.json`); same contract.').ok,
+        ).toBe(true);
+    });
+
+    it('F2: a path in another sentence does not excuse an uncited version', () => {
+        const text = 'I edited `progress.ts` to print jobs. Separately, ts-db shipped as 0.8.9 last week.';
+        expect(requiresExternalVerification(text)).toBe(true);
+        expect(verifyAntiHallucinationProtocol(text).ok).toBe(false);
+    });
+
+    it('F3: a backticked URL or hostname grants no exemption', () => {
+        expect(requiresExternalVerification('`example.com` ships 1.2.3 now.')).toBe(true);
+        expect(requiresExternalVerification('see `https://x.dev/notes` for 1.2.3')).toBe(true);
+    });
+});
+
+describe('exit evidence in prose form (F4–F5)', () => {
+    it('F4: credits "exits N" and "exited with code N"', () => {
+        expect(hasSourceCitations('so the gate exits 1')).toBe(true);
+        expect(hasSourceCitations('the command exited with code 2')).toBe(true);
+        expect(hasSourceCitations('bun test exits with 0')).toBe(true);
+    });
+
+    it('F5: a bare "exits" without a number is not evidence', () => {
+        expect(hasSourceCitations('the loop exits early when done')).toBe(false);
+    });
+});

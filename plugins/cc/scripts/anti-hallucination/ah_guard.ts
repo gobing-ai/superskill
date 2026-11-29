@@ -52,8 +52,8 @@ const SOURCE_PATTERNS = [
     // TLD denylist only — never include real source extensions (ts/js/py/go/rs/sh/pl/…).
     /\b[a-zA-Z][a-zA-Z0-9_-]*\.(?!(?:com|org|net|edu|gov|mil|io|dev|app|ai|co|info|biz|local|me|us|uk|cn|jp|de|fr|xyz|test|cloud|tech|site|online|store|shop|blog|tv|cc|pro|name|to|ly|gg|fm|au|ca|br|ru|kr|tw|hk|sg|nz|za|mx|es|it|nl|se|no|fi|ch|at|be|ie|pt|cz|ro|hu|tr|il|sa|ae|th|vn|ph|my|pk|bd|ng|eg|ar|cl|pe):)[a-zA-Z0-9]+:\d+(?:-\d+)?/,
     // (0079) explicit exit-code line, e.g. "exit 0", "exit code 1" — evidence a command ran.
-    /\bexit\s+code\s+\d+/i,
-    /\bexit\s+\d+/i,
+    // Prose forms count too ("the gate exits 1", "exited with code 2"); a bare "exits" does not.
+    /\bexit(?:s|ed)?\s+(?:with\s+)?(?:code:?\s*)?\d+\b/i,
     // (0079) pasted test-result line, e.g. "1626 pass / 0 fail" or "3 passed and 0 failed".
     /\b\d+\s+pass(?:ed)?\s+(?:\/|and)\s+\d+\s+fail(?:ed)?\b/i,
 ];
@@ -492,16 +492,35 @@ export function hasRedFlags(text: string): string[] {
 // (0077 R1: bare vocabulary must not trigger; these shapes assert a fact about the
 // external world that a reader could act on.)
 const STRONG_CLAIM_PATTERNS = [
-    // Version references need a cue so metrics/percentages (94.87%, 100.00), ratios,
-    // durations (1.5s) and file:line refs do NOT read as versions. (0079)
-    /\bv\d+(?:\.\d+)+\b/i, // v-prefixed: v2, v2.0, v1.2.3
-    /\b(?:version|release|semver)\s+v?\d+\.\d+/i, // worded: "version 2.0", "release 1.4"
-    /(?<![\d.])\d+\.\d+\.\d+(?![\d.])(?!\s*%)/, // 3-part semver (d.d.d), not part of a longer number, not a %
     /https?:\/\//, // URLs mentioned
     /recent\s+(?:change|update|release)/i,
     /\baccording to\b/i,
     /\bdocumentation\s+(?:says|states|shows|confirms)\b/i,
 ];
+
+// Version references need a cue so metrics/percentages (94.87%, 100.00), ratios,
+// durations (1.5s) and file:line refs do NOT read as versions. (0079)
+const VERSION_CLAIM_PATTERNS = [
+    /\bv\d+(?:\.\d+)+\b/i, // v-prefixed: v2, v2.0, v1.2.3
+    /\b(?:version|release|semver)\s+v?\d+\.\d+/i, // worded: "version 2.0", "release 1.4"
+    /(?<![\d.])\d+\.\d+\.\d+(?![\d.])(?!\s*%)/, // 3-part semver (d.d.d), not part of a longer number, not a %
+];
+
+// A backticked local file path (`package.json`, `apps/cli/src/x.ts`) names where a version was read.
+// It only exempts a version in the SAME sentence; a URL or a TLD-ending host is not a local file.
+const LOCAL_PATH_PATTERN =
+    /`(?![^`]*:\/\/)[^`\s]*[\w-]\.(?!(?:com|org|net|io|dev|app|ai|co|xyz|cloud|local)`)[a-zA-Z][\w]*`/;
+
+/** Sentence split shared by the per-sentence claim checks (see 0147 F2 on filename dots). */
+function splitSentences(text: string): string[] {
+    return text.split(/(?<=[.!?])(?:\s+|(?=[A-Z]))|\n+/);
+}
+
+function hasUnsourcedVersionClaim(text: string): boolean {
+    return splitSentences(text).some(
+        (sentence) => VERSION_CLAIM_PATTERNS.some((p) => p.test(sentence)) && !LOCAL_PATH_PATTERN.test(sentence),
+    );
+}
 
 // External-artifact vocabulary — too common in ordinary implementation talk
 // ("added a helper function", "refactored the method") to trigger alone.
@@ -540,8 +559,7 @@ function hasWeakExternalClaim(text: string): boolean {
     // filename dot (`readme.md`, `lodash.js`, `service.ts`) severed the weak keyword from its
     // coupler and the claim was allowed. A new sentence after a dot starts with a capital;
     // `local.The helper …` still splits, `readme.md` (one sentence) does not.
-    const sentences = text.split(/(?<=[.!?])(?:\s+|(?=[A-Z]))|\n+/);
-    return sentences.some(
+    return splitSentences(text).some(
         (sentence) =>
             WEAK_KEYWORD_PATTERN.test(sentence) &&
             (CLAIM_COUPLER_PATTERN.test(sentence) ||
@@ -556,6 +574,7 @@ export function requiresExternalVerification(text: string): boolean {
     for (const pattern of STRONG_CLAIM_PATTERNS) {
         if (pattern.test(text)) return true;
     }
+    if (hasUnsourcedVersionClaim(text)) return true;
 
     // Weak vocabulary needs an assertion-shaped coupler in the same sentence — either a capability
     // claim ("the API returns…") or a lifecycle claim ("the endpoint was deprecated"). Either half
