@@ -6,7 +6,8 @@ status: backlog
 priority: P2
 tags: []
 created_at: "2026-11-24T05:37:31.760Z"
-updated_at: "2026-11-27T23:39:47.614Z"
+updated_at: "2026-11-29T08:11:22.238Z"
+confidence: MEDIUM
 ---
 
 # H22: MCP tool registration (plugins/cc/mcp-tools.yaml)
@@ -22,7 +23,7 @@ Expose the bundled cc plugin's CLI capabilities to MCP hosts as `cc_*` tools thr
   - The narrow `<noun> validate` stream fix: a valid result goes to stdout, an invalid one to stderr. Without it every passing validate tool fails under 1447's `JSON.parse(stdout)`.
   - `plugins/cc/tests/mcp-tools.test.ts`: static contract assertions plus argv execution against the source CLI.
   - The `docs/04_DESIGN.md` surface subsection.
-  - The live E2E against `spur` ≥ 0.4.49 (1447 landed).
+  - The live E2E against `spur@0.4.49` or newer (1447 landed).
 - **Out:**
   - Exposing `doctor`.
   - Any other CLI behavior change (exit codes, `--json` on `install`).
@@ -78,7 +79,7 @@ Feature: MCP tool registration (plugins/cc/mcp-tools.yaml)
 
 ## Notes
 
-- 2026-11-27 refine: upstream 1447 is `done` and installed `spur` 0.4.49 ships the loader, so implementation is unblocked. A probe found that a passing `validate --json` writes its JSON to stderr with empty stdout (task 0165 correction 11). The narrow stream fix is now in scope, because without it the five validate tools cannot work. The serve command is `spur self serve`, and MCP is disabled by default.
+- 2026-11-27 refine: upstream 1447 is `done` and installed `spur@0.4.49` ships the loader, so implementation is unblocked. A probe found that a passing `validate --json` writes its JSON to stderr with empty stdout (task 0165 correction 11). The narrow stream fix is now in scope, because without it the five validate tools cannot work. The serve command is `spur self serve`, and MCP is disabled by default.
 
 ## History
 
