@@ -34,6 +34,38 @@ import {
 import { getEnvVar, setEnvVar } from '../lib/env';
 import { isGlobalSilent, setGlobalSilent } from '../logger';
 
+/**
+ * Guard-owned stderr output recorded by a spy on the shared `process.stderr`.
+ *
+ * WHY not `expect(spy).not.toHaveBeenCalled()`: `process.stderr` is process-global and every test
+ * file shares one process, so an unrelated write landing inside the spy window failed these tests
+ * while the guard stayed silent (CI-only, run 46323978567). Filtering to the guard's own output —
+ * the feedback tag, `UNVERIFIED:`, or a JSON `decision` field — keeps the regression the assertion
+ * exists for (the block reason surfaced on stderr instead of stdout) and ignores foreign output.
+ * KNOWN RESIDUAL: guard text that carries none of those tokens is not attributed to the guard.
+ */
+function guardStderrWrites(spy: { mock: { calls: unknown[][] } }): string[] {
+    return spy.mock.calls
+        .map((call) => String(call[0]))
+        .filter(
+            (text) => text.includes(HOOK_FEEDBACK_TAG) || text.includes('UNVERIFIED:') || text.includes('"decision"'),
+        );
+}
+
+describe('guardStderrWrites (foreign-process-output guard)', () => {
+    it('ignores output another suite wrote to the shared stderr', () => {
+        const spy = { mock: { calls: [['error: unrelated suite failed\n']] } };
+        // The shape CI hit: the spy has a call, so `expect(spy).not.toHaveBeenCalled()` fails here.
+        expect(spy.mock.calls.length).toBe(1);
+        expect(guardStderrWrites(spy)).toEqual([]);
+    });
+
+    it('attributes a block reason written to stderr', () => {
+        const spy = { mock: { calls: [[`${HOOK_FEEDBACK_TAG} UNVERIFIED: some claim`]] } };
+        expect(guardStderrWrites(spy)).toEqual([`${HOOK_FEEDBACK_TAG} UNVERIFIED: some claim`]);
+    });
+});
+
 describe('extractLastAssistantMessage', () => {
     it('extracts the last assistant message from plain string content', () => {
         const result = extractLastAssistantMessage({
@@ -1263,7 +1295,7 @@ describe('H21 evidence policy — cite it or verify it', () => {
         );
         expect(resolvedDir.turnTools).toEqual([]);
         expect(resolvedDir.content).toBe('cited src/a.ts:3');
-        expect(stderrSpy).not.toHaveBeenCalled();
+        expect(guardStderrWrites(stderrSpy)).toEqual([]);
         stderrSpy.mockRestore();
     });
 
@@ -1282,7 +1314,7 @@ describe('H21 evidence policy — cite it or verify it', () => {
         expect(runStopGuard(undefined, JSON.stringify({ stop_hook_active: true })).output).toBe('{}');
         expect(runStopGuard(undefined, 'not json').output).toBe('{}');
         expect(runStopGuard(undefined, '').output).toBe('{}');
-        expect(stderrSpy).not.toHaveBeenCalled();
+        expect(guardStderrWrites(stderrSpy)).toEqual([]);
         stderrSpy.mockRestore();
     });
 
