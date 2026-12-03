@@ -9,11 +9,11 @@
             "packages/*"
         ],
         "catalog": {
-            "@gobing-ai/ts-ai-runner": "0.8.8",
-            "@gobing-ai/ts-db": "0.8.8",
-            "@gobing-ai/ts-runtime": "0.8.8",
-            "@gobing-ai/ts-utils": "0.8.8",
-            "@gobing-ai/ts-infra": "^0.8.8"
+            "@gobing-ai/ts-ai-runner": "0.9.0",
+            "@gobing-ai/ts-db": "0.9.0",
+            "@gobing-ai/ts-runtime": "0.9.0",
+            "@gobing-ai/ts-utils": "0.9.0",
+            "@gobing-ai/ts-infra": "^0.9.0"
         }
     },
     "scripts": {
