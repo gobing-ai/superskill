@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { parse } from 'yaml';
 import { z } from 'zod';
 import { assertSafePathSegment } from '../content/identity';
@@ -133,7 +133,9 @@ export class EvalCaseError extends Error {
  *
  * Resolution order:
  * 1. Explicit `opts.path` (highest priority)
- * 2. `skills/<name>/eval/cases.yaml` relative to CWD
+ * 2. Beside `opts.contentPath`: `eval/cases.yaml` for a `SKILL.md`, else `eval/<stem>.cases.yaml`
+ *    (so an `AGENTS.md` or an agent file can carry its own cases)
+ * 3. `skills/<name>/eval/cases.yaml` relative to CWD
  *
  * @returns The absolute path, or null when the file does not exist.
  */
@@ -144,7 +146,15 @@ function resolveEvalCasesPath(name: string, opts?: LoadEvalCasesOptions): string
         return opts.path;
     }
 
-    // 2. Co-located with skill: skills/<name>/eval/cases.yaml
+    // 2. Beside the evaluated content file.
+    if (opts?.contentPath) {
+        const file = basename(opts.contentPath);
+        const casesFile = file === 'SKILL.md' ? 'cases.yaml' : `${file.replace(/\.[^.]+$/, '')}.cases.yaml`;
+        const beside = join(dirname(opts.contentPath), 'eval', casesFile);
+        if (existsSync(beside)) return beside;
+    }
+
+    // 3. Co-located with skill: skills/<name>/eval/cases.yaml
     assertSafePathSegment(name, 'eval cases skill name');
     const coLocated = join(process.cwd(), 'skills', name, 'eval', 'cases.yaml');
     if (existsSync(coLocated)) return coLocated;
@@ -158,6 +168,8 @@ function resolveEvalCasesPath(name: string, opts?: LoadEvalCasesOptions): string
 export interface LoadEvalCasesOptions {
     /** Explicit path to a cases.yaml file (e.g. from a flag). */
     path?: string;
+    /** Path of the content being evaluated; enables the co-located `eval/` lookup. */
+    contentPath?: string;
 }
 
 // ── Loader ───────────────────────────────────────────────────────────────────

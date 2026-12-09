@@ -111,6 +111,7 @@ export async function agentEvolve(opts: {
     rollback?: string;
     confirm?: boolean;
     evalGate?: boolean;
+    prune?: boolean;
 }): Promise<number | undefined> {
     const target = resolveTarget(opts);
     await evolve('agent', opts.name, {
@@ -127,6 +128,7 @@ export async function agentEvolve(opts: {
         rollback: opts.rollback,
         confirm: opts.confirm,
         evalGate: opts.evalGate,
+        prune: opts.prune,
     });
     return undefined;
 }
@@ -192,6 +194,7 @@ export async function handleAgentEvolve(opts: {
     rollback?: string;
     confirm?: boolean;
     evalGate?: boolean;
+    prune?: boolean;
 }): Promise<void> {
     await runOperation(() => agentEvolve(opts));
 }
@@ -272,6 +275,7 @@ export function registerAgent(program: Command): void {
                 history?: boolean;
                 rollback?: string;
                 evalGate?: boolean;
+                prune?: boolean;
                 confirm?: boolean;
             },
         ) => {

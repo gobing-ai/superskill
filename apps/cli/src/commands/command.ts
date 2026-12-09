@@ -112,6 +112,7 @@ export async function commandEvolve(opts: {
     rollback?: string;
     confirm?: boolean;
     evalGate?: boolean;
+    prune?: boolean;
 }): Promise<number | undefined> {
     const target = resolveTarget(opts);
     await evolve('command', opts.name, {
@@ -128,6 +129,7 @@ export async function commandEvolve(opts: {
         rollback: opts.rollback,
         confirm: opts.confirm,
         evalGate: opts.evalGate,
+        prune: opts.prune,
     });
     return undefined;
 }
@@ -179,6 +181,7 @@ export async function handleCommandEvolve(opts: {
     rollback?: string;
     confirm?: boolean;
     evalGate?: boolean;
+    prune?: boolean;
 }): Promise<void> {
     await runOperation(() => commandEvolve(opts));
 }
@@ -270,6 +273,7 @@ export function registerCommand(program: Command): void {
                 rollback?: string;
                 confirm?: boolean;
                 evalGate?: boolean;
+                prune?: boolean;
             },
         ) => {
             await handleCommandEvolve({ name, ...opts });

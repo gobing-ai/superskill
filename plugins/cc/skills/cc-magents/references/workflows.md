@@ -153,6 +153,13 @@ empirical verification when it was omitted or run with replayed fixtures. Retain
 record of a rejected score-gated proposal; an independently authorized semantic
 refinement must be reported as such, not as a successful evolve acceptance.
 
+Shrinking a config: treat each `enforceable_as=<lint|type|hook>` conciseness finding
+from `evaluate` as a missing check. Add the check, confirm it fails on a real violation,
+then delete the line. Prose that no tool enforces (safety and policy guardrails
+included) stays unless an ablation proves it inert: `evolve --accept <id> --eval-gate
+--prune` accepts a strictly smaller candidate only when replayed behavior is not worse,
+and fails closed without eval cases.
+
 ## Installation and adaptation
 
 There is no `magent adapt` CLI operation. For a requested platform conversion,

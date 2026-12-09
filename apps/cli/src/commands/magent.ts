@@ -112,6 +112,7 @@ export async function magentEvolve(opts: {
     rollback?: string;
     confirm?: boolean;
     evalGate?: boolean;
+    prune?: boolean;
 }): Promise<number | undefined> {
     const target = resolveTarget(opts);
     await evolve('magent', opts.name, {
@@ -128,6 +129,7 @@ export async function magentEvolve(opts: {
         rollback: opts.rollback,
         confirm: opts.confirm,
         evalGate: opts.evalGate,
+        prune: opts.prune,
     });
     return undefined;
 }
@@ -179,6 +181,7 @@ export async function handleMagentEvolve(opts: {
     rollback?: string;
     confirm?: boolean;
     evalGate?: boolean;
+    prune?: boolean;
 }): Promise<void> {
     await runOperation(() => magentEvolve(opts));
 }
@@ -271,6 +274,7 @@ export function registerMagent(program: Command): void {
                 rollback?: string;
                 confirm?: boolean;
                 evalGate?: boolean;
+                prune?: boolean;
             },
         ) => {
             await handleMagentEvolve({ name, ...opts });

@@ -786,6 +786,106 @@ cases:
         expect(rows.some((row) => row.dimensions.empirical)).toBe(false);
     });
 
+    async function insertPruneProposal(pid: string, current: string, proposed: string): Promise<void> {
+        await new ProposalDao(adapter).insertProposal({
+            content_type: 'skill',
+            content_name: 'widget',
+            baseline_id: 1,
+            proposal_json: {
+                proposal_id: pid,
+                changes: [{ dimension: 'body', location: 'body', current, proposed, reason: 'ablate prose' }],
+            },
+        });
+    }
+
+    it('--prune accepts a smaller candidate whose behavior is not worse (non-inferiority)', async () => {
+        await seedHistory(adapter, [0.9, 0.5]);
+        writeWidgetEvalCases();
+        const pid = 'skill-evolve-prune-pass-001';
+        await insertPruneProposal(pid, 'Body content here for the widget skill.', 'Body content here.');
+
+        const r = await evolve('skill', 'widget', {
+            adapter,
+            acceptId: pid,
+            prune: true,
+            evalGate: true,
+            replayBackend: new ContentSensitiveReplayBackend('Body content here'),
+        });
+
+        expect(r.rejected).toBeUndefined();
+        expect(readFileSync(join(dir, 'widget.md'), 'utf-8')).not.toContain('for the widget skill');
+    });
+
+    it('--prune rejects a candidate that is not smaller than the baseline', async () => {
+        await seedHistory(adapter, [0.9, 0.5]);
+        writeWidgetEvalCases();
+        const before = readFileSync(join(dir, 'widget.md'), 'utf-8');
+        const pid = 'skill-evolve-prune-grow-001';
+        await insertPruneProposal(pid, 'Body content here', 'Body content here and some more prose');
+
+        const r = await evolve('skill', 'widget', {
+            adapter,
+            acceptId: pid,
+            prune: true,
+            evalGate: true,
+            replayBackend: new ContentSensitiveReplayBackend('Body content here'),
+        });
+
+        expect(r.rejected).toBe(true);
+        expect(r.rejectionReason).toContain('Prune gate failed');
+        expect(readFileSync(join(dir, 'widget.md'), 'utf-8')).toBe(before);
+    });
+
+    it('--prune rejects a smaller candidate that regresses behavior', async () => {
+        await seedHistory(adapter, [0.9, 0.5]);
+        writeWidgetEvalCases();
+        const before = readFileSync(join(dir, 'widget.md'), 'utf-8');
+        const pid = 'skill-evolve-prune-regress-001';
+        await insertPruneProposal(pid, 'Body content here for the widget skill.', 'Body content here.');
+
+        const r = await evolve('skill', 'widget', {
+            adapter,
+            acceptId: pid,
+            prune: true,
+            evalGate: true,
+            replayBackend: new ContentSensitiveReplayBackend('for the widget skill'),
+        });
+
+        expect(r.rejected).toBe(true);
+        expect(r.rejectionReason).toContain('Empirical gate failed');
+        expect(readFileSync(join(dir, 'widget.md'), 'utf-8')).toBe(before);
+    });
+
+    it('--prune fails closed without behavior evidence (no --eval-gate)', async () => {
+        await seedHistory(adapter, [0.9, 0.5]);
+        const before = readFileSync(join(dir, 'widget.md'), 'utf-8');
+        const pid = 'skill-evolve-prune-noevidence-001';
+        await insertPruneProposal(pid, 'Body content here for the widget skill.', 'Body content here.');
+
+        const r = await evolve('skill', 'widget', { adapter, acceptId: pid, prune: true });
+
+        expect(r.rejected).toBe(true);
+        expect(r.rejectionReason).toContain('Prune gate failed');
+        expect(readFileSync(join(dir, 'widget.md'), 'utf-8')).toBe(before);
+    });
+
+    it('--prune fails closed when --eval-gate finds no eval cases', async () => {
+        await seedHistory(adapter, [0.9, 0.5]);
+        const pid = 'skill-evolve-prune-nocases-001';
+        await insertPruneProposal(pid, 'Body content here for the widget skill.', 'Body content here.');
+
+        const r = await evolve('skill', 'widget', {
+            adapter,
+            acceptId: pid,
+            prune: true,
+            evalGate: true,
+            replayBackend: new ContentSensitiveReplayBackend('Body content here'),
+        });
+
+        expect(r.rejected).toBe(true);
+        expect(r.rejectionReason).toContain('Prune gate failed');
+    });
+
     it('--eval-gate rolls back when the replay runner throws (F5, task 0127 AC7)', async () => {
         await seedHistory(adapter, [0.9, 0.5]);
         writeWidgetEvalCases();
@@ -1354,6 +1454,51 @@ describe('evolve — magent type, frontmatter-less (0054)', () => {
         expect(props[0]?.status).toBe('draft');
     });
 
+    it('--prune --eval-gate accepts a non-inferior shrink of AGENTS.md using co-located eval/AGENTS.cases.yaml', async () => {
+        await seedMagentHistory(adapter, [0.9, 0.5]);
+        writeFileSync(
+            join(dir, 'AGENTS.md'),
+            '# AGENTS.md\n\nGuidance for coding agents in this repo.\n\nUse 4 spaces and single quotes.\n',
+        );
+        mkdirSync(join(dir, 'eval'), { recursive: true });
+        writeFileSync(
+            join(dir, 'eval', 'AGENTS.cases.yaml'),
+            'version: 1\ncases:\n  - id: h1\n    split: holdout\n    prompt: "marker"\n    reference_kind: exact\n    reference: "PASS"\n',
+        );
+        const pid = 'magent-evolve-prune-001';
+        await new ProposalDao(adapter).insertProposal({
+            content_type: 'magent',
+            content_name: 'AGENTS',
+            baseline_id: 1,
+            proposal_json: {
+                proposal_id: pid,
+                changes: [
+                    {
+                        dimension: 'conciseness',
+                        location: 'body',
+                        current: '\n\nUse 4 spaces and single quotes.',
+                        proposed: '',
+                        reason: 'restates biome.json',
+                    },
+                ],
+            },
+        });
+        const backend: ReplayBackend = {
+            run: async (system: string) => (system.includes('Guidance for coding agents') ? 'PASS' : 'FAIL'),
+        };
+
+        const r = await evolve('magent', 'AGENTS', {
+            adapter,
+            acceptId: pid,
+            prune: true,
+            evalGate: true,
+            replayBackend: backend,
+        });
+
+        expect(r.rejected).toBeUndefined();
+        expect(readFileSync(join(dir, 'AGENTS.md'), 'utf-8')).not.toContain('single quotes');
+    });
+
     it('--analyze prints summary for a frontmatter-less magent without crashing (M1/M4)', async () => {
         await seedMagentHistory(adapter, [0.9, 0.5]);
         const writes: string[] = [];
@@ -1824,6 +1969,8 @@ describe('evolve — empirical gate default-path invariance', () => {
     beforeEach(async () => {
         originalCwd = cwd();
         dir = mkdtempSync(join(tmpdir(), 'evolve-empirical-'));
+        // A cwd-local .superskill/ pins the data root here; without it proposals land in ~/.superskill.
+        mkdirSync(join(dir, '.superskill'), { recursive: true });
         chdir(dir);
         adapter = await createDbAdapter({ driver: 'bun-sqlite', url: ':memory:' });
         await adapter.exec(evaluations.createTableSql);

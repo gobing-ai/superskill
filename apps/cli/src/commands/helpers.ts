@@ -46,6 +46,10 @@ export function addEvolveOptions(cmd: Command): Command {
         .option('--ingest <file>', 'Agent-authored proposal JSON (ingest-in mode)')
         .option('--margin <n>', 'Δ-margin gate threshold for accept (default 0.05)', parseMargin, 0.05)
         .option('--eval-gate', 'Enable empirical behavior gate (requires skills/<name>/eval/cases.yaml)')
+        .option(
+            '--prune',
+            'Ablation mode: accept a strictly smaller candidate whose eval-case behavior is not worse (requires --eval-gate)',
+        )
         .option('--analyze', 'Print analysis summary (trends, score, data sources) without writing a proposal')
         .option('--history', 'List applied proposal versions from the store')
         .option('--rollback <id>', 'Rollback to a prior version by proposal_id (requires --confirm)')

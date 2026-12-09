@@ -61,6 +61,12 @@ export interface EvolveOptions {
     confirm?: boolean;
     /** Enable the empirical behavior gate (requires skills/<name>/eval/cases.yaml). */
     evalGate?: boolean;
+    /**
+     * Prune (ablation) mode: accept a strictly smaller candidate whose replayed behavior is not
+     * worse than baseline. Replaces the heuristic Δ-margin gate, because form heuristics reward
+     * length and would veto every deletion. Requires `evalGate` + eval cases; fails closed otherwise.
+     */
+    prune?: boolean;
     /** Internal test seam for deterministic empirical-gate replay without model calls. */
     replayBackend?: ReplayBackend;
     /** Internal test seam for deterministic rubric judging without model calls. */
@@ -407,6 +413,8 @@ interface GateInput {
     baselineAnchorHash?: string;
     /** Skeptic persona verdict (optional — absent ⇒ treated as ok). */
     skeptic?: SkepticVerdict;
+    /** Prune mode: non-inferiority + strictly-smaller acceptance instead of strict improvement. */
+    prune?: boolean;
     /** Empirical behavior gate context (optional — absent ⇒ empirical gate skipped). */
     evalGate?: {
         name: string;
@@ -424,7 +432,7 @@ interface GateInput {
 /** Outcome of the double-loop gate: ok, plus the failed gate name + reason when ok=false. */
 interface GateResult {
     ok: boolean;
-    failedGate?: 'deterministic' | 'delta-margin' | 'empirical' | 'anchor' | 'skeptic';
+    failedGate?: 'deterministic' | 'delta-margin' | 'prune' | 'empirical' | 'anchor' | 'skeptic';
     reason?: string;
     /** Empirical scores persisted when the empirical gate ran and passed. */
     empirical?: { hard: number; holdout_n: number; train_n: number; noise_floor?: number; rubric_delta?: number };
@@ -451,9 +459,29 @@ async function runGate(input: GateInput): Promise<GateResult> {
         };
     }
 
-    // 2. Δ-margin gate (R2): the post-aggregate must exceed baseline by at least the margin.
+    // 2a. Prune gate: deletion is judged by behavior, never by form heuristics. Without replayable
+    // evidence there is no way to show the deleted text was dead weight, so fail closed.
+    if (input.prune) {
+        const pruneFail = (why: string): GateResult => ({
+            ok: false,
+            failedGate: 'prune',
+            reason: `Prune gate failed: ${why}`,
+        });
+        if (!input.evalGate) return pruneFail('prune requires --eval-gate (behavior evidence).');
+        const cases = loadEvalCases(input.evalGate.name, { contentPath: input.resolvedPath });
+        if (!cases?.cases.some((c) => c.split === 'holdout')) {
+            return pruneFail(`no holdout eval cases for '${input.evalGate.name}'.`);
+        }
+        const baseBytes = Buffer.byteLength(input.evalGate.baselineSkillText);
+        const candBytes = Buffer.byteLength(input.evalGate.candidateSkillText);
+        if (candBytes >= baseBytes) {
+            return pruneFail(`candidate (${candBytes} bytes) is not smaller than baseline (${baseBytes} bytes).`);
+        }
+    }
+
+    // 2b. Δ-margin gate (R2): the post-aggregate must exceed baseline by at least the margin.
     const delta = input.postScore - input.baselineScore;
-    if (!input.skipDeltaGate && delta < input.margin) {
+    if (!input.skipDeltaGate && !input.prune && delta < input.margin) {
         return {
             ok: false,
             failedGate: 'delta-margin',
@@ -465,7 +493,7 @@ async function runGate(input: GateInput): Promise<GateResult> {
         | { hard: number; holdout_n: number; train_n: number; noise_floor?: number; rubric_delta?: number }
         | undefined;
     if (input.evalGate) {
-        const cases = loadEvalCases(input.evalGate.name);
+        const cases = loadEvalCases(input.evalGate.name, { contentPath: input.resolvedPath });
         if (cases) {
             const holdout = cases.cases.filter((c) => c.split === 'holdout');
             const rubricCases = holdout.filter((c) => c.reference_kind === 'rubric');
@@ -564,11 +592,16 @@ async function runGate(input: GateInput): Promise<GateResult> {
                 totalN > 0 ? (detCandScore * detN + (rubricCandScore / Math.max(rubricN, 1)) * rubricN) / totalN : 0;
             const rubricDelta = rubricN > 0 ? signedDeltaTotal / rubricN : undefined;
 
-            if (!(candHard > baseHard && candHard - baseHard >= input.evalGate.margin)) {
+            // Prune mode is non-inferiority: tolerate only judge noise (0 for deterministic cases).
+            const tolerance = rubricN > 0 ? maxNoiseFloor : 0;
+            const passes = input.prune
+                ? candHard + tolerance >= baseHard
+                : candHard > baseHard && candHard - baseHard >= input.evalGate.margin;
+            if (!passes) {
                 return {
                     ok: false,
                     failedGate: 'empirical',
-                    reason: `Empirical gate failed: candidate behavior ${candHard.toFixed(2)} ≤ baseline ${baseHard.toFixed(2)} (margin ${input.evalGate.margin.toFixed(2)}${rubricDelta !== undefined ? `, rubric_delta=${rubricDelta.toFixed(2)}, noise_floor=${maxNoiseFloor.toFixed(2)}` : ''}).`,
+                    reason: `Empirical gate failed: candidate behavior ${candHard.toFixed(2)} ${input.prune ? '<' : '≤'} baseline ${baseHard.toFixed(2)} (${input.prune ? `prune, tolerance ${tolerance.toFixed(2)}` : `margin ${input.evalGate.margin.toFixed(2)}`}${rubricDelta !== undefined ? `, rubric_delta=${rubricDelta.toFixed(2)}, noise_floor=${maxNoiseFloor.toFixed(2)}` : ''}).`,
                 };
             }
 
@@ -1201,6 +1234,7 @@ async function stepVerify(
             ingestedAnchorHash: gate.ingestedAnchorHash,
             baselineAnchorHash,
             skeptic: gate.skeptic,
+            prune: opts?.prune,
             evalGate: gate.evalGate,
         });
 

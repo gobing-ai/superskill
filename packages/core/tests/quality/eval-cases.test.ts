@@ -272,6 +272,20 @@ describe('loadEvalCases', () => {
         }
     });
 
+    it('resolves eval/<stem>.cases.yaml beside a non-skill content file', () => {
+        const base = join(TMP_DIR, 'beside-magent');
+        mkdirSync(join(base, 'eval'), { recursive: true });
+        writeFileSync(join(base, 'eval', 'AGENTS.cases.yaml'), validCasesYaml);
+        expect(loadEvalCases('AGENTS', { contentPath: join(base, 'AGENTS.md') })?.cases).toHaveLength(3);
+    });
+
+    it('resolves eval/cases.yaml beside a SKILL.md', () => {
+        const base = join(TMP_DIR, 'beside-skill', 'my-skill');
+        mkdirSync(join(base, 'eval'), { recursive: true });
+        writeFileSync(join(base, 'eval', 'cases.yaml'), validCasesYaml);
+        expect(loadEvalCases('my-skill', { contentPath: join(base, 'SKILL.md') })?.cases).toHaveLength(3);
+    });
+
     it('works with an explicit path option', () => {
         const explicitDir = join(TMP_DIR, 'explicit');
         mkdirSync(explicitDir, { recursive: true });
