@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { getEnvVar, setEnvVar } from '../../src/env';
 import {
     AcquisitionLimitError,
     cleanupTempDir,
@@ -572,33 +573,40 @@ describe('fetch.ts - GitHub Trees/Blob fast path and hardened git clone', () => 
     });
 
     it('cloneRepo falls back to SSH with BatchMode when gh is unavailable', async () => {
-        const gitCalls: Array<{ args: string[]; env: Record<string, string> }> = [];
-        let attempt = 0;
-        const mockExecGit = async (args: string[], env: Record<string, string>) => {
-            gitCalls.push({ args, env });
-            attempt++;
-            if (attempt === 1) throw new Error('Permission denied (publickey).');
-            const targetDir = args[args.length - 1];
-            if (targetDir) {
-                mkdirSync(targetDir, { recursive: true });
-                writeFileSync(join(targetDir, 'SKILL.md'), '# Test');
-            }
-            return { stdout: '', stderr: '' };
-        };
-        const mockExecGh = async () => {
-            throw new Error('gh: command not found');
-        };
+        // The default only applies when the caller has not set GIT_SSH_COMMAND (sandboxes/CI may).
+        const savedSsh = getEnvVar('GIT_SSH_COMMAND');
+        setEnvVar('GIT_SSH_COMMAND', undefined);
+        try {
+            const gitCalls: Array<{ args: string[]; env: Record<string, string> }> = [];
+            let attempt = 0;
+            const mockExecGit = async (args: string[], env: Record<string, string>) => {
+                gitCalls.push({ args, env });
+                attempt++;
+                if (attempt === 1) throw new Error('Permission denied (publickey).');
+                const targetDir = args[args.length - 1];
+                if (targetDir) {
+                    mkdirSync(targetDir, { recursive: true });
+                    writeFileSync(join(targetDir, 'SKILL.md'), '# Test');
+                }
+                return { stdout: '', stderr: '' };
+            };
+            const mockExecGh = async () => {
+                throw new Error('gh: command not found');
+            };
 
-        const dir = await cloneRepo('https://github.com/owner/private.git', undefined, {
-            execGit: mockExecGit,
-            execGh: mockExecGh,
-        });
+            const dir = await cloneRepo('https://github.com/owner/private.git', undefined, {
+                execGit: mockExecGit,
+                execGh: mockExecGh,
+            });
 
-        expect(existsSync(join(dir, 'SKILL.md'))).toBe(true);
-        expect(gitCalls).toHaveLength(2);
-        expect(gitCalls[1]?.args).toContain('git@github.com:owner/private.git');
-        expect(gitCalls[1]?.env.GIT_SSH_COMMAND).toBe('ssh -o BatchMode=yes');
-        await cleanupTempDir(dir);
+            expect(existsSync(join(dir, 'SKILL.md'))).toBe(true);
+            expect(gitCalls).toHaveLength(2);
+            expect(gitCalls[1]?.args).toContain('git@github.com:owner/private.git');
+            expect(gitCalls[1]?.env.GIT_SSH_COMMAND).toBe('ssh -o BatchMode=yes');
+            await cleanupTempDir(dir);
+        } finally {
+            setEnvVar('GIT_SSH_COMMAND', savedSsh);
+        }
     });
 
     it('cloneRepo does NOT attempt auth fallbacks on a non-auth failure (residual-proof)', async () => {
