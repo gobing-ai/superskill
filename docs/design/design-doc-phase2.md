@@ -190,6 +190,7 @@ Options:
   --json                Output machine-readable JSON (envelope-out with --propose-only)
   --margin <n>          Δ-margin gate threshold for accept (default 0.05)
   --eval-gate            Enable empirical behavior gate (requires skills/<name>/eval/cases.yaml)
+  --prune                Ablation mode: accept a strictly smaller, non-inferior candidate (requires --eval-gate)
 ```
 
 `--eval-gate` accepts exact/rule/rubric eval cases. Rubric cases are pairwise judged against candidate and baseline outputs, rejected when the signed delta is within the estimated judge noise floor, and fail loud when the model-call budget cap is exceeded.

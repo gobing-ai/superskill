@@ -258,6 +258,8 @@ their exit behavior.
 
 **Detail.** See task 0068. Components: `packages/core/src/quality/eval-cases.ts` (Zod schema + YAML loader), `packages/core/src/quality/replay.ts` (pure exact/rule scorers), `apps/cli/src/operations/replay-runner.ts` (mock + real ts-ai-runner backends), `apps/cli/src/operations/evolve.ts` (empirical gate stage in runGate, persistence). CLI flag: `--eval-gate` on `addEvolveOptions`.
 
+**Amendment (2026-12-09, prune mode).** Strict improvement cannot accept a deletion: form heuristics reward length (removing one sentence from a fixture costs Δ−0.30), and behavior-equal pruning never "strictly outperforms". `--prune` adds a non-inferiority mode borrowed from pstack `no-prose` ablation: accept a strictly smaller candidate whose replayed holdout behavior is ≥ baseline − tolerance (rubric noise floor; 0 for exact/rule). The Δ-margin gate is skipped in this mode, and the mode fails closed without `--eval-gate` + holdout cases, because a deletion without behavior evidence is unproven. Deterministic, anchor and skeptic gates still apply.
+
 ---
 
 ## ADR-019: Pairwise rubric judge for behavior gate (Phase 2, LLM-as-judge for open-ended cases)

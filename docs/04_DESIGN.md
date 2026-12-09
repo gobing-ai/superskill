@@ -92,6 +92,10 @@ superskill install <plugin> [--marketplace <locator>] [--targets <list>] [--no-g
 superskill update [name] [--check] [--json] [--targets <list>] [--marketplace <locator>] [--no-global]
 ```
 
+Every install prints `Always-on descriptions: <chars> chars across <n> entries (<k> user-invoked excluded)`
+when the plugin has model-invocable skills, agents or commands — the description text agents list on
+every turn. Entries with `disable-model-invocation: true` are excluded (`measureAlwaysOnDescriptions`).
+
 | Input | Shape and precedence |
 | ------- | ---------------------- |
 | `<plugin>` | Required plugin name — a **bare segment** (`assertSafePathSegment`); never a URL/path |
@@ -398,8 +402,19 @@ files, while an existing companion blocks an unforced scaffold before `SKILL.md`
 rejected. A saved evaluation result carries its exact `evaluationId`, which the evolve transaction
 uses as the proposal's `verify_id`.
 When `--eval-gate` is set and `skills/<name>/eval/cases.yaml` exists, the evolve accept path runs
-the empirical behavior gate after the form Δ-margin gate and before anchor/skeptic checks. The
-`cases.yaml` artifact shape is:
+the empirical behavior gate after the form Δ-margin gate and before anchor/skeptic checks.
+`--prune` switches the accept path to ablation (non-inferiority) mode: the candidate must be strictly
+smaller in bytes than the baseline, the form Δ-margin gate is skipped (form heuristics reward length),
+and the empirical gate accepts when candidate behavior ≥ baseline − tolerance (the rubric noise floor,
+or 0 for exact/rule cases). Without `--eval-gate` or without holdout cases it fails closed with
+`Prune gate failed`.
+
+`magent evaluate` reports each body line that restates a mechanically enforceable rule as a
+conciseness finding `L<n> enforceable_as=<lint|type|hook>: <line>` (fenced code ignored; the
+`--no-verify` guardrail is never flagged). Each costs 5% of the conciseness score, capped at 30%. The
+finding format is the handoff for a harness (e.g. spur) to turn the line into a rule or check.
+
+The `cases.yaml` artifact shape is:
 
 ```yaml
 version: 1
