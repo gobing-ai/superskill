@@ -46,6 +46,7 @@ export * from './pipeline/yaml-utils';
 // ── Quality ──────────────────────────────────────────────────────────────────
 export * from './quality/agent';
 export * from './quality/command';
+export * from './quality/context-budget';
 export * from './quality/eval-cases';
 export * from './quality/evaluate';
 export * from './quality/heuristics';

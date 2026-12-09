@@ -57,6 +57,30 @@ afterEach(() => {
 });
 
 describe('executeInstall — hook counts', () => {
+    it('prints the always-on description cost, excluding user-invoked entries', async () => {
+        const workspace = createTempWorkspace();
+        const pluginRoot = createPlugin(workspace, 'budgetdemo');
+        writeFileSync(join(pluginRoot, 'agents', 'x.md'), '---\nname: x\ndescription: Agent x\n---\nbody\n');
+        writeFileSync(
+            join(pluginRoot, 'commands', 'c.md'),
+            '---\ndescription: manual only\ndisable-model-invocation: true\n---\nbody\n',
+        );
+        const stdout = spyOn(process.stdout, 'write').mockImplementation(() => true);
+
+        await executeInstall(
+            'budgetdemo',
+            ['codex'],
+            { global: false, dryRun: true, verbose: false },
+            {
+                runRulesync: async () => makeResult(),
+            },
+        );
+
+        const output = stdout.mock.calls.map((call) => String(call[0])).join('');
+        stdout.mockRestore();
+        expect(output).toContain('Always-on descriptions: 7 chars across 1 entries (1 user-invoked excluded)');
+    });
+
     it('accumulates hooksCount from rulesync results and prints it in verbose summary', async () => {
         const workspace = createTempWorkspace();
         createPlugin(workspace, 'hookdemo');

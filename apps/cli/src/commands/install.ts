@@ -59,6 +59,7 @@ import {
     magentRulesRelDir,
     mapPluginToRulesync,
     materializeRepoSubdir,
+    measureAlwaysOnDescriptions,
     parseGitHubRepoUrl,
     parseRuntimeRequires,
     planGrokBotInstall,
@@ -818,6 +819,14 @@ export async function executeInstall(
     };
 
     if (options.verbose) echo(`Plugin root: ${pluginRoot}`);
+    // Always-on cost is invisible at install time otherwise: every model-invocable description is
+    // listed to the agent each turn. Report it so authors can see what `disable-model-invocation` saves.
+    const alwaysOn = measureAlwaysOnDescriptions(pluginRoot);
+    if (alwaysOn.entries > 0) {
+        echo(
+            `Always-on descriptions: ${alwaysOn.chars} chars across ${alwaysOn.entries} entries (${alwaysOn.userInvoked} user-invoked excluded)`,
+        );
+    }
 
     // Step 2: Map plugin → invocation-local .rulesync/ canonical (F2, task 0127 R2).
     // `.rulesync/` is an internal canonical intermediate representation, not a working-directory
