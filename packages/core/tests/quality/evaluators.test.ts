@@ -984,6 +984,36 @@ Always run the linter first. Never bypass verification gates.
     });
 });
 
+describe('evaluateMagent enforceable-prose findings', () => {
+    const base =
+        '## Project\nYou must validate every change against the test suite before merging.\n\n## Commands\n`bun run test` runs the suite.\n\n## Safety\n[CRITICAL] never force-push.';
+
+    it('penalizes conciseness and reports each line that restates tooling, with its enforcement target', () => {
+        // Same-length judgment section so only the restated tool rules differ (length is scored separately).
+        const clean = evaluateMagent(
+            makeSample(
+                'name: a\ndescription: d',
+                `${base}\n\n## Style\nName blast radius per change.\nCite each source used.`,
+            ),
+            'AGENTS-clean.md',
+        );
+        const restating = evaluateMagent(
+            makeSample(
+                'name: a\ndescription: d',
+                `${base}\n\n## Style\nUse 4 spaces and single quotes.\n\`any\` is an error.`,
+            ),
+            'AGENTS-restating.md',
+        );
+        const dim = restating.dimensions.conciseness;
+        expect(dim?.score).toBeLessThan(clean.dimensions.conciseness?.score ?? 1);
+        expect(dim?.findings?.join('\n')).toContain('enforceable_as=lint');
+        expect(dim?.findings?.join('\n')).toContain('enforceable_as=type');
+        expect(clean.dimensions.conciseness?.findings ?? []).not.toContainEqual(
+            expect.stringContaining('enforceable_as'),
+        );
+    });
+});
+
 describe('evaluateMagent disclosure-aware completeness (0115)', () => {
     // A progressively disclosed config: small root, governance lives in linked docs.
     const LINKED_CONFIG = makeSample(

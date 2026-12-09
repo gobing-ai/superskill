@@ -108,7 +108,7 @@ describe('generation seam — envelope-out (F023)', () => {
         expect(Array.isArray(envelope.trends)).toBe(true);
         expect(envelope.baseline).toBeDefined();
         expect(envelope.rubric).toBeDefined();
-        expect(envelope.rubric.version).toBe(2);
+        expect(envelope.rubric.version).toBe(3);
         expect(envelope.rubric.type).toBe('skill');
         expect(Array.isArray(envelope.briefs)).toBe(true);
         expect(envelope.briefs.length).toBeGreaterThan(0);

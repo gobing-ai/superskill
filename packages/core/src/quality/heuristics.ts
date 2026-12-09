@@ -401,3 +401,47 @@ export function clamp(n: number): number {
 function escapeRegex(s: string): string {
     return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
+
+/** Where a mechanically enforceable prose claim belongs instead of an instruction file. */
+export type EnforcementTarget = 'lint' | 'type' | 'hook';
+
+/** A prose line that restates something a deterministic tool can enforce. */
+export interface EnforceableClaim {
+    /** 1-based line number within the scanned text. */
+    line: number;
+    text: string;
+    enforceable_as: EnforcementTarget;
+}
+
+// ponytail: curated regex list, not a parser — catches common formatter/type/hook restatements;
+// extend the table when a recurring miss shows up in evaluate findings.
+const ENFORCEABLE_PATTERNS: ReadonlyArray<readonly [RegExp, EnforcementTarget]> = [
+    [/\bany\b`?\s+is\s+(an?\s+)?(error|banned|forbidden|not allowed)|\bno\s+`?any`?\b|\bstrict\s+mode\b/i, 'type'],
+    // `--no-verify` is deliberately absent: it bypasses hooks, so that guardrail stays prose.
+    [/\brun\s+(the\s+)?(lint|linter|tests?|gate|formatter)\s+before\s+(each\s+)?(commit|push)/i, 'hook'],
+    [
+        /\b\d\s*-?\s*spaces?\b|\bindent(ation)?\s+(with|of|is|:)\s*\d|\b(single|double)[- ]quotes?\b|\bsemicolons?\b|\btrailing\s+commas?\b|\b\d{2,3}\s*-?\s*(col(umn)?s?|char(acter)?s?)\b|\b(sort(ed)?|order(ed)?)\s+imports\b|\btabs?\s+(not|over|instead\s+of)\s+spaces\b/i,
+        'lint',
+    ],
+];
+
+/**
+ * Find lines that restate rules a formatter, linter, type checker or git hook can enforce
+ * (pstack `no-prose`: the instruction is the symptom, the structural fix is the cure).
+ * Fenced code blocks are skipped — config excerpts are evidence, not prose claims.
+ * First matching target wins per line, in table order.
+ */
+export function findEnforceableClaims(text: string): EnforceableClaim[] {
+    const claims: EnforceableClaim[] = [];
+    let inFence = false;
+    text.split('\n').forEach((raw, i) => {
+        if (/^\s*(```|~~~)/.test(raw)) {
+            inFence = !inFence;
+            return;
+        }
+        if (inFence) return;
+        const hit = ENFORCEABLE_PATTERNS.find(([re]) => re.test(raw));
+        if (hit) claims.push({ line: i + 1, text: raw.trim(), enforceable_as: hit[1] });
+    });
+    return claims;
+}

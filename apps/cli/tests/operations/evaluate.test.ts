@@ -25,7 +25,7 @@ function createTempFile(content: string): string {
 /** Complete passing-shaped scores document for the skill rubric (all 5 dimensions). */
 function goodSkillScores(): { rubric_version: number; dimensions: Record<string, { score: number; note: string }> } {
     return {
-        rubric_version: 2,
+        rubric_version: 3,
         dimensions: {
             completeness: { score: 0.5, note: 'ok' },
             clarity: { score: 0.5, note: 'ok' },
@@ -344,7 +344,7 @@ dimensions:
         writeFileSync(
             scoresFile,
             JSON.stringify({
-                rubric_version: 2,
+                rubric_version: 3,
                 dimensions: {
                     completeness: { score: 0.9, note: 'ok' },
                     clarity: { score: 0.8, note: 'clear' },
@@ -366,7 +366,7 @@ dimensions:
         writeFileSync(
             scoresFile,
             JSON.stringify({
-                rubric_version: 2,
+                rubric_version: 3,
                 dimensions: { completeness: { score: 0.5, note: 'ok' } },
             }),
         );
@@ -379,7 +379,7 @@ dimensions:
         writeFileSync(
             scoresFile,
             JSON.stringify({
-                rubric_version: 2,
+                rubric_version: 3,
                 dimensions: {
                     completeness: { score: 0.5, note: 'ok' },
                     clarity: { score: 0.5, note: 'ok' },
@@ -399,7 +399,7 @@ dimensions:
         writeFileSync(
             scoresFile,
             JSON.stringify({
-                rubric_version: 2,
+                rubric_version: 3,
                 dimensions: {
                     completeness: { score: 1.5, note: 'too high' },
                     clarity: { score: 0.5, note: 'ok' },
@@ -437,7 +437,7 @@ dimensions:
         writeFileSync(
             scoresFile,
             JSON.stringify({
-                rubric_version: 2,
+                rubric_version: 3,
                 dimensions: {
                     ...goodSkillScores().dimensions,
                     clarity: { score: 'high', note: 'not a number' },
@@ -455,7 +455,7 @@ dimensions:
         writeFileSync(
             scoresFile,
             JSON.stringify({
-                rubric_version: 2,
+                rubric_version: 3,
                 dimensions: {
                     ...goodSkillScores().dimensions,
                     clarity: { score: 0.5, note: '' },

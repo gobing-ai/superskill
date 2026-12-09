@@ -38,7 +38,7 @@ All changes must pass the project verification gate before complete: lint, typec
 
 ## Conventions
 
-- Indent: 4 spaces. Line width: 120. Single quotes, semicolons, trailing commas.
+- Formatting belongs to the project formatter config: run it, never restate its settings here.
 - `interface` for object shapes, `type` for unions/intersections.
 - Conventional commits required: `feat:`, `fix:`, `docs:`, `chore:`.
 

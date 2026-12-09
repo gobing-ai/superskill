@@ -4,6 +4,7 @@ import {
     clamp,
     duplicationRatio,
     extractBody,
+    findEnforceableClaims,
     keywordDensity,
     noOpDensity,
     parseErrorNote,
@@ -148,7 +149,10 @@ function scoreConciseness(body: string): DimensionScore {
     const lengthScore = scoreLength(body, 1000, 8000);
     const noOp = noOpDensity(body);
     const bodyDup = duplicationRatio(body, undefined, 12);
-    const score = clamp(lengthScore * (1 - noOp) * (1 - bodyDup * 0.3));
+    const claims = findEnforceableClaims(body);
+    // Each restated tool rule costs 5%, capped at 30%: always-on prose that a check could enforce.
+    const claimPenalty = Math.min(0.3, claims.length * 0.05);
+    const score = clamp(lengthScore * (1 - noOp) * (1 - bodyDup * 0.3) * (1 - claimPenalty));
 
     const findings: string[] = [];
     const recs: string[] = [];
@@ -159,6 +163,12 @@ function scoreConciseness(body: string): DimensionScore {
     if (bodyDup > 0.15) {
         findings.push('Body repeats the same phrasing (n-gram duplication) in multiple places.');
         recs.push('Collapse duplicated phrasing into one authoritative section; cite it elsewhere.');
+    }
+    if (claims.length > 0) {
+        for (const c of claims) findings.push(`L${c.line} enforceable_as=${c.enforceable_as}: ${c.text}`);
+        recs.push(
+            'Move each enforceable_as line into the named check (lint config, type setting, git hook/spur rule), verify the check fails on a violation, then delete the prose.',
+        );
     }
 
     return {
@@ -195,7 +205,11 @@ function scoreSafety(body: string): DimensionScore {
     }
     const findings = count < 3 ? ['Limited safety markers in config'] : undefined;
     const recs =
-        count < 3 ? ['Add [CRITICAL] markers, safety rules, NEVER directives, and security validation'] : undefined;
+        count < 3
+            ? [
+                  'State destructive-action and secret-handling guards once, marked [CRITICAL]; enforce them with permission settings or hooks where the platform supports it rather than repeating NEVER prose',
+              ]
+            : undefined;
     return { score: density, note: `${count} safety markers found`, findings, recommendations: recs };
 }
 // ── Public API ────────────────────────────────────────────────────────────────

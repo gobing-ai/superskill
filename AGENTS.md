@@ -83,11 +83,10 @@ touches a command/config/schema keeps `04_DESIGN.md` in sync in the **same commi
 
 ## Code style (enforced by `biome.json`)
 
-- 4-space indent, `lineWidth` 120.
-- **Single quotes**, semicolons always, trailing commas everywhere.
+Formatting, import order and `noExplicitAny` live in `biome.json`; run `bun run format`, don't restate them.
+
 - `interface` for object shapes, `type` for unions/intersections.
-- Imports/exports are auto-sorted by Biome — don't hand-order them.
-- `any` is an **error** (`noExplicitAny`). Narrow the type; if unavoidable, justify with `// biome-ignore`.
+- A suppressed Biome rule needs an inline `// biome-ignore <rule>: <why>` justification.
 - TS source imports use extensionless relative specifiers. Library builds patch emitted `dist/*.js` after `tsc`.
 
 ```bash

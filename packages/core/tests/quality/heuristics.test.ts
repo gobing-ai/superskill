@@ -6,6 +6,7 @@ import {
     countTriggerBranches,
     duplicationRatio,
     extractBody,
+    findEnforceableClaims,
     hasPattern,
     keywordDensity,
     negationDensity,
@@ -501,5 +502,44 @@ More links here.`;
     it('returns false for an over-budget body with no disclosure path', () => {
         const body = 'x'.repeat(9000);
         expect(progressiveDisclosureShape(body, 8000)).toBe(false);
+    });
+});
+
+describe('findEnforceableClaims', () => {
+    it('flags formatter/linter restatements as lint claims with 1-based line numbers', () => {
+        const body = [
+            '## Conventions',
+            'Use 4 spaces, single quotes, semicolons and trailing commas.',
+            'Keep lines under 120 columns.',
+            'Prefer small, reviewable diffs.',
+        ].join('\n');
+        const claims = findEnforceableClaims(body);
+        expect(claims.map((c) => [c.line, c.enforceable_as])).toEqual([
+            [2, 'lint'],
+            [3, 'lint'],
+        ]);
+    });
+
+    it('flags type-system and hook restatements with their target', () => {
+        const body = '`any` is an error.\nRun lint before commit.';
+        expect(findEnforceableClaims(body).map((c) => c.enforceable_as)).toEqual(['type', 'hook']);
+    });
+
+    it('leaves the --no-verify guardrail alone: a hook cannot enforce what bypasses hooks', () => {
+        expect(findEnforceableClaims('Never bypass hooks (`--no-verify`) without approval.')).toEqual([]);
+    });
+
+    it('ignores judgment lines and lines inside fenced code blocks', () => {
+        const body = [
+            'Explain coupling and blast radius when relevant.',
+            '```json',
+            '{ "indentWidth": 4, "quoteStyle": "single", "semicolons": "always" }',
+            '```',
+        ].join('\n');
+        expect(findEnforceableClaims(body)).toEqual([]);
+    });
+
+    it('returns nothing for empty input', () => {
+        expect(findEnforceableClaims('')).toEqual([]);
     });
 });

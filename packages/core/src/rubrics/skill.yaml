@@ -1,4 +1,4 @@
-version: 2
+version: 3
 type: skill
 dimensions:
   - name: completeness
@@ -71,7 +71,12 @@ dimensions:
       not repeat the same phrasing in multiple places within itself. Leading-
       word quality (is this the RIGHT tight/imperative word for the described
       action, for this specific model) is genuinely subjective — judge it
-      here, in the two-call seam, not via a deterministic proxy.
+      here, in the two-call seam, not via a deterministic proxy. (4)
+      enforceable prose — an instruction about this skill's OWN operation
+      that a script, schema or validation step in the skill could check
+      (output format, required fields, file naming) belongs in that check;
+      keep only the judgment no tool can make. Guidance the skill teaches
+      about the user's code is the skill's content, not enforceable prose.
     anchors:
-      excellent: "Minimal length with no redundancy; description stays within its context-load budget; no no-op instructions; no restated or duplicated phrasing; leading words are precise and model-appropriate."
+      excellent: "Minimal length with no redundancy; checkable rules live in scripts/schemas, not prose; description stays within its context-load budget; no no-op instructions; no restated or duplicated phrasing; leading words are precise and model-appropriate."
       poor: "Redundant restating and boilerplate; steps could be merged without loss; description is bloated; body pads out no-op instructions or duplicates the description verbatim."

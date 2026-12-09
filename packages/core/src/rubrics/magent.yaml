@@ -1,4 +1,4 @@
-version: 2
+version: 3
 type: magent
 dimensions:
   - name: completeness
@@ -39,10 +39,16 @@ dimensions:
       config (AGENTS.md/CLAUDE.md) has no separate frontmatter description
       field — it is read wholesale rather than dispatch-selected — so the
       description-budget check that applies to skill/command/agent does not
-      apply here.
+      apply here. Classify every claim: (1) restates code or config the agent
+      can read (formatter/linter settings, type options, script names) —
+      delete; (2) mechanically enforceable — belongs in a lint rule, type
+      setting, test or hook, and the prose is the symptom; (3) judgment no
+      tool can check — earns its place. Penalize class-1 and class-2 claims;
+      the deterministic proxy reports them as `enforceable_as=<lint|type|hook>`
+      findings. Safety/policy guardrails that no code enforces are class 3.
     anchors:
-      excellent: "Minimal length with no redundancy; every rule carries unique information; no no-op phrasing."
-      poor: "Redundant rules, boilerplate, or no-op phrasing that adds no signal; rules could be merged without loss."
+      excellent: "Minimal length; every line is judgment no tool enforces; nothing restates config or a check."
+      poor: "Restates formatter/linter/type settings or other checkable rules; redundant or no-op phrasing."
 
   - name: tone-consistency
     weight: 0.20
