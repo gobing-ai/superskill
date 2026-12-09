@@ -15,8 +15,7 @@ var SOURCE_PATTERNS = [
   /https?:\/\/[^\s)]+/i,
   /\*\*Source\*\*:\s*[^\n]+/i,
   /\b[a-zA-Z][a-zA-Z0-9_-]*\.(?!(?:com|org|net|edu|gov|mil|io|dev|app|ai|co|info|biz|local|me|us|uk|cn|jp|de|fr|xyz|test|cloud|tech|site|online|store|shop|blog|tv|cc|pro|name|to|ly|gg|fm|au|ca|br|ru|kr|tw|hk|sg|nz|za|mx|es|it|nl|se|no|fi|ch|at|be|ie|pt|cz|ro|hu|tr|il|sa|ae|th|vn|ph|my|pk|bd|ng|eg|ar|cl|pe):)[a-zA-Z0-9]+:\d+(?:-\d+)?/,
-  /\bexit\s+code\s+\d+/i,
-  /\bexit\s+\d+/i,
+  /\bexit(?:s|ed)?\s+(?:with\s+)?(?:code:?\s*)?\d+\b/i,
   /\b\d+\s+pass(?:ed)?\s+(?:\/|and)\s+\d+\s+fail(?:ed)?\b/i
 ];
 var VERIFICATION_TOOL_PREFIXES = ["mcp__ref__", "mcp__grep__", "mcp__brave-search__"];
@@ -36,21 +35,29 @@ function hasSourceCitations(text) {
   return false;
 }
 var STRONG_CLAIM_PATTERNS = [
-  /\bv\d+(?:\.\d+)+\b/i,
-  /\b(?:version|release|semver)\s+v?\d+\.\d+/i,
-  /(?<![\d.])\d+\.\d+\.\d+(?![\d.])(?!\s*%)/,
   /https?:\/\//,
   /recent\s+(?:change|update|release)/i,
   /\baccording to\b/i,
   /\bdocumentation\s+(?:says|states|shows|confirms)\b/i
 ];
+var VERSION_CLAIM_PATTERNS = [
+  /\bv\d+(?:\.\d+)+\b/i,
+  /\b(?:version|release|semver)\s+v?\d+\.\d+/i,
+  /(?<![\d.])\d+\.\d+\.\d+(?![\d.])(?!\s*%)/
+];
+var LOCAL_PATH_PATTERN = /`(?![^`]*:\/\/)[^`\s]*[\w-]\.(?!(?:com|org|net|io|dev|app|ai|co|xyz|cloud|local)`)[a-zA-Z][\w]*`/;
+function splitSentences(text) {
+  return text.split(/(?<=[.!?])(?:\s+|(?=[A-Z]))|\n+/);
+}
+function hasUnsourcedVersionClaim(text) {
+  return splitSentences(text).some((sentence) => VERSION_CLAIM_PATTERNS.some((p) => p.test(sentence)) && !LOCAL_PATH_PATTERN.test(sentence));
+}
 var WEAK_KEYWORD_PATTERN = /\b(?:api|library|framework|sdk|package|endpoint|documentation)\b/i;
 var CLAIM_COUPLER_PATTERN = /\b(?:returns|returned|accepts|accepted|expects|expected|supports|supported|requires|required|provides|provided|exposes|exposed|takes|took|emits|emitted|throws|threw|defaults? to|defaulted to)\b/i;
 var MODAL_COUPLER_PATTERN = /\b(?:will|would|can|could|did|does)\s+(?:return|accept|expect|support|require|provide|expose|take|emit|throw|default to)\b/i;
 var LIFECYCLE_VERB_PATTERN = /\b(?:was|were|is|are)\s+(?:introduced|added|deprecated|removed|renamed|released)\b/i;
 function hasWeakExternalClaim(text) {
-  const sentences = text.split(/(?<=[.!?])(?:\s+|(?=[A-Z]))|\n+/);
-  return sentences.some((sentence) => WEAK_KEYWORD_PATTERN.test(sentence) && (CLAIM_COUPLER_PATTERN.test(sentence) || MODAL_COUPLER_PATTERN.test(sentence) || LIFECYCLE_VERB_PATTERN.test(sentence)));
+  return splitSentences(text).some((sentence) => WEAK_KEYWORD_PATTERN.test(sentence) && (CLAIM_COUPLER_PATTERN.test(sentence) || MODAL_COUPLER_PATTERN.test(sentence) || LIFECYCLE_VERB_PATTERN.test(sentence)));
 }
 function requiresExternalVerification(text) {
   if (!text)
@@ -59,6 +66,8 @@ function requiresExternalVerification(text) {
     if (pattern.test(text))
       return true;
   }
+  if (hasUnsourcedVersionClaim(text))
+    return true;
   return hasWeakExternalClaim(text);
 }
 function verifyAntiHallucinationProtocol(text, turnTools = []) {
