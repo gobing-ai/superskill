@@ -268,10 +268,16 @@ interface HarnessRun {
  * Load a generated module in a fresh Bun process and replay `steps` through it with a fake `pi`
  * and `ctx` shaped like Pi 1.2.0's ExtensionAPI / ExtensionContext (same surface as 0.85.1). A subprocess, not an
  * in-process import, keeps the generated file out of this run's coverage instrumentation.
+ *
+ * The emitted source is imported through a `data:` URL rather than from its path: a disk import out
+ * of the OS temp dir costs seconds per spawn on macOS (the same file reads in-process in ~1 ms),
+ * which starved these tests' budgets under a parallel coverage run. The emitted text is what runs,
+ * so a broken emission still fails here.
  */
 function drive(modulePath: string, steps: HarnessStep[]): HarnessRun {
+    const moduleUrl = `data:text/javascript;base64,${readFileSync(modulePath).toString('base64')}`;
     const driver = `
-const mod = await import(${JSON.stringify(modulePath)});
+const mod = await import(${JSON.stringify(moduleUrl)});
 const handlers = new Map();
 const sent = [];
 const confirms = [];
@@ -402,14 +408,28 @@ describe('generated Pi extension — PreToolUse (tool_call)', () => {
         ]);
     });
 
-    // Split by failure mode rather than one six-spawn case: each `drive()` spawns a real `bun -e`
-    // child (~2-4 s, longer under a parallel coverage run), so a combined case could only ever report
-    // "some spawn was slow" — and starve the remaining assertions of their budget.
-    it('fails open on allow, plain text and a crash', () => {
-        for (const mode of ['allow', 'silent', 'text', 'null', 'crash']) {
-            expect(drive(generate('PreToolUse', mode), [{ event: bash }]).outcomes).toEqual([null]);
-        }
-    }, 60_000);
+    // One `drive()` per test: each spawns a real `bun -e` child (~1-2 s here, longer under a
+    // parallel coverage run), so a single test covering several failure modes reports only "some
+    // spawn was slow" and starves the rest.
+    it('fails open on an allow decision', () => {
+        expect(drive(generate('PreToolUse', 'allow'), [{ event: bash }]).outcomes).toEqual([null]);
+    }, 30_000);
+
+    it('fails open on a silent exit 0', () => {
+        expect(drive(generate('PreToolUse', 'silent'), [{ event: bash }]).outcomes).toEqual([null]);
+    }, 30_000);
+
+    it('fails open on plain text output', () => {
+        expect(drive(generate('PreToolUse', 'text'), [{ event: bash }]).outcomes).toEqual([null]);
+    }, 30_000);
+
+    it('fails open on a JSON null decision', () => {
+        expect(drive(generate('PreToolUse', 'null'), [{ event: bash }]).outcomes).toEqual([null]);
+    }, 30_000);
+
+    it('fails open on a crashing hook', () => {
+        expect(drive(generate('PreToolUse', 'crash'), [{ event: bash }]).outcomes).toEqual([null]);
+    }, 30_000);
 
     it('fails open on a hook that outlives its own declared timeout', () => {
         const run = drive(generate('PreToolUse', 'sleep', { timeout: 1 }), [{ event: bash }]);
