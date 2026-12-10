@@ -6,6 +6,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-09
+
+### Added
+
+- `install` prints the always-on description budget — the `description` chars every model-invocable skill, agent and command keeps in context each turn, excluding `disable-model-invocation` entries (95986f7)
+  <!-- src: apps/cli/src/commands/install.ts:827 · confidence: HIGH -->
+- `agent|command|magent|skill evolve --prune` accepts a strictly smaller candidate whose replayed holdout behavior stays within the noise floor of baseline, skipping the length-biased form Δ-margin gate and failing closed without `--eval-gate` or holdout cases; eval cases also resolve beside the content file (`eval/<stem>.cases.yaml`) so magent configs can be pruned (be51fe3)
+  <!-- src: apps/cli/src/operations/evolve.ts:464 · confidence: HIGH -->
+- `magent evaluate` flags prose that restates a mechanically enforceable rule as an `enforceable_as=<lint|type|hook>` conciseness finding under a capped penalty, and the v3 rubrics classify claims as restates-code / enforceable / judgment (417b72f)
+  <!-- src: packages/core/src/quality/heuristics.ts:434 · confidence: HIGH -->
+
+### Changed
+
+- Document `--prune`, the `enforceable_as` findings and the always-on description budget in the ADR and design docs (3660101)
+  <!-- src: docs/00_ADR.md:261 · confidence: HIGH -->
+- Raise the workspace `@gobing-ai/ts-*` catalog from 0.8.8 to 0.9.0 (bf7fc44)
+  <!-- src: package.json:12 · confidence: HIGH -->
+- Raise the workspace `@gobing-ai/ts-*` catalog from 0.9.0 to 0.9.1 (050cb97)
+  <!-- src: package.json:12 · confidence: HIGH -->
+- Isolate the SSH fallback test from a caller `GIT_SSH_COMMAND`, so an inherited value no longer defeats the default-argument assertion (7d0d930)
+  <!-- src: packages/core/tests/skills-ecosystem/fetch.test.ts:576 · confidence: HIGH -->
+- Regenerate the `validate_response` bundle from its source, shipping one exit-code pattern and sentence-scoped unsourced-version detection (3c1d3f5)
+  <!-- src: plugins/cc/scripts/anti-hallucination/validate_response.mjs:43 · confidence: HIGH -->
+
 ## [0.3.49] - 2026-11-29
 
 ### Changed
