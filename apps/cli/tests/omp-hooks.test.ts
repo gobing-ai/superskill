@@ -35,11 +35,13 @@ interface GeneratedModuleRun {
  * Load a generated hook module and invoke its handler in a fresh subprocess —
  * the same way omp consumes it. Deliberately NOT an in-process `import()`:
  * that would pull the tmp fixture into this process's module graph, where
- * coverage instruments it and holds it to the per-file threshold.
+ * coverage instruments it and holds it to the per-file threshold. Import by
+ * data URL because Bun can stall for seconds resolving files in macOS temp dirs.
  */
 function runGeneratedModule(modulePath: string, events: object[]): GeneratedModuleRun {
     const driver = `
-const mod = await import(${JSON.stringify(modulePath)});
+const source = await Bun.file(${JSON.stringify(modulePath)}).text();
+const mod = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
 let handler;
 mod.default({ on: (_event, fn) => { handler = fn; } });
 const outcomes = [];

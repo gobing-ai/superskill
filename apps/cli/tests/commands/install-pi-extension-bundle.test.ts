@@ -5,6 +5,9 @@ import { join } from 'node:path';
 import type { RulesyncOptions, Target } from '@gobing-ai/superskill-core';
 import { executeInstall } from '../../src/commands/install';
 
+// Cold Bun builds under macOS /var/folders can exceed the test deadline.
+const TEST_TMPDIR = process.platform === 'darwin' ? '/tmp' : tmpdir();
+
 /**
  * Pi extensions are loaded as single files, so superskill must bundle each
  * declared extension entry — a raw copy drops sibling modules referenced via
@@ -19,8 +22,8 @@ describe('executeInstall — pi extension bundling', () => {
 
     beforeEach(() => {
         stdoutSpy = spyOn(process.stdout, 'write').mockImplementation(() => true);
-        tmpHome = mkdtempSync(join(tmpdir(), 'ss-pi-ext-'));
-        tmpPlugin = mkdtempSync(join(tmpdir(), 'ss-pi-ext-plugin-'));
+        tmpHome = mkdtempSync(join(TEST_TMPDIR, 'ss-pi-ext-'));
+        tmpPlugin = mkdtempSync(join(TEST_TMPDIR, 'ss-pi-ext-plugin-'));
         // Plugin fixture: a pi extension that imports a sibling via ../sibling.
         mkdirSync(join(tmpPlugin, 'hooks', 'pi'), { recursive: true });
         writeFileSync(
