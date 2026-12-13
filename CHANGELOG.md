@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-12
+
+### Fixed
+
+- Run each `bun test` invocation in its own temp root, deleted after the run, so test fixtures no longer leak into the OS temp dir. On macOS the root lives under `/tmp`: a bloated `/var/folders/.../T` made cold Bun module resolution exceed hook and test deadlines. This replaces 7de3cee's per-file workarounds
+  <!-- src: scripts/test-preload.ts:13 · confidence: HIGH -->
+- Stop tests from creating temp fixtures inside the repo working tree. A relative `mkdtempSync` prefix resolved against the cwd, and `script path` tests escaped the fixture root into `./home/`. A new `tmp-dir-hygiene` boundary rule rejects relative `mkdtemp` prefixes
+  <!-- src: .spur/rules/boundary/tmp-dir-hygiene.yaml:1 · confidence: HIGH -->
+
+### Changed
+
+- Raise the workspace `@gobing-ai/ts-*` catalog from 0.9.1 to 0.9.2 (aa0983a)
+  <!-- src: package.json:12 · confidence: HIGH -->
+
 ## [0.4.0] - 2026-12-09
 
 ### Added
