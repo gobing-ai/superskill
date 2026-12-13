@@ -12,7 +12,7 @@ describe('resolvePlugin', () => {
     });
 
     it('resolves a plugin via marketplace manifest', () => {
-        tmpDir = mkdtempSync('superskill-mp-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mp-'));
         const claudePluginDir = join(tmpDir, '.claude-plugin');
         mkdirSync(claudePluginDir, { recursive: true });
         const pluginDir = join(tmpDir, 'plugins', 'demo');
@@ -35,7 +35,7 @@ describe('resolvePlugin', () => {
     });
 
     it('honors metadata.pluginRoot prefixing', () => {
-        tmpDir = mkdtempSync('superskill-mp-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mp-'));
         const claudePluginDir = join(tmpDir, '.claude-plugin');
         mkdirSync(claudePluginDir, { recursive: true });
         const pluginDir = join(tmpDir, 'plugins', 'demo');
@@ -61,7 +61,7 @@ describe('resolvePlugin', () => {
     });
 
     it('returns null when plugin not in manifest', () => {
-        tmpDir = mkdtempSync('superskill-mp-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mp-'));
         const claudePluginDir = join(tmpDir, '.claude-plugin');
         mkdirSync(claudePluginDir, { recursive: true });
         writeFileSync(
@@ -74,7 +74,7 @@ describe('resolvePlugin', () => {
     });
 
     it('throws on remote source (Phase 1 only supports relative paths)', () => {
-        tmpDir = mkdtempSync('superskill-mp-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mp-'));
         const claudePluginDir = join(tmpDir, '.claude-plugin');
         mkdirSync(claudePluginDir, { recursive: true });
         writeFileSync(
@@ -90,7 +90,7 @@ describe('resolvePlugin', () => {
     it('reports the offending field when the manifest fails schema validation', () => {
         // A raw ZodError dump is not actionable at the CLI: the operator needs the
         // manifest path and the field that broke, matching the Invalid-JSON wrap.
-        tmpDir = mkdtempSync('superskill-mp-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mp-'));
         const claudePluginDir = join(tmpDir, '.claude-plugin');
         mkdirSync(claudePluginDir, { recursive: true });
         const manifestPath = join(claudePluginDir, 'marketplace.json');
@@ -101,7 +101,7 @@ describe('resolvePlugin', () => {
     });
 
     it('throws on object source with the remote-source message', () => {
-        tmpDir = mkdtempSync('superskill-mp-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mp-'));
         const claudePluginDir = join(tmpDir, '.claude-plugin');
         mkdirSync(claudePluginDir, { recursive: true });
         writeFileSync(
@@ -117,7 +117,7 @@ describe('resolvePlugin', () => {
     });
 
     it('rejects ../ path (now caught by remote-source guard instead of escape guard)', () => {
-        tmpDir = mkdtempSync('superskill-mp-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mp-'));
         const claudePluginDir = join(tmpDir, '.claude-plugin');
         mkdirSync(claudePluginDir, { recursive: true });
         writeFileSync(
@@ -132,7 +132,7 @@ describe('resolvePlugin', () => {
     });
 
     it('catches path escape via ./ prefix with .. in the middle (M3 regression)', () => {
-        tmpDir = mkdtempSync('superskill-mp-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mp-'));
         const claudePluginDir = join(tmpDir, '.claude-plugin');
         mkdirSync(claudePluginDir, { recursive: true });
         writeFileSync(
@@ -145,7 +145,7 @@ describe('resolvePlugin', () => {
     });
 
     it('allows ".." as a substring inside a path segment (not a traversal)', () => {
-        tmpDir = mkdtempSync('superskill-mp-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mp-'));
         const claudePluginDir = join(tmpDir, '.claude-plugin');
         mkdirSync(claudePluginDir, { recursive: true });
         writeFileSync(
@@ -162,7 +162,7 @@ describe('resolvePlugin', () => {
         expect(() => resolvePlugin('/nonexistent/marketplace.json', 'demo')).toThrow('not found');
     });
     it('probes <X>/.claude-plugin/marketplace.json when given a directory (R1)', () => {
-        tmpDir = mkdtempSync('superskill-mp-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mp-'));
         const claudePluginDir = join(tmpDir, '.claude-plugin');
         mkdirSync(claudePluginDir, { recursive: true });
         const pluginDir = join(tmpDir, 'plugins', 'demo');
@@ -180,7 +180,7 @@ describe('resolvePlugin', () => {
     });
 
     it('derives marketplaceRoot === <X> for the root-level <X>/marketplace.json branch (R1 regression)', () => {
-        tmpDir = mkdtempSync('superskill-mp-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mp-'));
         const pluginDir = join(tmpDir, 'plugins', 'demo');
         mkdirSync(join(pluginDir, 'skills'), { recursive: true });
         // Manifest at <X>/marketplace.json — NO .claude-plugin dir.
@@ -197,7 +197,7 @@ describe('resolvePlugin', () => {
     });
 
     it('throws one error listing every probed path when all three probe branches are missing (R1)', () => {
-        tmpDir = mkdtempSync('superskill-mp-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mp-'));
         expect(() => resolvePlugin(tmpDir, 'demo')).toThrow('Marketplace manifest not found');
         expect(() => resolvePlugin(tmpDir, 'demo')).toThrow(resolve(join(tmpDir, 'marketplace.json')));
         expect(() => resolvePlugin(tmpDir, 'demo')).toThrow(
@@ -207,7 +207,7 @@ describe('resolvePlugin', () => {
 
     // R3 regression: absolute pluginRoot in metadata is rejected
     it('rejects absolute pluginRoot in metadata', () => {
-        tmpDir = mkdtempSync('superskill-mp-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mp-'));
         const claudePluginDir = join(tmpDir, '.claude-plugin');
         mkdirSync(claudePluginDir, { recursive: true });
         writeFileSync(
@@ -225,7 +225,7 @@ describe('listResolvablePlugins', () => {
     });
 
     it('lists plugin names from manifest', () => {
-        tmpDir = mkdtempSync('superskill-mp-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mp-'));
         const claudePluginDir = join(tmpDir, '.claude-plugin');
         mkdirSync(claudePluginDir, { recursive: true });
         writeFileSync(
@@ -243,7 +243,7 @@ describe('listResolvablePlugins', () => {
     });
 
     it('returns empty when no manifest found', () => {
-        tmpDir = mkdtempSync('superskill-mp-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mp-'));
         expect(listResolvablePlugins(tmpDir)).toEqual([]);
     });
 });

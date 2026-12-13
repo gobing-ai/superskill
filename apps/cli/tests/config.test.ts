@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { configSchema, loadConfig, parseJsonc } from '../src/config';
 
@@ -56,7 +57,7 @@ describe('loadConfig', () => {
     });
 
     it('loads and validates a real config file', () => {
-        const dir = mkdtempSync('superskill-config-test-');
+        const dir = mkdtempSync(join(tmpdir(), 'superskill-config-test-'));
         const configPath = join(dir, 'superskill.jsonc');
         try {
             writeFileSync(
@@ -80,7 +81,7 @@ describe('loadConfig', () => {
     });
 
     it('loads JSONC with line comments, block comments, and trailing commas', () => {
-        const dir = mkdtempSync('superskill-config-test-');
+        const dir = mkdtempSync(join(tmpdir(), 'superskill-config-test-'));
         const configPath = join(dir, 'superskill.jsonc');
         try {
             writeFileSync(
@@ -106,7 +107,7 @@ describe('loadConfig', () => {
     });
 
     it('throws on invalid JSON', () => {
-        const dir = mkdtempSync('superskill-config-test-');
+        const dir = mkdtempSync(join(tmpdir(), 'superskill-config-test-'));
         const configPath = join(dir, 'superskill.jsonc');
         try {
             writeFileSync(configPath, 'not json');
@@ -117,7 +118,7 @@ describe('loadConfig', () => {
     });
 
     it('throws on invalid schema', () => {
-        const dir = mkdtempSync('superskill-config-test-');
+        const dir = mkdtempSync(join(tmpdir(), 'superskill-config-test-'));
         const configPath = join(dir, 'superskill.jsonc');
         try {
             writeFileSync(configPath, JSON.stringify({ version: 2 }));

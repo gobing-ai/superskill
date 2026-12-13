@@ -10,6 +10,7 @@ import {
     statSync,
     writeFileSync,
 } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RulesyncOptions, Target } from '@gobing-ai/superskill-core';
 import {
@@ -51,7 +52,7 @@ describe('executeInstall', () => {
     });
 
     function setupPluginDir(): { pluginDir: string; marketplacePath: string } {
-        tmpDir = mkdtempSync('superskill-int-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-int-'));
         const pluginDir = join(tmpDir, 'plugins', 'demo');
         copyDirSync(FIXTURE_DIR, pluginDir);
 

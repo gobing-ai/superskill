@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, spyOn } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as rulesyncModule from 'rulesync';
 import { runRulesync } from '../src/rulesync';
@@ -12,7 +13,7 @@ describe('runRulesync', () => {
     });
 
     it('maps superskill targets to rulesync ToolTarget strings', async () => {
-        tmpDir = mkdtempSync('superskill-rulesync-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-rulesync-'));
         mkdirSync(join(tmpDir, '.rulesync'), { recursive: true });
 
         const result = await runRulesync(['codex', 'pi'], ['skills'], tmpDir, {
@@ -34,7 +35,7 @@ describe('runRulesync', () => {
     });
 
     it('threads outputRoot into outputRoots when provided (R1)', async () => {
-        tmpDir = mkdtempSync('superskill-rulesync-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-rulesync-'));
         mkdirSync(join(tmpDir, '.rulesync'), { recursive: true });
         const customRoot = '/custom/output/root';
 
@@ -79,7 +80,7 @@ describe('runRulesync', () => {
     });
 
     it('falls back to global?homedir():cwd() when outputRoot omitted (R1)', async () => {
-        tmpDir = mkdtempSync('superskill-rulesync-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-rulesync-'));
         mkdirSync(join(tmpDir, '.rulesync'), { recursive: true });
 
         const spy = spyOn(rulesyncModule, 'generate').mockResolvedValue({
@@ -123,7 +124,7 @@ describe('runRulesync', () => {
     // global-coercion fix, rulesync's global:true ignores outputRoots and this
     // test would find zero files under the override root (task 0045 R1).
     it('actually writes skills under outputRoot (not $HOME) even with global:true (R1)', async () => {
-        tmpDir = mkdtempSync('superskill-rulesync-real-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-rulesync-real-'));
         const inputRoot = join(tmpDir, 'in');
         const outRoot = join(tmpDir, 'out');
         mkdirSync(join(inputRoot, '.rulesync', 'skills', 'demo-foo'), { recursive: true });
@@ -148,7 +149,7 @@ describe('runRulesync', () => {
     // rulesync's adapter JSON.parses the empty string. Project layout is the path the
     // outputRoot override exercises; without the seed it throws before writing.
     it('seeds a blank Antigravity project mcp_config.json instead of failing on an empty file', async () => {
-        tmpDir = mkdtempSync('superskill-rulesync-mcp-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-rulesync-mcp-'));
         const inputRoot = join(tmpDir, 'in');
         const outRoot = join(tmpDir, 'out');
         mkdirSync(join(inputRoot, '.rulesync'), { recursive: true });
@@ -176,7 +177,7 @@ describe('runRulesync', () => {
     // ~/.gemini/config/mcp_config.json (antigravity-cli). Runs in a child process because
     // Bun caches os.homedir() at load — HOME must be set before the process starts.
     it('seeds a blank Antigravity global mcp_config.json instead of failing on an empty file', async () => {
-        tmpDir = mkdtempSync('superskill-rulesync-mcp-global-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-rulesync-mcp-global-'));
         const inputRoot = join(tmpDir, 'in');
         const fakeHome = join(tmpDir, 'home');
         mkdirSync(join(inputRoot, '.rulesync'), { recursive: true });

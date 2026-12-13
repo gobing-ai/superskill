@@ -18,9 +18,6 @@ import {
 } from '../../src/commands/hook-run';
 import { cliVersion } from '../../src/version';
 
-// Cold Bun module resolution under macOS /var/folders can exceed hook/test deadlines.
-const TEST_TMPDIR = process.platform === 'darwin' ? '/tmp' : tmpdir();
-
 /**
  * `superskill hook run <plugin> <hook-id>` — the cross-agent hook runtime trigger.
  * Tests assert the dispatcher contract (built-in runner → the plugin's own hook script → fail-open
@@ -108,7 +105,7 @@ describe('hook run — registration', () => {
 describe('hook run — dispatcher', () => {
     let dir: string;
     beforeEach(() => {
-        dir = mkdtempSync(join(TEST_TMPDIR, 'hook-run-plugin-'));
+        dir = mkdtempSync(join(tmpdir(), 'hook-run-plugin-'));
     });
     afterEach(() => {
         rmSync(dir, { recursive: true, force: true });
@@ -166,7 +163,7 @@ describe('hook run — dispatcher', () => {
 describe('hook run — id → script resolution', () => {
     let dir: string;
     beforeEach(() => {
-        dir = mkdtempSync(join(TEST_TMPDIR, 'hook-run-plugin-'));
+        dir = mkdtempSync(join(tmpdir(), 'hook-run-plugin-'));
     });
     afterEach(() => {
         rmSync(dir, { recursive: true, force: true });
@@ -269,7 +266,7 @@ describe('hook run — id → script resolution', () => {
 describe('hook run — deadline from the declared hooks.json timeout', () => {
     let dir: string;
     beforeEach(() => {
-        dir = mkdtempSync(join(TEST_TMPDIR, 'hook-run-plugin-'));
+        dir = mkdtempSync(join(tmpdir(), 'hook-run-plugin-'));
     });
     afterEach(() => {
         rmSync(dir, { recursive: true, force: true });
@@ -311,7 +308,7 @@ describe('hook run — script execution and host translation', () => {
     let dir: string;
     let root: string;
     beforeEach(() => {
-        dir = mkdtempSync(join(TEST_TMPDIR, 'hook-run-plugin-'));
+        dir = mkdtempSync(join(tmpdir(), 'hook-run-plugin-'));
         root = makePluginRoot(join(dir, 'acme'), 'acme', { script: ['hooks/h.ts'] });
     });
     afterEach(() => {
@@ -586,7 +583,7 @@ describe('hook run — cc/anti-hallucination (Stop, canonical output contract)',
     });
 
     it('verifies the Claude Stop payload by reading the transcript JSONL from stdin transcript_path', async () => {
-        const dir = mkdtempSync(join(TEST_TMPDIR, 'superskill-ah-transcript-'));
+        const dir = mkdtempSync(join(tmpdir(), 'superskill-ah-transcript-'));
         const transcriptPath = join(dir, 'session.jsonl');
         const lines = [
             JSON.stringify({ type: 'user', message: { role: 'user', content: 'what version?' } }),

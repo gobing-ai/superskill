@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseFrontmatter } from '../src/content/frontmatter';
 import { deepMerge, mapPluginToRulesync } from '../src/mapper';
@@ -14,7 +15,7 @@ describe('mapPluginToRulesync', () => {
     });
 
     it('maps skills → .rulesync/skills/<plugin>-<name>/SKILL.md', () => {
-        tmpDir = mkdtempSync('superskill-mapper-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-'));
         const outDir = join(tmpDir, '.rulesync');
         const result = mapPluginToRulesync(FIXTURE_DIR, 'demo', outDir);
 
@@ -27,7 +28,7 @@ describe('mapPluginToRulesync', () => {
         // A binary with no known extension and no NUL in the first 8KB reaches the text
         // heuristic; rewriting it decodes to UTF-8 and re-encodes, which is lossy. The copy
         // must be byte-identical or the installed plugin ships a corrupted asset.
-        tmpDir = mkdtempSync('superskill-mapper-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-'));
         const pluginDir = join(tmpDir, 'plugin');
         const assetsDir = join(pluginDir, 'skills', 'a', 'assets');
         mkdirSync(assetsDir, { recursive: true });
@@ -43,7 +44,7 @@ describe('mapPluginToRulesync', () => {
     });
 
     it('maps commands → .rulesync/skills/<plugin>-<name>/SKILL.md (adapted as skill)', () => {
-        tmpDir = mkdtempSync('superskill-mapper-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-'));
         const outDir = join(tmpDir, '.rulesync');
         const result = mapPluginToRulesync(FIXTURE_DIR, 'demo', outDir);
 
@@ -56,7 +57,7 @@ describe('mapPluginToRulesync', () => {
     });
 
     it('maps agents → .rulesync/skills/<plugin>-<name>/SKILL.md (adapted as skill)', () => {
-        tmpDir = mkdtempSync('superskill-mapper-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-'));
         const outDir = join(tmpDir, '.rulesync');
         const result = mapPluginToRulesync(FIXTURE_DIR, 'demo', outDir);
 
@@ -67,7 +68,7 @@ describe('mapPluginToRulesync', () => {
     });
 
     it('maps only configured artifact classes when a feature filter is provided', () => {
-        tmpDir = mkdtempSync('superskill-mapper-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-'));
         const outDir = join(tmpDir, '.rulesync');
         const result = mapPluginToRulesync(FIXTURE_DIR, 'demo', outDir, { features: ['commands'] });
 
@@ -82,7 +83,7 @@ describe('mapPluginToRulesync', () => {
     });
 
     it('also publishes commands to the canonical commands/ tree rulesync reads', () => {
-        tmpDir = mkdtempSync('superskill-mapper-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-'));
         const outDir = join(tmpDir, '.rulesync');
         const result = mapPluginToRulesync(FIXTURE_DIR, 'demo', outDir, { features: ['commands'] });
 
@@ -97,7 +98,7 @@ describe('mapPluginToRulesync', () => {
     });
 
     it('returns zero counts for missing hooks.json and mcp.json', () => {
-        tmpDir = mkdtempSync('superskill-mapper-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-'));
         const outDir = join(tmpDir, '.rulesync');
         const result = mapPluginToRulesync(FIXTURE_DIR, 'demo', outDir);
 
@@ -106,7 +107,7 @@ describe('mapPluginToRulesync', () => {
     });
 
     it('copies hooks.json when present', () => {
-        tmpDir = mkdtempSync('superskill-mapper-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-'));
         // Create a plugin with hooks.json
         const pluginDir = join(tmpDir, 'plugin-with-hooks');
         mkdirSync(pluginDir, { recursive: true });
@@ -121,7 +122,7 @@ describe('mapPluginToRulesync', () => {
     });
 
     it('writes hooks in canonical format (no cross-plugin deep-merge)', () => {
-        tmpDir = mkdtempSync('superskill-mapper-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-'));
         const pluginDir = join(tmpDir, 'plugin-with-hooks');
         mkdirSync(pluginDir, { recursive: true });
         writeFileSync(
@@ -153,7 +154,7 @@ describe('mapPluginToRulesync', () => {
     });
 
     it('copies mcp.json when present', () => {
-        tmpDir = mkdtempSync('superskill-mapper-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-'));
         const pluginDir = join(tmpDir, 'plugin-with-mcp');
         mkdirSync(pluginDir, { recursive: true });
         writeFileSync(join(pluginDir, 'mcp.json'), '{"mcpServers":{}}');
@@ -167,7 +168,7 @@ describe('mapPluginToRulesync', () => {
     });
 
     it('writes mcp.json directly (no cross-plugin deep-merge)', () => {
-        tmpDir = mkdtempSync('superskill-mapper-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-'));
         const pluginDir = join(tmpDir, 'plugin-with-mcp');
         mkdirSync(pluginDir, { recursive: true });
         writeFileSync(
@@ -205,7 +206,7 @@ describe('mapPluginToRulesync', () => {
     });
 
     it('handles missing optional directories gracefully', () => {
-        tmpDir = mkdtempSync('superskill-mapper-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-'));
         // Plugin with only a plugin.json, no skills/commands/agents dirs
         const pluginDir = join(tmpDir, 'bare-plugin');
         mkdirSync(pluginDir, { recursive: true });
@@ -222,7 +223,7 @@ describe('mapPluginToRulesync', () => {
     });
 
     it('preserves content of mapped files', () => {
-        tmpDir = mkdtempSync('superskill-mapper-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-'));
         const outDir = join(tmpDir, '.rulesync');
         mapPluginToRulesync(FIXTURE_DIR, 'demo', outDir);
 
@@ -236,7 +237,7 @@ describe('mapPluginToRulesync', () => {
         expect(cmd).toContain('Run a task.');
     });
     it('preserves plugin prefix in canonical names', () => {
-        tmpDir = mkdtempSync('superskill-mapper-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-'));
         const outDir = join(tmpDir, '.rulesync');
         mapPluginToRulesync(FIXTURE_DIR, 'rd3', outDir);
 
@@ -247,7 +248,7 @@ describe('mapPluginToRulesync', () => {
     });
 
     it('injects the canonical name without clobbering a body `name:` line (fenced example)', () => {
-        tmpDir = mkdtempSync('superskill-mapper-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-'));
         const pluginDir = join(tmpDir, 'plugin');
         const skillDir = join(pluginDir, 'skills', 'authoring');
         mkdirSync(skillDir, { recursive: true });
@@ -279,7 +280,7 @@ describe('mapPluginToRulesync', () => {
     });
 
     it('converts UserPromptSubmit (Claude Code native) to canonical beforeSubmitPrompt', () => {
-        tmpDir = mkdtempSync('superskill-mapper-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-'));
         const pluginDir = join(tmpDir, 'plugin-with-hooks');
         mkdirSync(pluginDir, { recursive: true });
         writeFileSync(
@@ -301,7 +302,7 @@ describe('mapPluginToRulesync', () => {
     });
 
     it('maps the real cc recovery skill to the installed id cc-grok-bot-register (task 0132)', () => {
-        tmpDir = mkdtempSync('superskill-mapper-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-'));
         // Regression for the double-prefix bug: the recovery skill's source directory was
         // named cc-grok-bot-register, which the existing plugin-prefix convention mapped to
         // cc-cc-grok-bot-register. R2 normalizes only that source name to grok-bot-register;
@@ -321,7 +322,7 @@ describe('mapPluginToRulesync', () => {
     });
 
     it('rejects plugin names that are not a single path segment', () => {
-        tmpDir = mkdtempSync('superskill-mapper-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-'));
         const outDir = join(tmpDir, '.rulesync');
 
         expect(() => mapPluginToRulesync(FIXTURE_DIR, '../escape', outDir)).toThrow('single path segment');
@@ -331,7 +332,7 @@ describe('mapPluginToRulesync', () => {
     it('refuses an outputDir that equals the plugin path (would wipe the source)', () => {
         // Same failure class as packageSkill bug-038: clean-before-write of the
         // source tree itself deletes skills/ before anything is mapped.
-        tmpDir = mkdtempSync('superskill-mapper-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-'));
         const pluginDir = join(tmpDir, 'plugin');
         mkdirSync(join(pluginDir, 'skills', 'alpha'), { recursive: true });
         writeFileSync(join(pluginDir, 'skills', 'alpha', 'SKILL.md'), '---\nname: alpha\n---\n# A\n');
@@ -342,7 +343,7 @@ describe('mapPluginToRulesync', () => {
     });
 
     it('refuses an outputDir that is an ancestor of the plugin path', () => {
-        tmpDir = mkdtempSync('superskill-mapper-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-'));
         const pluginDir = join(tmpDir, 'plugin');
         mkdirSync(join(pluginDir, 'skills', 'alpha'), { recursive: true });
         writeFileSync(join(pluginDir, 'skills', 'alpha', 'SKILL.md'), '---\nname: alpha\n---\n# A\n');
@@ -355,7 +356,7 @@ describe('mapPluginToRulesync', () => {
         // Even plugin/.rulesync nests under the source tree; clean-before-write of a
         // nested path is refused so a future scripts/ or skills/ collision cannot
         // silently destroy source content (matches packageSkill nesting policy).
-        tmpDir = mkdtempSync('superskill-mapper-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-'));
         const pluginDir = join(tmpDir, 'plugin');
         mkdirSync(join(pluginDir, 'skills', 'alpha'), { recursive: true });
         writeFileSync(join(pluginDir, 'skills', 'alpha', 'SKILL.md'), '---\nname: alpha\n---\n# A\n');
@@ -366,13 +367,13 @@ describe('mapPluginToRulesync', () => {
     });
 
     it('refuses outputDir that resolves to cwd (protected path)', () => {
-        tmpDir = mkdtempSync('superskill-mapper-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-'));
         expect(() => mapPluginToRulesync(FIXTURE_DIR, 'demo', process.cwd())).toThrow('protected path');
     });
 
     it('refuses outputDir that is a symlink to cwd (realpath protected path)', () => {
         // resolve() alone would accept a symlink whose string path is not cwd; realpath must catch it.
-        tmpDir = mkdtempSync('superskill-mapper-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-'));
         const linkPath = join(tmpDir, 'cwd-link');
         try {
             symlinkSync(process.cwd(), linkPath);
@@ -384,7 +385,7 @@ describe('mapPluginToRulesync', () => {
     });
 
     it('setSkillName via map preserves CRLF frontmatter when rewriting the skill name', () => {
-        tmpDir = mkdtempSync('superskill-mapper-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-'));
         const pluginDir = join(tmpDir, 'plugin');
         mkdirSync(join(pluginDir, 'skills'), { recursive: true });
         // CRLF skill with an existing name — rewrite must keep CRLF and not touch body `name:`.
@@ -405,7 +406,7 @@ describe('mapPluginToRulesync', () => {
     const DIR_FIXTURE_DIR = join(import.meta.dir, 'fixtures', 'plugin-dir');
 
     it('maps directory-layout skills (skills/<name>/SKILL.md)', () => {
-        tmpDir = mkdtempSync('superskill-mapper-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-'));
         const outDir = join(tmpDir, '.rulesync');
         const result = mapPluginToRulesync(DIR_FIXTURE_DIR, 'demo', outDir);
 
@@ -419,7 +420,7 @@ describe('mapPluginToRulesync', () => {
     });
 
     it('maps hooks from hooks/hooks.json subdirectory', () => {
-        tmpDir = mkdtempSync('superskill-mapper-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-'));
         const outDir = join(tmpDir, '.rulesync');
         const result = mapPluginToRulesync(DIR_FIXTURE_DIR, 'demo', outDir);
 
@@ -431,7 +432,7 @@ describe('mapPluginToRulesync', () => {
     });
 
     it('maps directory-layout commands and agents as skills', () => {
-        tmpDir = mkdtempSync('superskill-mapper-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-'));
         const outDir = join(tmpDir, '.rulesync');
         const result = mapPluginToRulesync(DIR_FIXTURE_DIR, 'demo', outDir);
 
@@ -443,7 +444,7 @@ describe('mapPluginToRulesync', () => {
     });
 
     it('copies skill subdirectories (references/) with reference rewriting', () => {
-        tmpDir = mkdtempSync('superskill-mapper-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-'));
         const pluginDir = join(tmpDir, 'plugin');
         const skillDir = join(pluginDir, 'skills', 'my-skill');
         mkdirSync(join(skillDir, 'references'), { recursive: true });
@@ -470,7 +471,7 @@ describe('mapPluginToRulesync', () => {
     // ── Plugin-level scripts staging (task 0090) ──
 
     it('stages plugin-level scripts/ into .rulesync/scripts/<plugin>/', () => {
-        tmpDir = mkdtempSync('superskill-mapper-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-'));
         const pluginDir = join(tmpDir, 'plugin');
         const scriptsDir = join(pluginDir, 'scripts', 'anti-hallucination');
         mkdirSync(scriptsDir, { recursive: true });
@@ -491,7 +492,7 @@ describe('mapPluginToRulesync', () => {
     });
 
     it('stages a plugin-level lib/ inside the plugin tree and retargets a scripts-root import', () => {
-        tmpDir = mkdtempSync('superskill-mapper-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-'));
         const pluginDir = join(tmpDir, 'plugin');
         mkdirSync(join(pluginDir, 'scripts'), { recursive: true });
         writeFileSync(join(pluginDir, 'scripts', 'entry.mjs'), 'import "../lib/run.generated.mjs";');
@@ -515,7 +516,7 @@ describe('mapPluginToRulesync', () => {
     });
 
     it('retargets deep climbs out of scripts/ for the staged plugin root', () => {
-        tmpDir = mkdtempSync('superskill-mapper-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-'));
         const pluginDir = join(tmpDir, 'plugin');
         mkdirSync(join(pluginDir, 'scripts', 'hooks'), { recursive: true });
         mkdirSync(join(pluginDir, 'scripts', 'feature', 'tests'), { recursive: true });
@@ -552,7 +553,7 @@ describe('mapPluginToRulesync', () => {
     });
 
     it('returns scripts: 0 when plugin has no scripts/ directory', () => {
-        tmpDir = mkdtempSync('superskill-mapper-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-'));
         const pluginDir = join(tmpDir, 'plugin');
         mkdirSync(join(pluginDir, 'skills', 'a'), { recursive: true });
         writeFileSync(join(pluginDir, 'skills', 'a', 'SKILL.md'), '---\nname: a\n---\nok');
@@ -567,7 +568,7 @@ describe('mapPluginToRulesync', () => {
     });
 
     it('maps hostile flat filenames to one YAML name scalar with or without frontmatter', () => {
-        tmpDir = mkdtempSync('superskill-mapper-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-'));
         const pluginDir = join(tmpDir, 'plugin');
         const skillsDir = join(pluginDir, 'skills');
         mkdirSync(skillsDir, { recursive: true });

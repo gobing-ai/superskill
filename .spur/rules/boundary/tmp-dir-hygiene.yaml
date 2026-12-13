@@ -1,0 +1,26 @@
+$schema: "@gobing-ai/spur/schemas/rule-file.schema.json"
+# Temp-dir hygiene — `mkdtemp` prefixes must be absolute.
+#
+# A relative prefix (`mkdtempSync('x-')`) creates the dir in the process cwd, i.e. the repo root
+# under `bun test`, bypassing the per-run TMPDIR root from `scripts/test-preload.ts`. Combined with
+# a `join(root, '..', ...)` escape it leaked `home/.agents/...` into the working tree (bug-061).
+# Template literals that start with an interpolation (`${tmpdir()}/x-`, `${cacheRoot}.tmp-`)
+# are absolute by construction and stay allowed.
+include:
+    - "apps/**/src/**/*.{ts,tsx}"
+    - "apps/**/tests/**/*.{ts,tsx}"
+    - "packages/**/src/**/*.{ts,tsx}"
+    - "packages/**/tests/**/*.{ts,tsx}"
+    - "scripts/**/*.ts"
+    - "plugins/**/*.ts"
+rules:
+    - id: tmp-dir-hygiene
+      description: >
+          `mkdtemp`/`mkdtempSync` must receive an absolute prefix, e.g.
+          `join(tmpdir(), 'name-')`. A bare string literal resolves against the cwd
+          and creates temp dirs inside the repo.
+      severity: error
+      evaluator:
+          type: rg
+          config:
+              pattern: "mkdtemp(Sync)?\\(\\s*(['\"]|`[^$])"

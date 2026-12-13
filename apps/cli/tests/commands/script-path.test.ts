@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { getEnvVar, removeEnvVar, setEnvVar } from '@gobing-ai/superskill-core';
 import { Command } from 'commander';
@@ -13,7 +14,7 @@ describe('resolveScriptPath', () => {
     });
 
     function setupTree(opts: { projectScript?: string; globalScript?: string }) {
-        tmpDir = mkdtempSync('superskill-script-path-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-script-path-'));
         const fakeHome = join(tmpDir, 'home');
         const projectRoot = join(tmpDir, 'project');
         mkdirSync(fakeHome, { recursive: true });
@@ -70,7 +71,7 @@ describe('resolveScriptPath', () => {
     });
 
     it('returns null when plugin subdir does not exist', () => {
-        tmpDir = mkdtempSync('superskill-script-path-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-script-path-'));
         const result = resolveScriptPath({
             plugin: 'nonexistent',
             rel: 'foo.js',
@@ -135,7 +136,7 @@ describe('resolveScriptPath', () => {
     });
 
     it('skips a symlinked project candidate and falls through to the global root', () => {
-        tmpDir = mkdtempSync('superskill-script-path-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-script-path-'));
         const projectRoot = join(tmpDir, 'project');
         const home = join(tmpDir, 'home');
         const outside = join(tmpDir, 'outside');
@@ -162,7 +163,7 @@ describe('resolveScriptPath', () => {
     });
 
     it('returns null when the candidate path is a directory, not a file', () => {
-        tmpDir = mkdtempSync('superskill-script-path-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-script-path-'));
         const projectRoot = join(tmpDir, 'project');
         const dirPath = join(projectRoot, '.agents', 'scripts', 'cc', 'cmd');
         mkdirSync(dirPath, { recursive: true });
@@ -187,7 +188,7 @@ describe('resolveScriptPath home resolution', () => {
     });
 
     function setupHomeAndProject(opts: { globalScript?: string }) {
-        tmpDir = mkdtempSync('superskill-script-path-home-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-script-path-home-'));
         const home = join(tmpDir, 'home');
         const projectRoot = join(tmpDir, 'project');
         mkdirSync(home, { recursive: true });
@@ -212,7 +213,7 @@ describe('resolveScriptPath home resolution', () => {
 
     it('an explicit home beats HOME_DIR', () => {
         // Both halves present: HOME_DIR points at env-home, the home option at opt-home.
-        tmpDir = mkdtempSync('superskill-script-path-home-');
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-script-path-home-'));
         const envHome = join(tmpDir, 'env-home');
         const optHome = join(tmpDir, 'opt-home');
         const projectRoot = join(tmpDir, 'project');
@@ -250,7 +251,7 @@ describe('runScriptPathAction', () => {
     });
 
     function fixture(rel: string): string {
-        const t = mkdtempSync('superskill-spa-');
+        const t = mkdtempSync(join(tmpdir(), 'superskill-spa-'));
         tmpDir = t;
         const d = join(t, '.agents', 'scripts', 'cc');
         mkdirSync(d, { recursive: true });
@@ -366,7 +367,7 @@ describe('runScriptPathAction', () => {
 
     it('0149 AC2: reports stamp metadata from the root that supplied the file (project wins)', () => {
         const projectRoot = fixture('validate.js');
-        const home = join(projectRoot, '..', 'home');
+        const home = join(projectRoot, 'home');
         const globalRoot = join(home, '.agents', 'scripts', 'cc');
         mkdirSync(globalRoot, { recursive: true });
         writeFileSync(join(globalRoot, 'validate.js'), '#!/usr/bin/env node\n// global');
@@ -384,7 +385,7 @@ describe('runScriptPathAction', () => {
 
     it('0149 AC2: reads metadata beside the returned file when only the global root has it', () => {
         const projectRoot = fixture('other.js');
-        const home = join(projectRoot, '..', 'home');
+        const home = join(projectRoot, 'home');
         const globalRoot = join(home, '.agents', 'scripts', 'cc');
         mkdirSync(globalRoot, { recursive: true });
         writeFileSync(join(globalRoot, 'validate.js'), '#!/usr/bin/env node\n// global');
@@ -458,7 +459,7 @@ describe('runScriptPathAction', () => {
     });
 
     it('--global flag skips project root', () => {
-        const t = mkdtempSync('superskill-spa-');
+        const t = mkdtempSync(join(tmpdir(), 'superskill-spa-'));
         tmpDir = t;
         const home = join(t, 'home');
         const root = join(t, 'project');

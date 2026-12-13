@@ -4,6 +4,8 @@ telemetry = false
 exact = true
 
 [test]
+# Per-run temp root, deleted on exit (see the file for the macOS resolver-stall rationale).
+preload = ["./scripts/test-preload.ts"]
 coverage = true
 coverageDir = ".coverage"
 coverageReporter = ["text", "lcov"]

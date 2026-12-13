@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseFrontmatter } from '../../src/content/frontmatter';
 import {
@@ -71,7 +72,7 @@ describe('adaptSubagentToPi', () => {
     });
 
     function setupPluginWithSkills(skillNames: string[]): (bareName: string) => boolean {
-        tmpPluginDir = mkdtempSync('superskill-pi-test-');
+        tmpPluginDir = mkdtempSync(join(tmpdir(), 'superskill-pi-test-'));
         const skillsDir = join(tmpPluginDir, 'skills');
         for (const name of skillNames) {
             mkdirSync(join(skillsDir, name), { recursive: true });
