@@ -1,15 +1,17 @@
 ---
 schema_version: 1
 name: Expose project-scoped skill trends through the gateway
-status: todo
+status: done
 template: feature-impl
 created_at: 2026-12-15T06:20:31.563Z
-updated_at: "2026-12-15T06:31:11.295Z"
+updated_at: "2026-12-15T18:25:58.080Z"
 feature_id: H23
 priority: P2
 estimate_hours: 2
 
 dependencies: ["0169"]
+done_forced: "false"
+done_reason: unforced close
 ---
 
 ## 0170. Expose project-scoped skill trends through the gateway
@@ -25,14 +27,14 @@ The existing manifest distinguishes schema checks from argv execution (`plugins/
 
 ### Requirements
 
-- [ ] R1. Register cc_skill_analyze with the exact fixed project-history invocation and only required projectRoot/path plus optional TARGETS argument.
-- [ ] R2. Verify project, path and target attribution and denied out-of-scope requests for both H23 tools over an authenticated gateway root using the installed CLI.
+- [x] R1. Register cc_skill_analyze with the exact fixed project-history invocation and only required projectRoot/path plus optional TARGETS argument.
+- [x] R2. Verify project, path and target attribution and denied out-of-scope requests for both H23 tools over an authenticated gateway root using the installed CLI.
 
 This task owns manifest registration, end-to-end evidence and feature close-out documentation.
 
 ### Acceptance Criteria
 
-- [ ] AC1 — Skill trend calls are isolated to permitted projects (req: R1, R2)
+- [x] AC1 — Skill trend calls are isolated to permitted projects (req: R1, R2)
 
 ### Q&A
 
@@ -53,18 +55,47 @@ Use 0169's verified snapshot reader and 0168's permit list and authenticated gat
 
 ### Solution
 
-<!-- Filled during implementation: file:line change map and concise rationale. -->
+Registered the read-only project-history MCP tool and verified both H23 tools through an authenticated gateway root.
+
+- `plugins/cc/mcp-tools.yaml:297` — adds `skill_analyze` (exposed as `cc_skill_analyze`) with the exact fixed argv `[superskill, skill, evolve, --analyze, --json, --mcp-project-history]`, required absolute `projectRoot`/`path`, optional `TARGETS` `target`, read-only annotations and the shared `30000` ms timeout; no writer or non-analysis flags are reachable.
+- `plugins/cc/tests/mcp-tools.test.ts:97,105` — the global read-verb guard now permits exactly the fixed analyze command (only for `skill_analyze`) and the forbidden-flag list covers `--publish-project-history`, `--confirm`, `--rollback`, `--propose-only`, `--accept`, `--reject`, `--eval-gate` and `--prune`. `:160` asserts the exact argv, param order/mappings and `TARGETS` enum; `:348` seeds two saves + publish through the 0169 source CLI in a temp project and asserts attributed `ok` output (`sampleCount` 2, path `skills/demo/SKILL.md`), target isolation (`codex` → `no_history`), relative/unlisted/escaping-path denials and byte-identical live DB/snapshot afterwards.
+- `docs/04_DESIGN.md:654,677` — MCP manifest table/section documents `cc_skill_analyze` and links the H23 design from the skill-evolve surface and the project-history contract.
+
+Gateway replay (isolated local config, Spur 0.4.64, compiled superskill 0.4.2, bearer omitted; replay script at `.spur/run/0170-gateway-replay.py`): two permitted fixture projects with same-named `skills/demo/SKILL.md` and distinct content/history plus a second same-project skill and an unlisted project. `.spur/run/0170-gateway-root-tools-list.json` shows both `cc_skill_rubric_work_order` and `cc_skill_analyze` with typed schemas; `.spur/run/0170-gateway-root-call-analyze.json` records project/path/target isolation and default-target behaviour (A demo claude 2 samples score 0.326, B demo claude 1 sample score 0.243, B other codex 1 sample, cross-target `no_history`); `.spur/run/0170-gateway-root-call-work-order.json` records the work order over the same root; `.spur/run/0170-gateway-root-call-denied.json` records relative/unlisted/escaping-symlink tool errors for both tools; `.spur/run/0170-gateway-inventory.json` shows all fixture files, stores and snapshots byte-identical with no snapshot sidecars.
 
 ### Testing
 
-<!-- Filled during verification: commands run, outcomes, coverage claim or N/A. -->
+**Pipeline verify results**
+
+- Verdict: PASS (from verdict artifact)
+
+| Requirement | Status | Evidence |
+|-------------|--------|----------|
+| R1 | MET | plugins/cc/mcp-tools.yaml:297, plugins/cc/tests/mcp-tools.test.ts:97, plugins/cc/tests/mcp-tools.test.ts:160, plugins/cc/tests/mcp-tools.test.ts:348 |
+| R2 | MET | .spur/run/0170-gateway-root-tools-list.json:1, .spur/run/0170-gateway-root-call-analyze.json:1, .spur/run/0170-gateway-root-call-work-order.json:1, .spur/run/0170-gateway-root-call-denied.json:1, .spur/run/0170-gateway-inventory.json:1 |
+
+| Acceptance Criteria | Status | Evidence Type | Evidence |
+|---------------------|--------|---------------|----------|
+| AC1 | MET | command | bun run test-pre-check (PASS) |
+- Coverage: N/A (verdict-based; verify pipeline does not measure code coverage)
 
 ### Review
 
-<!-- Filled during review: P1-P4 findings, residual risk, and final disposition. -->
+**SECU findings** (pipeline review step — verdict: PASS)
+
+| Priority | Dimension | Location | Finding |
+|----------|-----------|----------|---------|
+| P4 | Test rigor | `plugins/cc/tests/mcp-tools.test.ts:348` | The execution leg asserts deny errors via exit status + stderr length; gateway receipts additionally cover exact tool-error messages for both H23 tools. No action. |
+
+No P1–P3 findings. R1–R2 and AC1 certified MET in `.spur/run/62897d5e-7fdb-40ea-84df-cc1311290ee6-review-cert.json`; gateway replay receipts and inventory hashes live under `.spur/run/0170-gateway-*` (Spur 0.4.64, compiled superskill 0.4.2, bearer omitted).
 
 ### References
 
 <!-- Links to the parent feature, design docs, related tasks, or external references. -->
 
 ### History
+
+- 2026-12-15T18:23:56.573Z todo → wip (system)
+- 2026-12-15T18:25:57.026Z wip → testing (system)
+- 2026-12-15T18:25:58.076Z testing → done (system)
+

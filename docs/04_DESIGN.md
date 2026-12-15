@@ -400,6 +400,9 @@ accept it because their output contracts have no invocation-mode field.
 files, while an existing companion blocks an unforced scaffold before `SKILL.md` is written.
 
 `agent|command|magent|skill evolve` share the evolve surface from phase 2, including `--eval-gate`.
+`skill evolve` alone also registers `--mcp-project-history` and `--project-root <root>` for the
+read-only MCP project-history mode (see [H23 design](design/mcp-read-only-follow-ups.md#h23-skill-work-orders-and-trends)
+and the project-history section below).
 `--margin` must be a finite number in `[0, 1]`; invalid `--from` dates and unsafe proposal IDs are
 rejected. A saved evaluation result carries its exact `evaluationId`, which the evolve transaction
 uses as the proposal's `verify_id`.
@@ -648,6 +651,7 @@ Spur exposes each entry as `cc_<name>`. The dispatcher builds the argv from a fi
 | `cc_<noun>_evaluate` | `superskill <noun> evaluate --json <path>` (+`--target <t>`) | `path: string` (required, absolute), `target?: enum TARGETS` |
 | `cc_script_verify` | `superskill script verify --global --json <plugin>` | `plugin: string` (required) |
 | `cc_skill_rubric_work_order` | `superskill skill evaluate --json --mcp-work-order --project-root <root> <path>` (+`--target <t>`) | `projectRoot: string` (required, absolute, allowlisted), `path: string` (required, absolute), `target?: enum TARGETS` |
+| `cc_skill_analyze` | `superskill skill evolve --analyze --json --mcp-project-history --project-root <root> <path>` (+`--target <t>`) | `projectRoot: string` (required, absolute, allowlisted), `path: string` (required, absolute), `target?: enum TARGETS` |
 
 `<noun>` ∈ skill, agent, command, hook, magent. The `<noun>_*` tools take the `target` enum from `TARGETS` in `packages/core/src/targets.ts`. `path` is always absolute, because cwd is the superskill repo and not the calling project. `skill_list` and `script_verify` pin `--global`: in project scope they would report on the superskill repo (the cwd), not the caller's project. A `validate` result with exit 0 (valid, including valid with warnings) prints on stdout. An invalid result (exit 1) or a missing file (exit 2) prints on stderr, which reaches the caller as a tool error that carries the findings. `script verify` reports drift with exit 2, but it writes the reason and the changed/added/removed paths to stderr (`apps/cli/src/commands/script-verify.ts:175`), so the tool error carries them. That is unlike `update --check`, whose report is stdout-only. Never exposed: verbs that write files or the score store (`install`, `update`, skill `add/remove/update`, `scaffold`, `refine`, `evolve` apply, `evaluate --save/--ingest`, `package`, `migrate`) and code runners (`script run`, `hook run/emit`). `update --check` and `doctor` are deferred to H24.
 
@@ -670,7 +674,7 @@ under `.superskill/`, chmod `0600`, then atomically renamed over
 snapshot and says the score was already saved; concurrent refreshes use the last completed publish.
 
 `skill evolve <path> --analyze --json --mcp-project-history --project-root <root>` is the dedicated
-read-only analysis mode. It resolves the scope through `resolveMcpSkillScope` (same
+read-only analysis mode (`cc_skill_analyze`, ADR-043 / [H23 design](design/mcp-read-only-follow-ups.md#h23-skill-work-orders-and-trends)). It resolves the scope through `resolveMcpSkillScope` (same
 `SUPERSKILL_MCP_PROJECT_ROOTS` allowlist as the work order), then reads the snapshot at
 `<root>/.superskill/evaluations.snapshot.db` with `bun:sqlite` through a `pathToFileURL` immutable
 read-only URI (`mode=ro&immutable=1`). It rejects symbolic links at the snapshot filename and any

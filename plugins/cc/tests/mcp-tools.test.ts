@@ -26,6 +26,7 @@ const EXPECTED_TOOLS = [
     'skill_list',
     'script_verify',
     'skill_rubric_work_order',
+    'skill_analyze',
     ...NOUNS.flatMap((n) => [`${n}_validate`, `${n}_evaluate`]),
 ].sort();
 
@@ -85,7 +86,7 @@ afterAll(() => {
 });
 
 describe('plugins/cc/mcp-tools.yaml — 1447 manifest contract', () => {
-    it('declares schema_version 1 and exactly the 13 scoped tools', () => {
+    it('declares schema_version 1 and exactly the 14 scoped tools', () => {
         expect(manifest.schema_version).toBe(1);
         expect(manifest.tools.map((tool) => tool.name).sort()).toEqual(EXPECTED_TOOLS);
         expect(byName.has('install_preview')).toBe(false);
@@ -93,15 +94,36 @@ describe('plugins/cc/mcp-tools.yaml — 1447 manifest contract', () => {
 
     it('every tool is read-only, idempotent, starts with the installed binary and reaches only read verbs', () => {
         const readVerbs = ['list', 'verify', 'validate', 'evaluate'];
+        const fixedAnalyzeCommand = ['superskill', 'skill', 'evolve', '--analyze', '--json', '--mcp-project-history'];
         for (const tool of manifest.tools) {
             expect(tool.annotations).toEqual({ readOnlyHint: true, destructiveHint: false, idempotentHint: true });
             expect(tool.description.length).toBeGreaterThan(0);
             expect(tool.output).toBe('json');
             expect(tool.timeoutMs).toBe(30000);
             expect(tool.command[0]).toBe('superskill');
-            expect(readVerbs).toContain(tool.command[2]);
+            if (tool.command.join(' ') === fixedAnalyzeCommand.join(' ')) {
+                expect(tool.name).toBe('skill_analyze');
+            } else {
+                expect(readVerbs).toContain(tool.command[2]);
+            }
             const argv = [...tool.command, ...Object.values(tool.args ?? {}).flat()];
-            for (const flag of ['--save', '--ingest', '--rubric', '--history', '--auto', '--dry-run', '--apply']) {
+            for (const flag of [
+                '--save',
+                '--ingest',
+                '--rubric',
+                '--history',
+                '--auto',
+                '--dry-run',
+                '--apply',
+                '--publish-project-history',
+                '--confirm',
+                '--rollback',
+                '--propose-only',
+                '--accept',
+                '--reject',
+                '--eval-gate',
+                '--prune',
+            ]) {
                 expect(argv).not.toContain(flag);
             }
             for (const key of Object.keys(tool.params ?? {})) {
@@ -124,6 +146,27 @@ describe('plugins/cc/mcp-tools.yaml — 1447 manifest contract', () => {
     it('skill_rubric_work_order pins the fixed read-only evaluate argv and scope params', () => {
         const tool = byName.get('skill_rubric_work_order');
         expect(tool?.command).toEqual(['superskill', 'skill', 'evaluate', '--json', '--mcp-work-order']);
+        expect(Object.keys(tool?.params ?? {})).toEqual(['projectRoot', 'path', 'target']);
+        expect(tool?.params?.projectRoot?.required).toBe(true);
+        expect(tool?.params?.path?.required).toBe(true);
+        expect(tool?.params?.target?.enum).toEqual([...TARGETS]);
+        expect(tool?.args).toEqual({
+            projectRoot: ['--project-root', '{value}'],
+            path: ['{value}'],
+            target: ['--target', '{value}'],
+        });
+    });
+
+    it('skill_analyze pins the fixed read-only project-history argv and scope params', () => {
+        const tool = byName.get('skill_analyze');
+        expect(tool?.command).toEqual([
+            'superskill',
+            'skill',
+            'evolve',
+            '--analyze',
+            '--json',
+            '--mcp-project-history',
+        ]);
         expect(Object.keys(tool?.params ?? {})).toEqual(['projectRoot', 'path', 'target']);
         expect(tool?.params?.projectRoot?.required).toBe(true);
         expect(tool?.params?.path?.required).toBe(true);
@@ -204,9 +247,9 @@ function makeProject(prefix: string): { root: string; skillDir: string } {
 }
 
 /** Run the source CLI directly (bypasses the manifest argv) with an explicit environment. */
-function runCliDirect(argv: string[], env: Record<string, string>) {
+function runCliDirect(argv: string[], env: Record<string, string>, cwd = workdir) {
     return spawnSync(process.execPath, [CLI_ENTRY, ...argv], {
-        cwd: workdir,
+        cwd,
         env: { ...getEnvVars(), ...env },
         encoding: 'utf-8',
     });
@@ -300,4 +343,68 @@ describe('plugins/cc/mcp-tools.yaml — skill_rubric_work_order scope and packag
         expect(existsSync(join(root, '.superskill'))).toBe(false);
         expect(existsSync(join(home, '.superskill'))).toBe(false);
     }, 30_000);
+});
+
+describe('plugins/cc/mcp-tools.yaml — skill_analyze project-scoped history', () => {
+    it('returns attributed trends and rejects out-of-scope targets, paths and roots', () => {
+        const project = makeProject('proj-analyze-a-');
+        mkdirSync(join(project.root, '.superskill'), { recursive: true });
+        const home = mkdtempSync(join(workdir, 'home-analyze-'));
+        const env = { HOME: home, SUPERSKILL_MCP_PROJECT_ROOTS: JSON.stringify([project.root]) };
+        for (let i = 0; i < 2; i++) {
+            const save = runCliDirect(
+                ['skill', 'evaluate', project.skillDir, '--save', '--publish-project-history', '--json'],
+                env,
+                project.root,
+            );
+            expect(save.status).toBe(0);
+        }
+        const dirBefore = readFileSync(join(project.root, '.superskill', 'evaluations.db'));
+        const snapshotBefore = readFileSync(join(project.root, '.superskill', 'evaluations.snapshot.db'));
+
+        const result = runTool(
+            'skill_analyze',
+            { projectRoot: project.root, path: project.skillDir, target: 'claude' },
+            { env },
+        );
+        expect(result.status).toBe(0);
+        const report = JSON.parse(result.stdout) as {
+            status: string;
+            path: string;
+            target: string;
+            sampleCount: number;
+            baseline: { score: number; evaluatedAt: string };
+            trends: unknown[];
+        };
+        expect(report.status).toBe('ok');
+        expect(report.path).toBe('skills/demo/SKILL.md');
+        expect(report.target).toBe('claude');
+        expect(report.sampleCount).toBe(2);
+        expect(typeof report.baseline.score).toBe('number');
+        expect(report.trends.length).toBeGreaterThan(0);
+
+        const codex = runTool(
+            'skill_analyze',
+            { projectRoot: project.root, path: project.skillDir, target: 'codex' },
+            { env },
+        );
+        expect(codex.status).toBe(0);
+        expect(JSON.parse(codex.stdout).status).toBe('no_history');
+
+        const other = makeProject('proj-analyze-b-');
+        symlinkSync(other.skillDir, join(project.root, 'skills', 'escape'));
+        for (const supplied of [
+            { projectRoot: project.root, path: 'skills/demo' },
+            { projectRoot: other.root, path: other.skillDir },
+            { projectRoot: project.root, path: join(project.root, 'skills', 'escape') },
+        ]) {
+            const denied = runTool('skill_analyze', supplied, { env });
+            expect(denied.status).not.toBe(0);
+            expect(denied.stderr.length).toBeGreaterThan(0);
+        }
+        expect(readFileSync(join(project.root, '.superskill', 'evaluations.db')).equals(dirBefore)).toBe(true);
+        expect(readFileSync(join(project.root, '.superskill', 'evaluations.snapshot.db')).equals(snapshotBefore)).toBe(
+            true,
+        );
+    }, 60_000);
 });
