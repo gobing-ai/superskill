@@ -1861,3 +1861,71 @@ describe('update --report-only (H24 / ADR-044)', () => {
         expect(envelope.diagnostics).toBeUndefined();
     });
 });
+
+async function runUpdateCli(args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
+    let stdout = '';
+    let stderr = '';
+    const spyOut = spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+        stdout += String(chunk);
+        return true;
+    });
+    const spyErr = spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+        stderr += String(chunk);
+        return true;
+    });
+    const exits: number[] = [];
+    const spyExit = spyOn(process, 'exit').mockImplementation(((code?: number) => {
+        exits.push(code ?? 0);
+        throw new Error(`exit:${code}`);
+    }) as typeof process.exit);
+    const program = new Command();
+    registerUpdate(program);
+    try {
+        await program.parseAsync(['update', ...args], { from: 'user' });
+    } catch {
+        // process.exit is mocked to unwind the action.
+    } finally {
+        spyOut.mockRestore();
+        spyErr.mockRestore();
+        spyExit.mockRestore();
+    }
+    return { code: exits[0] ?? 0, stdout, stderr };
+}
+
+describe('update report-only CLI error boundary (H24 / task 0173)', () => {
+    it('exits nonzero with stderr diagnostics on report-only misuse', async () => {
+        workspace();
+        const cases: string[][] = [
+            ['--report-only'],
+            ['--report-only', '--json'],
+            ['--report-only', '--check', '--json', '--no-global'],
+            ['--report-only', '--json', '--no-global'],
+        ];
+        for (const args of cases) {
+            const result = await runUpdateCli(args);
+            expect(result.code).not.toBe(0);
+            expect(result.stderr).toContain('Error:');
+            expect(result.stderr).toContain('--report-only');
+        }
+    });
+
+    it('runs a valid report-only invocation without dispatching update apply', async () => {
+        const root = workspace();
+        setEnvVar('HOME_DIR', root);
+        const pluginRoot = writePlugin(root, 'demo', '1.0.0', '# old\n');
+        const market = writeMarket(root, 'demo', '2.0.0');
+        writeManifest(root, 'demo', pluginRoot, { version: '1.0.0', locator: market });
+        const manifestPath = join(root, '.superskill', 'manifests', 'codex', 'demo', '.superskill-manifest.json');
+        const pluginFile = join(pluginRoot, 'skills', 'a.md');
+        const manifestBefore = readFileSync(manifestPath, 'utf-8');
+        const pluginBefore = readFileSync(pluginFile, 'utf-8');
+
+        const result = await runUpdateCli(['--check', '--json', '--report-only']);
+        expect(result.code).toBe(0);
+        const envelope = JSON.parse(result.stdout) as UpdateJsonEnvelope;
+        expect(envelope.exitCode).toBe(1);
+        expect(envelope.rows.some((row) => row.name === 'demo' && row.status === 'stale')).toBe(true);
+        expect(readFileSync(manifestPath, 'utf-8')).toBe(manifestBefore);
+        expect(readFileSync(pluginFile, 'utf-8')).toBe(pluginBefore);
+    });
+});
