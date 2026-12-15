@@ -862,7 +862,7 @@ an entry at all.
 
 ## ADR-042: Read-only CLI checks are exposed as `cc_*` MCP tools through spur's manifest contract
 
-**Status:** Proposed (2026-12-14, feature H22) · **Date:** 2026-12-14
+**Status:** Accepted (2026-12-14, feature H22) · **Date:** 2026-12-14
 
 **Decision.** superskill exposes a curated set of CLI verbs as MCP tools by shipping `plugins/cc/mcp-tools.yaml` in spur's downstream manifest contract (spur-new task 1447). It writes no MCP server code and no workflow wrappers. The first release has 12 tools: `skill_list`, `script_verify`, and `<noun>_validate`/`<noun>_evaluate` for skill, agent, command, hook and magent. All are `readOnlyHint: true` and idempotent. The rules:
 - Each tool runs the installed `superskill` binary with `--json`.

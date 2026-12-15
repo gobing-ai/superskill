@@ -635,7 +635,7 @@ Non-`hooks` top-level fields (including `minCliVersion`) survive round-trip conv
 
 ## MCP tool manifest (`plugins/cc/mcp-tools.yaml`)
 
-⏳ planned — ADR-042, feature H22. The contract is owned upstream: spur-new task 1447, `apps/cli/schemas/mcp-tools.schema.json`.
+✅ done — ADR-042, feature H22. The manifest is `plugins/cc/mcp-tools.yaml`; `plugins/cc/tests/mcp-tools.test.ts` pins the contract and runs each argv against the source CLI. The contract is owned upstream: spur-new task 1447, `apps/cli/schemas/mcp-tools.schema.json`. The tool argv calls the installed `superskill`, so an exit-0 `validate` result reaches the caller only on a build that includes the stdout routing fix (task 0166).
 
 Spur exposes each entry as `cc_<name>`. The dispatcher builds the argv from a fixed `command` plus one fragment per supplied param, with no shell. It runs with cwd set to the superskill repo, and the MCP auth env var is blanked. A non-zero exit becomes a tool error that carries the stderr tail. Every tool is `readOnlyHint: true, destructiveHint: false, idempotentHint: true`, uses `output: json`, and has `timeoutMs: 30000`.
 

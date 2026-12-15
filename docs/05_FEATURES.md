@@ -381,6 +381,7 @@ Tasks: 0097 (scaffold), 0098 (source-parser/sanitize/frontmatter), 0099 (agents/
 | ID | Feature | Status | Files |
 |----|---------|--------|-------|
 | H2 | [CC plugin security and contract integrity](features/H2_cc-plugin-security-and-contract-integrity.md) | ✅ | `plugins/cc/**`, `plugins/cc/tests/*` |
+| H22 | [MCP tool registration (plugins/cc/mcp-tools.yaml)](features/H22_mcp-tool-registration-plugins-cc-mcp-tools-yaml.md) | ✅ | `plugins/cc/mcp-tools.yaml`, `plugins/cc/tests/mcp-tools.test.ts` |
 
 ---
 

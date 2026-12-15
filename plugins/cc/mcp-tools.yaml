@@ -1,0 +1,268 @@
+schema_version: 1
+tools:
+  - name: skill_list
+    description: List globally installed skills as JSON. Pins --global because tools run with cwd set to the superskill repo, not the calling project.
+    annotations:
+      readOnlyHint: true
+      destructiveHint: false
+      idempotentHint: true
+    command: [superskill, skill, list, --global, --json]
+    output: json
+    timeoutMs: 30000
+
+  - name: script_verify
+    description: Verify the installed scripts of a plugin against its canonical source. A drift result exits 2 and its detail reaches the caller as a tool error.
+    annotations:
+      readOnlyHint: true
+      destructiveHint: false
+      idempotentHint: true
+    params:
+      plugin:
+        type: string
+        description: Installed plugin name to verify in global scope.
+        required: true
+    command: [superskill, script, verify, --global, --json]
+    args:
+      plugin: ["{value}"]
+    output: json
+    timeoutMs: 30000
+
+  - name: skill_validate
+    description: Validate a skill definition for a target platform. `path` must be absolute because tools run with cwd set to the superskill repo. An invalid result returns a tool error carrying the findings.
+    annotations:
+      readOnlyHint: true
+      destructiveHint: false
+      idempotentHint: true
+    params:
+      path:
+        type: string
+        description: Absolute path to the skill file or directory to validate.
+        required: true
+      target:
+        type: string
+        description: Target agent platform to validate against.
+        enum: [claude, codex, pi, omp, opencode, antigravity-cli, antigravity-ide, hermes, grok]
+      strict:
+        type: boolean
+        description: Treat validation warnings as errors.
+    command: [superskill, skill, validate, --json]
+    args:
+      path: ["{value}"]
+      target: ["--target", "{value}"]
+      strict: ["--strict"]
+    output: json
+    timeoutMs: 30000
+
+  - name: skill_evaluate
+    description: Evaluate the quality rubric of a skill definition for a target platform. `path` must be absolute because tools run with cwd set to the superskill repo.
+    annotations:
+      readOnlyHint: true
+      destructiveHint: false
+      idempotentHint: true
+    params:
+      path:
+        type: string
+        description: Absolute path to the skill file or directory to evaluate.
+        required: true
+      target:
+        type: string
+        description: Target agent platform to evaluate against.
+        enum: [claude, codex, pi, omp, opencode, antigravity-cli, antigravity-ide, hermes, grok]
+    command: [superskill, skill, evaluate, --json]
+    args:
+      path: ["{value}"]
+      target: ["--target", "{value}"]
+    output: json
+    timeoutMs: 30000
+
+  - name: agent_validate
+    description: Validate a agent definition for a target platform. `path` must be absolute because tools run with cwd set to the superskill repo. An invalid result returns a tool error carrying the findings.
+    annotations:
+      readOnlyHint: true
+      destructiveHint: false
+      idempotentHint: true
+    params:
+      path:
+        type: string
+        description: Absolute path to the agent file or directory to validate.
+        required: true
+      target:
+        type: string
+        description: Target agent platform to validate against.
+        enum: [claude, codex, pi, omp, opencode, antigravity-cli, antigravity-ide, hermes, grok]
+      strict:
+        type: boolean
+        description: Treat validation warnings as errors.
+    command: [superskill, agent, validate, --json]
+    args:
+      path: ["{value}"]
+      target: ["--target", "{value}"]
+      strict: ["--strict"]
+    output: json
+    timeoutMs: 30000
+
+  - name: agent_evaluate
+    description: Evaluate the quality rubric of a agent definition for a target platform. `path` must be absolute because tools run with cwd set to the superskill repo.
+    annotations:
+      readOnlyHint: true
+      destructiveHint: false
+      idempotentHint: true
+    params:
+      path:
+        type: string
+        description: Absolute path to the agent file or directory to evaluate.
+        required: true
+      target:
+        type: string
+        description: Target agent platform to evaluate against.
+        enum: [claude, codex, pi, omp, opencode, antigravity-cli, antigravity-ide, hermes, grok]
+    command: [superskill, agent, evaluate, --json]
+    args:
+      path: ["{value}"]
+      target: ["--target", "{value}"]
+    output: json
+    timeoutMs: 30000
+
+  - name: command_validate
+    description: Validate a command definition for a target platform. `path` must be absolute because tools run with cwd set to the superskill repo. An invalid result returns a tool error carrying the findings.
+    annotations:
+      readOnlyHint: true
+      destructiveHint: false
+      idempotentHint: true
+    params:
+      path:
+        type: string
+        description: Absolute path to the command file or directory to validate.
+        required: true
+      target:
+        type: string
+        description: Target agent platform to validate against.
+        enum: [claude, codex, pi, omp, opencode, antigravity-cli, antigravity-ide, hermes, grok]
+      strict:
+        type: boolean
+        description: Treat validation warnings as errors.
+    command: [superskill, command, validate, --json]
+    args:
+      path: ["{value}"]
+      target: ["--target", "{value}"]
+      strict: ["--strict"]
+    output: json
+    timeoutMs: 30000
+
+  - name: command_evaluate
+    description: Evaluate the quality rubric of a command definition for a target platform. `path` must be absolute because tools run with cwd set to the superskill repo.
+    annotations:
+      readOnlyHint: true
+      destructiveHint: false
+      idempotentHint: true
+    params:
+      path:
+        type: string
+        description: Absolute path to the command file or directory to evaluate.
+        required: true
+      target:
+        type: string
+        description: Target agent platform to evaluate against.
+        enum: [claude, codex, pi, omp, opencode, antigravity-cli, antigravity-ide, hermes, grok]
+    command: [superskill, command, evaluate, --json]
+    args:
+      path: ["{value}"]
+      target: ["--target", "{value}"]
+    output: json
+    timeoutMs: 30000
+
+  - name: hook_validate
+    description: Validate a hook definition for a target platform. `path` must be absolute because tools run with cwd set to the superskill repo. An invalid result returns a tool error carrying the findings.
+    annotations:
+      readOnlyHint: true
+      destructiveHint: false
+      idempotentHint: true
+    params:
+      path:
+        type: string
+        description: Absolute path to the hook file or directory to validate.
+        required: true
+      target:
+        type: string
+        description: Target agent platform to validate against.
+        enum: [claude, codex, pi, omp, opencode, antigravity-cli, antigravity-ide, hermes, grok]
+      strict:
+        type: boolean
+        description: Treat validation warnings as errors.
+    command: [superskill, hook, validate, --json]
+    args:
+      path: ["{value}"]
+      target: ["--target", "{value}"]
+      strict: ["--strict"]
+    output: json
+    timeoutMs: 30000
+
+  - name: hook_evaluate
+    description: Evaluate the quality rubric of a hook definition for a target platform. `path` must be absolute because tools run with cwd set to the superskill repo.
+    annotations:
+      readOnlyHint: true
+      destructiveHint: false
+      idempotentHint: true
+    params:
+      path:
+        type: string
+        description: Absolute path to the hook file or directory to evaluate.
+        required: true
+      target:
+        type: string
+        description: Target agent platform to evaluate against.
+        enum: [claude, codex, pi, omp, opencode, antigravity-cli, antigravity-ide, hermes, grok]
+    command: [superskill, hook, evaluate, --json]
+    args:
+      path: ["{value}"]
+      target: ["--target", "{value}"]
+    output: json
+    timeoutMs: 30000
+
+  - name: magent_validate
+    description: Validate a magent definition for a target platform. `path` must be absolute because tools run with cwd set to the superskill repo. An invalid result returns a tool error carrying the findings.
+    annotations:
+      readOnlyHint: true
+      destructiveHint: false
+      idempotentHint: true
+    params:
+      path:
+        type: string
+        description: Absolute path to the magent file or directory to validate.
+        required: true
+      target:
+        type: string
+        description: Target agent platform to validate against.
+        enum: [claude, codex, pi, omp, opencode, antigravity-cli, antigravity-ide, hermes, grok]
+      strict:
+        type: boolean
+        description: Treat validation warnings as errors.
+    command: [superskill, magent, validate, --json]
+    args:
+      path: ["{value}"]
+      target: ["--target", "{value}"]
+      strict: ["--strict"]
+    output: json
+    timeoutMs: 30000
+
+  - name: magent_evaluate
+    description: Evaluate the quality rubric of a magent definition for a target platform. `path` must be absolute because tools run with cwd set to the superskill repo.
+    annotations:
+      readOnlyHint: true
+      destructiveHint: false
+      idempotentHint: true
+    params:
+      path:
+        type: string
+        description: Absolute path to the magent file or directory to evaluate.
+        required: true
+      target:
+        type: string
+        description: Target agent platform to evaluate against.
+        enum: [claude, codex, pi, omp, opencode, antigravity-cli, antigravity-ide, hermes, grok]
+    command: [superskill, magent, evaluate, --json]
+    args:
+      path: ["{value}"]
+      target: ["--target", "{value}"]
+    output: json
+    timeoutMs: 30000
