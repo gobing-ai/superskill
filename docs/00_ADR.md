@@ -876,3 +876,23 @@ an entry at all.
 **Why.** The Spur gateway already routes manifest tools from any registered project, so one YAML file makes superskill's quality checks callable from every project with typed schemas. A workflow wrapper would create a run row on every call, and workflow tools can't be marked read-only (1447 correction 3). The installed binary keeps the tools working while this repo is mid-edit. The repo-local drift test still runs each argv against the CLI.
 
 **Detail:** [04_DESIGN.md § MCP tool manifest](04_DESIGN.md#mcp-tool-manifest-plugins-cc-mcp-tools-yaml).
+
+## ADR-043: Project roots bound MCP skill work orders and history
+
+**Status:** Proposed (H23) · **Date:** 2026-12-14
+
+**Decision.** Require operator-permitted project roots for the skill work-order and trend tools. Use the installed rubric for both the scoring work order and its baseline. Read attributable trends from an atomically published, immutable project history snapshot. Amend ADR-014 only to permit a `bun:sqlite` reader for that snapshot. The live store and snapshot publication use the existing ts-db facade.
+
+**Why.** A work order includes source text, names alone cannot attribute scores to an artifact, and opening the live WAL database read-only can still modify its shared-memory sidecar.
+
+**Detail:** [Design for H23 and H24](design/mcp-read-only-follow-ups.md#h23-skill-work-orders-and-trends).
+
+## ADR-044: Explicit report mode for read-only MCP checks
+
+**Status:** Proposed (H24) · **Date:** 2026-12-14
+
+**Decision.** Amend ADR-042's deferral for update check and Grok Bot doctor. An explicit JSON report mode returns process success for a complete domain report and carries the check outcome in the report.
+
+**Why.** The manifest executor can deliver full reports through its current JSON success path while existing CLI callers keep their exit-code contract.
+
+**Detail:** [Design for H23 and H24](design/mcp-read-only-follow-ups.md#h24-update-check-and-grok-bot-doctor).
