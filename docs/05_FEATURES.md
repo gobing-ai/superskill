@@ -2,10 +2,10 @@
 doc: 05_FEATURES
 owns: STATUS — feature decomposition + state (✅ done / 🔶 partial / ⏳ planned / 💤 deferred)
 authority: derived
-version: 6.6.0
+version: 6.7.0
 derived_from: [01_PRD, 02_ROADMAP]
 owner: Robin Min
-updated_at: 2026-10-12
+updated_at: 2026-12-15
 read_before: finding a feature's state; edit when a feature's status changes
 edit_rules: 99 §6.6
 sync: [T4]
@@ -382,6 +382,7 @@ Tasks: 0097 (scaffold), 0098 (source-parser/sanitize/frontmatter), 0099 (agents/
 |----|---------|--------|-------|
 | H2 | [CC plugin security and contract integrity](features/H2_cc-plugin-security-and-contract-integrity.md) | ✅ | `plugins/cc/**`, `plugins/cc/tests/*` |
 | H22 | [MCP tool registration (plugins/cc/mcp-tools.yaml)](features/H22_mcp-tool-registration-plugins-cc-mcp-tools-yaml.md) | ✅ | `plugins/cc/mcp-tools.yaml`, `plugins/cc/tests/mcp-tools.test.ts` |
+| H23 | [Project-scoped skill rubric work orders and evaluation trends](features/H23_mcp-second-wave-analysis-tools-evolve-analyze-rubric-envelope.md) | ✅ | `plugins/cc/tests/mcp-tools.test.ts`, `apps/cli/tests/commands/skill-project-history.test.ts` |
 
 ---
 

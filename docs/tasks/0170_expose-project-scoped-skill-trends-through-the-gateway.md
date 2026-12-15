@@ -4,7 +4,7 @@ name: Expose project-scoped skill trends through the gateway
 status: done
 template: feature-impl
 created_at: 2026-12-15T06:20:31.563Z
-updated_at: "2026-12-15T18:25:58.080Z"
+updated_at: "2026-12-15T21:26:53.292Z"
 feature_id: H23
 priority: P2
 estimate_hours: 2
@@ -48,10 +48,10 @@ Use 0169's verified snapshot reader and 0168's permit list and authenticated gat
 
 ### Plan
 
-- [ ] R1: Add the exact manifest and argv assertions before registration, then register the trend tool and update the owning docs.
-- [ ] R2: Seed and publish fixture history through 0169's local CLI in two projects with the same skill name and distinct score data. Include differing target records, an unlisted project and an escaping symlink.
-- [ ] R2: Call tools/list and both tools through the authenticated gateway root with the installed CLI. Assert typed schema and expected history while relative/unlisted/escaping paths return tool errors. Compare fixture hashes and capture sanitized replay evidence.
-- [ ] R1–R2: Run repository gates and link the gateway receipts for feature completion.
+- [x] R1: Add the exact manifest and argv assertions before registration, then register the trend tool and update the owning docs.
+- [x] R2: Seed and publish fixture history through 0169's local CLI in two projects with the same skill name and distinct score data. Include differing target records, an unlisted project and an escaping symlink.
+- [x] R2: Call tools/list and both tools through the authenticated gateway root with the installed CLI. Assert typed schema and expected history while relative/unlisted/escaping paths return tool errors. Compare fixture hashes and capture sanitized replay evidence.
+- [x] R1–R2: Run repository gates and link the gateway receipts for feature completion.
 
 ### Solution
 
@@ -71,12 +71,12 @@ Gateway replay (isolated local config, Spur 0.4.64, compiled superskill 0.4.2, b
 
 | Requirement | Status | Evidence |
 |-------------|--------|----------|
-| R1 | MET | plugins/cc/mcp-tools.yaml:297, plugins/cc/tests/mcp-tools.test.ts:97, plugins/cc/tests/mcp-tools.test.ts:160, plugins/cc/tests/mcp-tools.test.ts:348 |
-| R2 | MET | .spur/run/0170-gateway-root-tools-list.json:1, .spur/run/0170-gateway-root-call-analyze.json:1, .spur/run/0170-gateway-root-call-work-order.json:1, .spur/run/0170-gateway-root-call-denied.json:1, .spur/run/0170-gateway-inventory.json:1 |
+| R1 | MET | plugins/cc/mcp-tools.yaml:297 and plugins/cc/tests/mcp-tools.test.ts:348 verify fixed analysis argv and typed input. Fresh gateway tool listing verifies both deployed schemas. |
+| R2 | MET | Gateway replay `.spur/run/H23-force-gateway.json` line 1 — two allowed projects and separate targets, denied requests for both tools and unchanged fixture hashes. |
 
 | Acceptance Criteria | Status | Evidence Type | Evidence |
 |---------------------|--------|---------------|----------|
-| AC1 | MET | command | bun run test-pre-check (PASS) |
+| Skill trend calls are isolated to permitted projects | MET | command | python3 .spur/run/H23-force-gateway.py (PASS, 13 authenticated requests and unchanged fixture files) |
 - Coverage: N/A (verdict-based; verify pipeline does not measure code coverage)
 
 ### Review

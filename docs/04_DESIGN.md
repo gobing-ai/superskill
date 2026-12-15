@@ -655,7 +655,7 @@ Spur exposes each entry as `cc_<name>`. The dispatcher builds the argv from a fi
 
 `<noun>` ∈ skill, agent, command, hook, magent. The `<noun>_*` tools take the `target` enum from `TARGETS` in `packages/core/src/targets.ts`. `path` is always absolute, because cwd is the superskill repo and not the calling project. `skill_list` and `script_verify` pin `--global`: in project scope they would report on the superskill repo (the cwd), not the caller's project. A `validate` result with exit 0 (valid, including valid with warnings) prints on stdout. An invalid result (exit 1) or a missing file (exit 2) prints on stderr, which reaches the caller as a tool error that carries the findings. `script verify` reports drift with exit 2, but it writes the reason and the changed/added/removed paths to stderr (`apps/cli/src/commands/script-verify.ts:175`), so the tool error carries them. That is unlike `update --check`, whose report is stdout-only. Never exposed: verbs that write files or the score store (`install`, `update`, skill `add/remove/update`, `scaffold`, `refine`, `evolve` apply, `evaluate --save/--ingest`, `package`, `migrate`) and code runners (`script run`, `hook run/emit`). `update --check` and `doctor` are deferred to H24.
 
-`cc_skill_rubric_work_order` (ADR-043, feature H23) is the first project-scoped MCP tool. `superskill skill evaluate --mcp-work-order --project-root <root> <path>` resolves the scope through `resolveMcpSkillScope` (`apps/cli/src/commands/mcp-project-scope.ts`): `projectRoot` must be an existing absolute directory whose canonical path exactly matches the JSON string array in `SUPERSKILL_MCP_PROJECT_ROOTS`, and `path` must resolve (after canonicalization) to a regular `SKILL.md` inside that root. Relative paths, missing/malformed configuration, unlisted roots and symlinks escaping the root exit 1 on stderr. The mode rejects `--save`, `--ingest`, `--history` and `--rubric` before reading source or touching the store; `--publish-project-history` is not rejected but is inert, because the work-order branch returns before the publish checks. It always emits the scoring envelope with the packaged `skill.yaml` rubric, so the emitted rubric and weighted baseline ignore any `~/.superskill/rubrics/` override (unlike ordinary `evaluate`).
+`cc_skill_rubric_work_order` (ADR-043, feature H23) is the first project-scoped MCP tool. `superskill skill evaluate --mcp-work-order --project-root <root> <path>` resolves the scope through `resolveMcpSkillScope` (`apps/cli/src/commands/mcp-project-scope.ts`): `projectRoot` must be an existing absolute directory whose canonical path exactly matches the JSON string array in `SUPERSKILL_MCP_PROJECT_ROOTS`, and `path` must resolve (after canonicalization) to a regular `SKILL.md` inside that root. Relative paths, missing/malformed configuration, unlisted roots and symlinks escaping the root exit 1 on stderr. The mode rejects `--save`, `--publish-project-history`, `--ingest`, `--history` and `--rubric` before reading source or touching the store. It always emits the scoring envelope with the packaged `skill.yaml` rubric, so the emitted rubric and weighted baseline ignore any `~/.superskill/rubrics/` override (unlike ordinary `evaluate`).
 
 ## Project history snapshot and attributable skill trends (ADR-043, H23)
 
@@ -667,7 +667,7 @@ stores and out-of-root files leave it NULL, and legacy rows stay NULL.
 
 `skill evaluate --save --publish-project-history` publishes a point-in-time copy after a successful
 project-local heuristic save. It requires `--save`, a project-local `.superskill/` store, the skill
-file inside that root, and rejects `--ingest`, `--rubric`, `--history` and `--mcp-work-order`. The
+file inside that root, and rejects `--ingest`, `--rubric`, `--history` and `--mcp-work-order`. The publisher validates that the data directory stays within the project and that the live database path is free of symbolic links before opening it. The
 snapshot is written with `VACUUM INTO ?` through the writer adapter into a private staging directory
 under `.superskill/`, chmod `0600`, then atomically renamed over
 `<projectRoot>/.superskill/evaluations.snapshot.db`. A failed export exits 1, retains the previous
@@ -677,7 +677,7 @@ snapshot and says the score was already saved; concurrent refreshes use the last
 read-only analysis mode (`cc_skill_analyze`, ADR-043 / [H23 design](design/mcp-read-only-follow-ups.md#h23-skill-work-orders-and-trends)). It resolves the scope through `resolveMcpSkillScope` (same
 `SUPERSKILL_MCP_PROJECT_ROOTS` allowlist as the work order), then reads the snapshot at
 `<root>/.superskill/evaluations.snapshot.db` with `bun:sqlite` through a `pathToFileURL` immutable
-read-only URI (`mode=ro&immutable=1`). It rejects symbolic links at the snapshot filename and any
+read-only URI (`mode=ro&immutable=1`). It rejects data directories outside the project, symbolic links at the snapshot filename and any
 present `-wal`/`-shm`/`-journal` sidecars, binds the query by `content_type`, `source_path` and
 `target_agent`, orders by `created_at` then id, and reuses `computeTrends`. Output:
 `{status:"ok", path, target, sampleCount, baseline:{score,evaluatedAt}, trends}` or

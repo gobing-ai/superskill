@@ -284,10 +284,11 @@ describe('plugins/cc/mcp-tools.yaml — skill_rubric_work_order scope and packag
         expect(envelope.rubric.dimensions.map((d) => [d.name, d.weight])).toEqual(
             PACKAGED_RUBRIC.dimensions.map((d) => [d.name, d.weight]),
         );
-        const weighted = PACKAGED_RUBRIC.dimensions.reduce(
-            (sum, dim) => sum + envelope.baseline.dimensions[dim.name]!.score * dim.weight,
-            0,
-        );
+        const weighted = PACKAGED_RUBRIC.dimensions.reduce((sum, dim) => {
+            const baseline = envelope.baseline.dimensions[dim.name];
+            if (baseline === undefined) throw new Error(`Missing baseline dimension: ${dim.name}`);
+            return sum + baseline.score * dim.weight;
+        }, 0);
         expect(envelope.baseline.aggregate).toBeCloseTo(weighted, 10);
         expect(readFileSync(join(skillDir, 'SKILL.md'), 'utf-8')).toBe(before);
         expect(existsSync(join(root, '.superskill'))).toBe(false);
@@ -331,6 +332,7 @@ describe('plugins/cc/mcp-tools.yaml — skill_rubric_work_order scope and packag
         const base = ['skill', 'evaluate', '--json', '--mcp-work-order', '--project-root', root];
         const modes: string[][] = [
             [...base, '--save', skillDir],
+            [...base, '--publish-project-history', skillDir],
             [...base, '--history', skillDir],
             [...base, '--rubric', join(REPO_ROOT, 'packages', 'core', 'src', 'rubrics', 'skill.yaml'), skillDir],
             [...base, '--ingest', join(workdir, 'scores.json'), skillDir],

@@ -23,7 +23,7 @@ import { resolveMcpSkillScope } from '../commands/mcp-project-scope';
 import type { DbAdapter } from '../store';
 import { openStore } from '../store/db';
 import { EvaluationDao } from '../store/evaluations';
-import { publishProjectSnapshot } from '../store/project-history';
+import { publishProjectSnapshot, validateProjectHistoryStorage } from '../store/project-history';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -253,6 +253,7 @@ function resolvePublishRoot(resolvedPath: string): string {
             { code: 1 },
         );
     }
+    validateProjectHistoryStorage(realRoot);
     const realSkill = realpathSync(resolvedPath);
     if (!pathIsOrUnder(realRoot, realSkill)) {
         throw Object.assign(
@@ -376,6 +377,7 @@ async function evaluateWorkOrder(type: ContentType, nameOrPath: string, opts: Ev
     }
     const rejected: Array<[string, unknown]> = [
         ['--save', opts.save],
+        ['--publish-project-history', opts.publishProjectHistory],
         ['--ingest', opts.ingest],
         ['--history', opts.history],
         ['--rubric', opts.rubric],

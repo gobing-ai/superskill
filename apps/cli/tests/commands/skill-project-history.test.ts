@@ -233,6 +233,23 @@ describe('project history publication', () => {
 });
 
 describe('project history error boundary', () => {
+    it('rejects project history access and publication through an out-of-project data directory', () => {
+        const fixture = makeProject('data-dir-', { projectLocal: false });
+        const separateProject = makeProject('separate-project-');
+        expect(saveAndPublish(separateProject).status).toBe(0);
+        const separateData = join(separateProject.root, '.superskill');
+        const before = hashDir(separateData);
+        symlinkSync(separateData, join(fixture.root, '.superskill'));
+
+        const history = runCli(historyArgs(fixture), fixture, historyEnv(fixture));
+        expect(history.status).toBe(1);
+        expect(history.stderr).toContain('escapes project root');
+        const publication = saveAndPublish(fixture);
+        expect(publication.status).toBe(1);
+        expect(publication.stderr).toContain('escapes project root');
+        expect(hashDir(separateData)).toEqual(before);
+    }, 60_000);
+
     it('rejects corrupt snapshots, symlinks and SQLite sidecars', () => {
         const fixture = makeProject('errors-');
         writeFileSync(fixture.snapshotPath, 'garbage');
@@ -315,5 +332,24 @@ describe('project history error boundary', () => {
             SUPERSKILL_MCP_PROJECT_ROOTS: JSON.stringify(['/tmp/not-this-project']),
         });
         expect(unlisted.status).not.toBe(0);
+    }, 60_000);
+
+    it('keeps later saves out of the published history until the next publication', () => {
+        const fixture = makeProject('publication-lag-');
+        expect(saveAndPublish(fixture).status).toBe(0);
+        const published = readFileSync(fixture.snapshotPath);
+
+        const later = runCli(['skill', 'evaluate', 'skills/demo', '--save', '--json'], fixture);
+        expect(later.status).toBe(0);
+        expect(JSON.parse(later.stdout).evaluationId).toBe(2);
+        const analysis = runCli(historyArgs(fixture), fixture, historyEnv(fixture));
+        expect(analysis.status).toBe(0);
+        expect(JSON.parse(analysis.stdout).sampleCount).toBe(1);
+        expect(readFileSync(fixture.snapshotPath).equals(published)).toBe(true);
+
+        expect(saveAndPublish(fixture).status).toBe(0);
+        const refreshed = runCli(historyArgs(fixture), fixture, historyEnv(fixture));
+        expect(refreshed.status).toBe(0);
+        expect(JSON.parse(refreshed.stdout).sampleCount).toBe(3);
     }, 60_000);
 });

@@ -1,8 +1,8 @@
 import { Database } from 'bun:sqlite';
-import { chmodSync, lstatSync, mkdtempSync, renameSync, rmSync, type Stats } from 'node:fs';
+import { chmodSync, lstatSync, mkdtempSync, realpathSync, renameSync, rmSync, type Stats } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { ContentType } from '@gobing-ai/superskill-core';
+import { type ContentType, pathIsOrUnder } from '@gobing-ai/superskill-core';
 import type { DbAdapter } from '@gobing-ai/ts-db';
 import type { Evaluation } from './evaluations';
 
@@ -43,6 +43,31 @@ function lstatOrNull(path: string): Stats | null {
     }
 }
 
+/** Resolve the snapshot's parent within the project, including when the directory is a symlink. */
+function projectDataDirectory(root: string): string | null {
+    const path = join(root, '.superskill');
+    if (lstatOrNull(path) === null) return null;
+    const directory = realpathSync(path);
+    if (!pathIsOrUnder(root, directory)) {
+        throw historyError('Project history data directory escapes project root');
+    }
+    return directory;
+}
+
+/**
+ * Validate project storage before opening the live writer for a snapshot publication.
+ * @param root  Canonical project root that owns `.superskill/`.
+ */
+export function validateProjectHistoryStorage(root: string): void {
+    const directory = projectDataDirectory(root);
+    if (directory === null) {
+        throw historyError('Project history data directory is missing');
+    }
+    if (lstatOrNull(join(directory, 'evaluations.db'))?.isSymbolicLink()) {
+        throw historyError('Project evaluation database must not be a symbolic link');
+    }
+}
+
 /**
  * Publish a point-in-time copy of the project store through the writer adapter.
  *
@@ -54,7 +79,8 @@ function lstatOrNull(path: string): Stats | null {
  * @param root     Canonical project root that owns `.superskill/`.
  */
 export async function publishProjectSnapshot(adapter: DbAdapter, root: string): Promise<void> {
-    const dataDir = join(root, '.superskill');
+    const dataDir = projectDataDirectory(root);
+    if (dataDir === null) throw historyError('Project history data directory is missing');
     const snapshotPath = join(dataDir, PROJECT_HISTORY_SNAPSHOT);
     const stageDir = mkdtempSync(join(dataDir, '.snapshot-stage-'));
     const stagePath = join(stageDir, PROJECT_HISTORY_SNAPSHOT);
@@ -105,7 +131,9 @@ export async function readProjectHistory(
     target: string,
     type: ContentType = 'skill',
 ): Promise<ProjectHistory | null> {
-    const snapshotPath = join(root, '.superskill', PROJECT_HISTORY_SNAPSHOT);
+    const dataDir = projectDataDirectory(root);
+    if (dataDir === null) return null;
+    const snapshotPath = join(dataDir, PROJECT_HISTORY_SNAPSHOT);
     const stat = lstatOrNull(snapshotPath);
     if (stat === null) return null;
     if (stat.isSymbolicLink()) {

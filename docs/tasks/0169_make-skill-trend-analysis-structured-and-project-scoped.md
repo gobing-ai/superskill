@@ -4,7 +4,7 @@ name: Make skill trend analysis structured and project-scoped
 status: done
 template: feature-impl
 created_at: 2026-12-15T06:20:31.563Z
-updated_at: "2026-12-15T18:12:44.487Z"
+updated_at: "2026-12-15T21:26:53.837Z"
 feature_id: H23
 priority: P2
 estimate_hours: 5
@@ -51,10 +51,10 @@ Own the immutable read and row projection in `apps/cli/src/store/project-history
 
 ### Plan
 
-- [ ] R1–R3: Prepare a repeatable temporary-project CLI replay before code. Seed real saves, same-name paths and targets, snapshots with zero, one and multiple matching samples, a legacy snapshot and a corrupt snapshot. Include a committed post-publication sample and a snapshot publication failure.
-- [ ] R1: Add the writer identity and local publication. Verify projects with existing stores, writer fallback, failure diagnostics and unchanged prior snapshot on failed publication.
-- [ ] R2–R3: Add the immutable reader and scoped analysis. Verify stable ordering, no home fallback, legacy and absent snapshot results, and nonzero errors for corrupt, unreadable and out-of-project snapshots.
-- [ ] R3: Compare live database, snapshot and sidecar hashes and inventories around history calls. Check existing store and evolve operation suites and run repository gates. Document the CLI and store contract.
+- [x] R1–R3: Prepare a repeatable temporary-project CLI replay before code. Seed real saves, same-name paths and targets, snapshots with zero, one and multiple matching samples, a legacy snapshot and a corrupt snapshot. Include a committed post-publication sample and a snapshot publication failure.
+- [x] R1: Add the writer identity and local publication. Verify projects with existing stores, writer fallback, failure diagnostics and unchanged prior snapshot on failed publication.
+- [x] R2–R3: Add the immutable reader and scoped analysis. Verify stable ordering, no home fallback, legacy and absent snapshot results, and nonzero errors for corrupt, unreadable and out-of-project snapshots.
+- [x] R3: Compare live database, snapshot and sidecar hashes and inventories around history calls. Check existing store and evolve operation suites and run repository gates. Document the CLI and store contract.
 
 ### Solution
 
@@ -77,13 +77,13 @@ Shipped attributable project history publication and the read-only JSON trend mo
 
 | Requirement | Status | Evidence |
 |-------------|--------|----------|
-| R1 | MET | apps/cli/src/store/schema.ts:22, apps/cli/src/store/db.ts:55, apps/cli/src/store/evaluations.ts:30, apps/cli/src/operations/evaluate.ts:193, apps/cli/src/operations/evaluate.ts:269, apps/cli/src/store/project-history.ts:56 |
-| R2 | MET | apps/cli/src/store/project-history.ts:102, apps/cli/src/operations/evolve.ts:1575, apps/cli/src/commands/skill.ts:550, apps/cli/tests/commands/skill-project-history.test.ts:97 |
-| R3 | MET | apps/cli/src/store/project-history.ts:102, apps/cli/tests/store/project-history.test.ts:108, apps/cli/tests/commands/skill-project-history.test.ts:235 |
+| R1 | MET | apps/cli/src/operations/evaluate.ts:176 and apps/cli/tests/commands/skill-project-history.test.ts:98 verify source identity, local publication and snapshot mode. |
+| R2 | MET | apps/cli/src/operations/evolve.ts:1594 and apps/cli/src/store/project-history.ts:128, with the fresh gateway replay, verify project, path and target attribution. |
+| R3 | MET | apps/cli/tests/commands/skill-project-history.test.ts:236 verifies both rejected data-directory operations and preserved hashes. The focused suite also covers missing, legacy and corrupt snapshots. apps/cli/tests/commands/skill-project-history.test.ts:337 confirms later saves remain outside the snapshot until publication. |
 
 | Acceptance Criteria | Status | Evidence Type | Evidence |
 |---------------------|--------|---------------|----------|
-| AC1 | MET | command | cd apps/cli && bun test --coverage --coverage-reporter=text tests/commands/skill-project-history.test.ts tests/commands/skill-verbs.test.ts tests/commands/skill.test.ts tests/operations/evaluate-ingest.test.ts tests/operations/evaluate.test.ts tests/operations/evolve-ingest.test.ts tests/operations/evolve.test.ts tests/store/db.test.ts tests/store/evaluations.test.ts tests/store/project-history.test.ts (PASS) |
+| The analysis CLI reports attributable skill history without store writes | MET | command | Focused CLI snapshot suite passed, including test at apps/cli/tests/commands/skill-project-history.test.ts:236, plus python3 .spur/run/H23-force-gateway.py (PASS). |
 - Coverage: N/A (verdict-based; verify pipeline does not measure code coverage)
 
 ### Review
@@ -95,6 +95,10 @@ Shipped attributable project history publication and the read-only JSON trend mo
 | P4 | Correctness | `apps/cli/src/operations/evaluate.ts:269` | Attribution compares the resolved data root to cwd; a project reached through a symlinked cwd still matches because both sides resolve identically. No action. |
 
 No P1–P3 findings. R1–R3 and AC1 certified MET in `.spur/run/ff687064-7867-4830-a955-5189525f289d-review-cert.json`; project-history tests cover publication atomicity, error retention, immutable read validation and unchanged store/snapshot hashes.
+
+**Forced verification (2026-12-15)**
+
+Added project containment checks for the snapshot parent directory before analysis and before publication opens the live writer. The CLI regression checks both denial paths and verifies the separate project's store and snapshot hashes stay identical.
 
 ### References
 

@@ -4,7 +4,7 @@ name: Expose a scoped skill rubric work order over MCP
 status: done
 template: feature-impl
 created_at: 2026-12-15T06:20:31.559Z
-updated_at: "2026-12-15T18:02:52.931Z"
+updated_at: "2026-12-15T21:26:51.990Z"
 feature_id: H23
 priority: P2
 estimate_hours: 4
@@ -50,10 +50,10 @@ Embed the existing rubric through Bun's text import in `packages/core/src/qualit
 
 ### Plan
 
-- [ ] R3: Replay H22 validate through an isolated gateway root, with one registered cc namespace and a matching token configuration for serving and routing. Record versions and redacted tool list and call results.
-- [ ] R1–R3: Extend `plugins/cc/tests/mcp-tools.test.ts` before code. Assert exact manifest args plus observed source-CLI JSON, same rubric for baseline and envelope despite a home override, denied relative and unlisted paths, in-root symlink handling, escaping symlinks and rejected evaluate modes.
-- [ ] R1–R2: Implement shared scope validation, packaged rubric selection and fixed work-order mode. Update the manifest, ADR and owning surface docs.
-- [ ] R3: Replay with the installed artifact on the disposable gateway. Compare file inventory and hashes across allowed and denied calls. Save sanitized request/response receipts and run repository gates.
+- [x] R3: Replay H22 validate through an isolated gateway root, with one registered cc namespace and a matching token configuration for serving and routing. Record versions and redacted tool list and call results.
+- [x] R1–R3: Extend `plugins/cc/tests/mcp-tools.test.ts` before code. Assert exact manifest args plus observed source-CLI JSON, same rubric for baseline and envelope despite a home override, denied relative and unlisted paths, in-root symlink handling, escaping symlinks and rejected evaluate modes.
+- [x] R1–R2: Implement shared scope validation, packaged rubric selection and fixed work-order mode. Update the manifest, ADR and owning surface docs.
+- [x] R3: Replay with the installed artifact on the disposable gateway. Compare file inventory and hashes across allowed and denied calls. Save sanitized request/response receipts and run repository gates.
 
 ### Solution
 
@@ -78,13 +78,13 @@ Gateway replay receipts (isolated local config, Spur 0.4.64, compiled superskill
 
 | Requirement | Status | Evidence |
 |-------------|--------|----------|
-| R1 | MET | plugins/cc/mcp-tools.yaml:270, packages/core/src/quality/rubric.ts:149, apps/cli/src/operations/evaluate.ts:277, plugins/cc/tests/mcp-tools.test.ts:215 |
-| R2 | MET | apps/cli/src/commands/mcp-project-scope.ts:58, apps/cli/src/operations/evaluate.ts:277, apps/cli/tests/commands/mcp-project-scope.test.ts:31, plugins/cc/tests/mcp-tools.test.ts:124 |
-| R3 | MET | .spur/run/0168-gateway-root-tools-list.json:1, .spur/run/0168-gateway-root-call-work-order.json:1, .spur/run/0168-gateway-root-call-denied.json:1, .spur/run/0168-gateway-inventory.json:1 |
+| R1 | MET | plugins/cc/mcp-tools.yaml:270 and plugins/cc/tests/mcp-tools.test.ts:286 verify packaged rubric weighting and the JSON envelope. |
+| R2 | MET | apps/cli/src/commands/mcp-project-scope.ts:58, apps/cli/src/operations/evaluate.ts:377 and plugins/cc/tests/mcp-tools.test.ts:328 verify allowlist enforcement and rejected options. |
+| R3 | MET | Gateway replay `.spur/run/H23-force-gateway.json` line 1 — authenticated H22 validate, packaged work order, denied calls and unchanged files. |
 
 | Acceptance Criteria | Status | Evidence Type | Evidence |
 |---------------------|--------|---------------|----------|
-| AC1 | MET | command | cd apps/cli && bun test --coverage --coverage-reporter=text tests/commands/mcp-project-scope.test.ts tests/commands/skill-verbs.test.ts tests/commands/skill.test.ts tests/operations/evaluate-ingest.test.ts tests/operations/evaluate.test.ts (PASS), cd packages/core && bun test --coverage --coverage-reporter=text tests/quality/rubric.test.ts (PASS) |
+| A skill rubric work order reaches the gateway without changing the store | MET | command | python3 .spur/run/H23-force-gateway.py (PASS, 13 authenticated requests and unchanged fixture files) |
 - Coverage: N/A (verdict-based; verify pipeline does not measure code coverage)
 
 ### Review
@@ -96,6 +96,10 @@ Gateway replay receipts (isolated local config, Spur 0.4.64, compiled superskill
 | P4 | Architecture | `apps/cli/src/commands/mcp-project-scope.ts:58` | Shared scope helper sits under `commands/` per the 0168 design; excluded from the `cli-register-pattern` surface rule. No action. |
 
 No P1–P3 findings. R1–R3 and AC1 certified MET in `.spur/run/c114268a-4de4-42b5-a378-98fe32e0165e-review-cert.json`; gateway replay receipts live under `.spur/run/0168-gateway-*.json` (Spur 0.4.64, compiled superskill 0.4.2, bearer omitted).
+
+**Forced verification (2026-12-15)**
+
+Corrected work-order mode to reject `--publish-project-history` with the other incompatible evaluate options. The CLI regression verifies a nonzero exit with a diagnostic and no evaluation store creation.
 
 ### References
 
