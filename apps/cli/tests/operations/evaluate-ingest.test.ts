@@ -9,6 +9,9 @@ import type { Evaluation } from '../../src/store/evaluations';
 import { EvaluationDao } from '../../src/store/evaluations';
 import { evaluations } from '../../src/store/schema';
 
+/** Repo-root-anchored rubric fixture: the path must not depend on the test runner's cwd. */
+const AGENT_RUBRIC = join(import.meta.dir, '..', '..', '..', '..', 'packages', 'core', 'src', 'rubrics', 'agent.yaml');
+
 /** Assert non-null for evaluate() calls in heuristic mode (always returns a report). */
 function notNull<T>(val: T | null): T {
     if (val === null) throw new Error('expected non-null, got null');
@@ -87,7 +90,7 @@ describe('scorer seam — envelope-out', () => {
 
         try {
             const result = await evaluate('agent', file, {
-                rubric: 'packages/core/src/rubrics/agent.yaml',
+                rubric: AGENT_RUBRIC,
                 json: true,
             });
             expect(result).toBeNull();
@@ -119,7 +122,7 @@ describe('scorer seam — envelope-out', () => {
         process.stdout.write = vi.fn(() => true) as typeof process.stdout.write;
         try {
             await evaluate('agent', file, {
-                rubric: 'packages/core/src/rubrics/agent.yaml',
+                rubric: AGENT_RUBRIC,
                 json: true,
                 save: true,
                 adapter,

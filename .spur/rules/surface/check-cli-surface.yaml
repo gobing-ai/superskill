@@ -19,6 +19,8 @@ exclude:
   - "apps/cli/src/commands/helpers.ts"
   # support module (action factories consumed by install/update), not a command
   - "apps/cli/src/commands/install-post-actions.ts"
+  # shared MCP scope validation helper (ADR-043), not a command
+  - "apps/cli/src/commands/mcp-project-scope.ts"
 
 rules:
   - id: cli-register-pattern

@@ -85,12 +85,16 @@ export async function skillEvaluate(opts: {
     rubric?: string;
     ingest?: string;
     history?: boolean;
+    mcpWorkOrder?: boolean;
+    projectRoot?: string;
 }): Promise<number | undefined> {
     const target = resolveTarget(opts);
     const report = await evaluate('skill', opts.nameOrPath, {
         target,
         save: opts.save,
         history: opts.history,
+        mcpWorkOrder: opts.mcpWorkOrder,
+        ...(opts.projectRoot ? { projectRoot: opts.projectRoot } : {}),
         ...(opts.rubric ? { rubric: opts.rubric } : {}),
         ...(opts.ingest ? { ingest: opts.ingest } : {}),
     });
@@ -178,7 +182,16 @@ export async function handleSkillValidate(
 /** Run skill evaluate as a CLI action. */
 export async function handleSkillEvaluate(
     nameOrPath: string,
-    opts: { target?: string; json?: boolean; save?: boolean; rubric?: string; ingest?: string; history?: boolean },
+    opts: {
+        target?: string;
+        json?: boolean;
+        save?: boolean;
+        rubric?: string;
+        ingest?: string;
+        history?: boolean;
+        mcpWorkOrder?: boolean;
+        projectRoot?: string;
+    },
 ): Promise<void> {
     await runOperation(() => skillEvaluate({ nameOrPath, ...opts }));
 }
@@ -498,7 +511,12 @@ export function registerSkill(program: Command): void {
                         .description(
                             'Evaluate skill quality (use --rubric --json for envelope, --ingest --save to persist scores)',
                         )
-                        .option('--history', 'Show prior evaluation rows from the store'),
+                        .option('--history', 'Show prior evaluation rows from the store')
+                        .option(
+                            '--mcp-work-order',
+                            'Emit a read-only MCP scoring work order for an allowlisted project skill',
+                        )
+                        .option('--project-root <root>', 'Permitted project root authorizing --mcp-work-order'),
                 ),
             ),
         ),

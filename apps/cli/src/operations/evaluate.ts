@@ -5,6 +5,7 @@ import {
     type DimensionScore,
     evaluate as evaluateContent,
     hashContent,
+    loadPackagedRubric,
     loadRubric,
     type QualityReport,
     type Rubric,
@@ -14,6 +15,7 @@ import {
 } from '@gobing-ai/superskill-core';
 import { echo, echoError } from '@gobing-ai/ts-utils';
 import { z } from 'zod';
+import { resolveMcpSkillScope } from '../commands/mcp-project-scope';
 import type { DbAdapter } from '../store';
 import { openStore } from '../store/db';
 import { EvaluationDao } from '../store/evaluations';
@@ -40,6 +42,10 @@ export interface EvaluateOptions {
     ingest?: string;
     /** Show evaluation history from the store for the given content (--history mode). */
     history?: boolean;
+    /** Read-only MCP work-order mode: fixed packaged rubric, allowlisted project root scope. */
+    mcpWorkOrder?: boolean;
+    /** Project root authorizing an MCP work order (required with `mcpWorkOrder`). */
+    projectRoot?: string;
     /**
      * Directory that relative markdown links in the content resolve against. Defaults to the
      * evaluated file's own directory, which is what relative links mean. Override when the content
@@ -111,6 +117,10 @@ export async function evaluate(
     nameOrPath: string,
     opts?: EvaluateOptions,
 ): Promise<EvaluationResult | null> {
+    if (opts?.mcpWorkOrder) {
+        return evaluateWorkOrder(type, nameOrPath, opts);
+    }
+
     // 1. Resolve path
     const resolvedPath = resolveContentPath(type, nameOrPath);
     if (!resolvedPath) {
@@ -203,9 +213,14 @@ function computeWeightedAggregate(scores: Record<string, DimensionScore>, rubric
  * source of truth for the default-path aggregate so the envelope baseline and
  * the default report share the same weighting basis (Scorer deltas stay comparable).
  */
-function applyRubricWeightingAndVerdict(type: ContentType, report: QualityReport, opts?: EvaluateOptions): void {
+function applyRubricWeightingAndVerdict(
+    type: ContentType,
+    report: QualityReport,
+    opts?: EvaluateOptions,
+    rubricOverride?: Rubric,
+): void {
     try {
-        const rubric = loadRubric(type, opts?.rubric ? { path: opts.rubric } : undefined);
+        const rubric = rubricOverride ?? loadRubric(type, opts?.rubric ? { path: opts.rubric } : undefined);
         report.aggregate = computeWeightedAggregate(report.dimensions, rubric);
     } catch {
         // No rubric available: keep the equal-weight aggregate from evaluateContent.
@@ -230,15 +245,16 @@ function emitEnvelope(
     content: string,
     resolvedTarget: string,
     opts: EvaluateOptions,
+    rubricOverride?: Rubric,
 ): null {
-    const rubric = loadRubric(type, { path: opts.rubric });
+    const rubric = rubricOverride ?? loadRubric(type, { path: opts.rubric });
     const contentName = resolveContentName(resolvedPath);
 
     // Baseline: heuristic QualityReport, weighted on the same basis as the default
     // report (P2#3) so the Scorer's deltas against the baseline stay comparable.
     const baseline = evaluateContent(type, content, resolvedTarget, resolveBasePath(resolvedPath, opts));
     baseline.content = contentName;
-    applyRubricWeightingAndVerdict(type, baseline, opts);
+    applyRubricWeightingAndVerdict(type, baseline, opts, rubricOverride);
 
     const envelope = {
         type,
@@ -251,6 +267,37 @@ function emitEnvelope(
 
     echo(JSON.stringify(envelope, null, 2));
     return null;
+}
+
+/**
+ * MCP work-order mode (ADR-043): emit the scoring work order for one authorized project skill.
+ * Rejects every mutating or override mode before the scope is resolved or any source is read, and
+ * pins the packaged rubric for both the emitted rubric and the weighted baseline.
+ */
+async function evaluateWorkOrder(type: ContentType, nameOrPath: string, opts: EvaluateOptions): Promise<null> {
+    if (type !== 'skill') {
+        throw Object.assign(new Error('--mcp-work-order supports only skill evaluations'), { code: 1 });
+    }
+    const rejected: Array<[string, unknown]> = [
+        ['--save', opts.save],
+        ['--ingest', opts.ingest],
+        ['--history', opts.history],
+        ['--rubric', opts.rubric],
+    ];
+    for (const [flag, value] of rejected) {
+        if (value) {
+            throw Object.assign(new Error(`--mcp-work-order does not accept ${flag}`), { code: 1 });
+        }
+    }
+    const scope = resolveMcpSkillScope(opts.projectRoot, nameOrPath);
+    let content: string;
+    try {
+        content = await Bun.file(scope.skillPath).text();
+    } catch {
+        throw Object.assign(new Error(`Cannot read file: ${scope.skillPath}`), { code: 2 });
+    }
+    const rubric = loadPackagedRubric(type);
+    return emitEnvelope(type, scope.skillPath, content, opts.target ?? 'claude', opts, rubric);
 }
 
 /**

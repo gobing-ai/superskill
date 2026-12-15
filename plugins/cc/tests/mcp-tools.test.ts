@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 // WHY relative (0163): `plugins/cc` is not a workspace, so it has no `@<scope>/*` alias entry.
@@ -25,6 +25,7 @@ const NOUNS = ['skill', 'agent', 'command', 'hook', 'magent'] as const;
 const EXPECTED_TOOLS = [
     'skill_list',
     'script_verify',
+    'skill_rubric_work_order',
     ...NOUNS.flatMap((n) => [`${n}_validate`, `${n}_evaluate`]),
 ].sort();
 
@@ -84,7 +85,7 @@ afterAll(() => {
 });
 
 describe('plugins/cc/mcp-tools.yaml — 1447 manifest contract', () => {
-    it('declares schema_version 1 and exactly the 12 scoped tools', () => {
+    it('declares schema_version 1 and exactly the 13 scoped tools', () => {
         expect(manifest.schema_version).toBe(1);
         expect(manifest.tools.map((tool) => tool.name).sort()).toEqual(EXPECTED_TOOLS);
         expect(byName.has('install_preview')).toBe(false);
@@ -118,6 +119,20 @@ describe('plugins/cc/mcp-tools.yaml — 1447 manifest contract', () => {
         expect(Object.keys(verify?.params ?? {})).toEqual(['plugin']);
         expect(verify?.params?.plugin?.required).toBe(true);
         expect(verify?.args?.plugin).toEqual(['{value}']);
+    });
+
+    it('skill_rubric_work_order pins the fixed read-only evaluate argv and scope params', () => {
+        const tool = byName.get('skill_rubric_work_order');
+        expect(tool?.command).toEqual(['superskill', 'skill', 'evaluate', '--json', '--mcp-work-order']);
+        expect(Object.keys(tool?.params ?? {})).toEqual(['projectRoot', 'path', 'target']);
+        expect(tool?.params?.projectRoot?.required).toBe(true);
+        expect(tool?.params?.path?.required).toBe(true);
+        expect(tool?.params?.target?.enum).toEqual([...TARGETS]);
+        expect(tool?.args).toEqual({
+            projectRoot: ['--project-root', '{value}'],
+            path: ['{value}'],
+            target: ['--target', '{value}'],
+        });
     });
 
     for (const noun of NOUNS) {
@@ -171,5 +186,118 @@ describe('plugins/cc/mcp-tools.yaml — argv runs against the source CLI from a 
         expect(result.status).toBe(2);
         expect(JSON.parse(result.stdout).status).toBe('missing_root');
         expect(result.stderr.length).toBeGreaterThan(0);
+    }, 30_000);
+});
+
+const PACKAGED_RUBRIC = Bun.YAML.parse(
+    readFileSync(join(REPO_ROOT, 'packages', 'core', 'src', 'rubrics', 'skill.yaml'), 'utf-8'),
+) as { version: number; dimensions: Array<{ name: string; weight: number }> };
+const SKILL_FIXTURE = join(FIXTURES, 'valid-skill.md');
+
+/** Temp project root with one skill directory under `skills/demo/SKILL.md`. */
+function makeProject(prefix: string): { root: string; skillDir: string } {
+    const root = mkdtempSync(join(workdir, prefix));
+    const skillDir = join(root, 'skills', 'demo');
+    mkdirSync(skillDir, { recursive: true });
+    writeFileSync(join(skillDir, 'SKILL.md'), readFileSync(SKILL_FIXTURE, 'utf-8'));
+    return { root, skillDir };
+}
+
+/** Run the source CLI directly (bypasses the manifest argv) with an explicit environment. */
+function runCliDirect(argv: string[], env: Record<string, string>) {
+    return spawnSync(process.execPath, [CLI_ENTRY, ...argv], {
+        cwd: workdir,
+        env: { ...getEnvVars(), ...env },
+        encoding: 'utf-8',
+    });
+}
+
+describe('plugins/cc/mcp-tools.yaml — skill_rubric_work_order scope and packaged rubric', () => {
+    it('emits the packaged rubric work order despite a home override and changes no files', () => {
+        const { root, skillDir } = makeProject('proj-');
+        const home = mkdtempSync(join(workdir, 'home-override-'));
+        const overrideDir = join(home, '.superskill', 'rubrics');
+        mkdirSync(overrideDir, { recursive: true });
+        writeFileSync(
+            join(overrideDir, 'skill.yaml'),
+            'version: 9\ntype: skill\ndimensions:\n  - name: completeness\n    weight: 1.0\n    criterion: override\n',
+        );
+        const before = readFileSync(join(skillDir, 'SKILL.md'), 'utf-8');
+        const result = runTool(
+            'skill_rubric_work_order',
+            { projectRoot: root, path: skillDir, target: 'claude' },
+            { env: { HOME: home, SUPERSKILL_MCP_PROJECT_ROOTS: JSON.stringify([root]) } },
+        );
+        expect(result.status).toBe(0);
+        const envelope = JSON.parse(result.stdout) as {
+            type: string;
+            content: string;
+            rubric: { version: number; dimensions: Array<{ name: string; weight: number }> };
+            baseline: { aggregate: number; dimensions: Record<string, { score: number }> };
+        };
+        expect(envelope.type).toBe('skill');
+        expect(envelope.content).toBe(before);
+        expect(envelope.rubric.version).toBe(PACKAGED_RUBRIC.version);
+        expect(envelope.rubric.dimensions.map((d) => [d.name, d.weight])).toEqual(
+            PACKAGED_RUBRIC.dimensions.map((d) => [d.name, d.weight]),
+        );
+        const weighted = PACKAGED_RUBRIC.dimensions.reduce(
+            (sum, dim) => sum + envelope.baseline.dimensions[dim.name]!.score * dim.weight,
+            0,
+        );
+        expect(envelope.baseline.aggregate).toBeCloseTo(weighted, 10);
+        expect(readFileSync(join(skillDir, 'SKILL.md'), 'utf-8')).toBe(before);
+        expect(existsSync(join(root, '.superskill'))).toBe(false);
+        expect(existsSync(join(home, '.superskill', 'evaluations.db'))).toBe(false);
+    }, 30_000);
+
+    it('rejects relative, unlisted and escaping paths while allowing an in-root symlink', () => {
+        const { root, skillDir } = makeProject('proj-scope-');
+        const other = makeProject('proj-other-');
+        const env = { SUPERSKILL_MCP_PROJECT_ROOTS: JSON.stringify([root]) };
+        symlinkSync(skillDir, join(root, 'skills', 'alias'));
+        symlinkSync(other.skillDir, join(root, 'skills', 'escape'));
+
+        const allowed = runTool(
+            'skill_rubric_work_order',
+            { projectRoot: root, path: join(root, 'skills', 'alias') },
+            { env },
+        );
+        expect(allowed.status).toBe(0);
+        expect(JSON.parse(allowed.stdout).content).toBe(readFileSync(join(skillDir, 'SKILL.md'), 'utf-8'));
+
+        const denials: Array<[Record<string, string>, Record<string, string>]> = [
+            [{ projectRoot: root, path: 'skills/demo' }, env],
+            [{ projectRoot: 'superskill', path: skillDir }, env],
+            [{ projectRoot: other.root, path: other.skillDir }, env],
+            [{ projectRoot: root, path: join(root, 'skills', 'escape') }, env],
+            [{ projectRoot: root, path: skillDir }, { SUPERSKILL_MCP_PROJECT_ROOTS: '' }],
+            [{ projectRoot: root, path: skillDir }, { SUPERSKILL_MCP_PROJECT_ROOTS: 'not-json' }],
+        ];
+        for (const [supplied, toolEnv] of denials) {
+            const denied = runTool('skill_rubric_work_order', supplied, { env: toolEnv });
+            expect(denied.status).not.toBe(0);
+            expect(denied.stderr.length).toBeGreaterThan(0);
+        }
+    }, 30_000);
+
+    it('rejects incompatible evaluate modes before reading source or persisting', () => {
+        const { root, skillDir } = makeProject('proj-modes-');
+        const home = mkdtempSync(join(workdir, 'home-modes-'));
+        const env = { HOME: home, SUPERSKILL_MCP_PROJECT_ROOTS: JSON.stringify([root]) };
+        const base = ['skill', 'evaluate', '--json', '--mcp-work-order', '--project-root', root];
+        const modes: string[][] = [
+            [...base, '--save', skillDir],
+            [...base, '--history', skillDir],
+            [...base, '--rubric', join(REPO_ROOT, 'packages', 'core', 'src', 'rubrics', 'skill.yaml'), skillDir],
+            [...base, '--ingest', join(workdir, 'scores.json'), skillDir],
+        ];
+        for (const argv of modes) {
+            const result = runCliDirect(argv, env);
+            expect(result.status).not.toBe(0);
+            expect(result.stderr.length).toBeGreaterThan(0);
+        }
+        expect(existsSync(join(root, '.superskill'))).toBe(false);
+        expect(existsSync(join(home, '.superskill'))).toBe(false);
     }, 30_000);
 });

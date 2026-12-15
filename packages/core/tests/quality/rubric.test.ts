@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { getEnvVar, removeEnvVar, setEnvVar } from '@gobing-ai/superskill-core';
-import { loadRubric, RubricError, RubricSchema } from '../../src/quality/rubric';
+import { loadPackagedRubric, loadRubric, RubricError, RubricSchema } from '../../src/quality/rubric';
 import { type ContentType, DIMENSION_REGISTRY } from '../../src/quality/types';
 
 // ── Fixtures ──────────────────────────────────────────────────────────────────
@@ -350,5 +350,23 @@ describe('weighted aggregate', () => {
             // All-1.0 should yield 1.0 since weights sum to 1.0
             expect(weightedSum).toBeCloseTo(1.0, 2);
         }
+    });
+});
+
+describe('loadPackagedRubric', () => {
+    it('uses the embedded packaged skill rubric despite a home override', () => {
+        setEnvVar('HOME', join(TMP_DIR, 'packaged-home'));
+        const overrideDir = join(TMP_DIR, 'packaged-home', '.superskill', 'rubrics');
+        mkdirSync(overrideDir, { recursive: true });
+        writeFileSync(
+            join(overrideDir, 'skill.yaml'),
+            'version: 9\ntype: skill\ndimensions:\n  - name: completeness\n    weight: 1.0\n    criterion: override\n',
+        );
+        setEnvVar('HOME', join(TMP_DIR, 'packaged-home'));
+        const packaged = loadPackagedRubric('skill');
+        expect(packaged.version).not.toBe(9);
+        expect(packaged.type).toBe('skill');
+        expect(packaged.dimensions.length).toBeGreaterThan(1);
+        expect(() => loadPackagedRubric('agent')).toThrow(RubricError);
     });
 });

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { parse } from 'yaml';
 import { z } from 'zod';
 import { getEnvVar } from '../env';
+import packagedSkillRubric from '../rubrics/skill.yaml' with { type: 'text' };
 import { type ContentType, DIMENSION_REGISTRY } from './types';
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -133,21 +134,28 @@ const WEIGHT_SUM_TOLERANCE = 0.001;
 
 // ── Loader ───────────────────────────────────────────────────────────────────
 
-/**
- * Load and validate a rubric for a content type.
- *
- * Resolution order: explicit `opts.path` → user `~/.superskill/rubrics/<type>.yaml` →
- * package default. See {@link resolveRubricContent}.
- *
- * @param type  The content type to load a rubric for.
- * @param opts  Optional resolution overrides.
- * @returns     The loaded and validated {@link Rubric}.
- * @throws {RubricError} On any validation failure (unknown dimension, bad weights, missing version,
- *                       file not found). The `field` property names the offending field.
- */
-export function loadRubric(type: ContentType, opts?: LoadRubricOptions): Rubric {
-    const raw = resolveRubricContent(type, opts);
+/** Raw packaged rubric YAML keyed by content type (embedded at build time). */
+const PACKAGED_RUBRICS: Partial<Record<ContentType, string>> = { skill: packagedSkillRubric };
 
+/**
+ * Load the rubric embedded in the package, bypassing home-directory overrides.
+ * Used by the read-only MCP work-order mode so the emitted rubric and its weighted
+ * baseline always share the packaged weights (ADR-043).
+ *
+ * @param type  The content type to load a packaged rubric for.
+ * @returns     The parsed and validated {@link Rubric}.
+ * @throws {RubricError} When no packaged rubric ships for the type or it fails validation.
+ */
+export function loadPackagedRubric(type: ContentType): Rubric {
+    const raw = PACKAGED_RUBRICS[type];
+    if (raw === undefined) {
+        throw new RubricError('path', `No packaged rubric for type "${type}".`, type);
+    }
+    return parseValidatedRubric(raw);
+}
+
+/** Parse and validate raw rubric YAML, reusing the loader's schema and weight checks. */
+function parseValidatedRubric(raw: string): Rubric {
     let parsed: unknown;
     try {
         parsed = parse(raw);
@@ -191,4 +199,20 @@ export function loadRubric(type: ContentType, opts?: LoadRubricOptions): Rubric 
     }
 
     return rubric;
+}
+
+/**
+ * Load and validate a rubric for a content type.
+ *
+ * Resolution order: explicit `opts.path` → user `~/.superskill/rubrics/<type>.yaml` →
+ * package default. See {@link resolveRubricContent}.
+ *
+ * @param type  The content type to load a rubric for.
+ * @param opts  Optional resolution overrides.
+ * @returns     The loaded and validated {@link Rubric}.
+ * @throws {RubricError} On any validation failure (unknown dimension, bad weights, missing version,
+ *                       file not found). The `field` property names the offending field.
+ */
+export function loadRubric(type: ContentType, opts?: LoadRubricOptions): Rubric {
+    return parseValidatedRubric(resolveRubricContent(type, opts));
 }

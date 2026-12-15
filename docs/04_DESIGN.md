@@ -380,7 +380,9 @@ bundle through a plugin route stays **unverified** until a real-Bot probe receip
 | `script convert <plugin> <rel>` | `--out <path>`, `--dry-run`, `--json` |
 
 `agent|skill|command|hook|magent evaluate <nameOrPath>` share `--target <agent>`, `--json`, `--save`,
-`--rubric <file>`, `--ingest <file>` (the scorer seam, G32). `magent evaluate` alone also registers
+`--rubric <file>`, `--ingest <file>` (the scorer seam, G32). `skill evaluate` alone also registers
+`--mcp-work-order` and `--project-root <root>` for the read-only MCP work-order mode (ADR-043, see
+[the MCP tool manifest](#mcp-tool-manifest-plugins-cc-mcp-toolsyaml)). `magent evaluate` alone also registers
 `--base-path <dir>` (task 0120): the directory relative markdown links resolve against, defaulting to
 the evaluated file's own directory — plain evaluate credits a governance area satisfied by a link to
 an existing file; override when the content is authored to live elsewhere (e.g. a scaffold template
@@ -645,8 +647,11 @@ Spur exposes each entry as `cc_<name>`. The dispatcher builds the argv from a fi
 | `cc_<noun>_validate` | `superskill <noun> validate --json <path>` (+`--target <t>`, `--strict`) | `path: string` (required, absolute), `target?: enum TARGETS`, `strict?: boolean` |
 | `cc_<noun>_evaluate` | `superskill <noun> evaluate --json <path>` (+`--target <t>`) | `path: string` (required, absolute), `target?: enum TARGETS` |
 | `cc_script_verify` | `superskill script verify --global --json <plugin>` | `plugin: string` (required) |
+| `cc_skill_rubric_work_order` | `superskill skill evaluate --json --mcp-work-order --project-root <root> <path>` (+`--target <t>`) | `projectRoot: string` (required, absolute, allowlisted), `path: string` (required, absolute), `target?: enum TARGETS` |
 
 `<noun>` ∈ skill, agent, command, hook, magent. The `<noun>_*` tools take the `target` enum from `TARGETS` in `packages/core/src/targets.ts`. `path` is always absolute, because cwd is the superskill repo and not the calling project. `skill_list` and `script_verify` pin `--global`: in project scope they would report on the superskill repo (the cwd), not the caller's project. A `validate` result with exit 0 (valid, including valid with warnings) prints on stdout. An invalid result (exit 1) or a missing file (exit 2) prints on stderr, which reaches the caller as a tool error that carries the findings. `script verify` reports drift with exit 2, but it writes the reason and the changed/added/removed paths to stderr (`apps/cli/src/commands/script-verify.ts:175`), so the tool error carries them. That is unlike `update --check`, whose report is stdout-only. Never exposed: verbs that write files or the score store (`install`, `update`, skill `add/remove/update`, `scaffold`, `refine`, `evolve` apply, `evaluate --save/--ingest`, `package`, `migrate`) and code runners (`script run`, `hook run/emit`). `update --check` and `doctor` are deferred to H24.
+
+`cc_skill_rubric_work_order` (ADR-043, feature H23) is the first project-scoped MCP tool. `superskill skill evaluate --mcp-work-order --project-root <root> <path>` resolves the scope through `resolveMcpSkillScope` (`apps/cli/src/commands/mcp-project-scope.ts`): `projectRoot` must be an existing absolute directory whose canonical path exactly matches the JSON string array in `SUPERSKILL_MCP_PROJECT_ROOTS`, and `path` must resolve (after canonicalization) to a regular `SKILL.md` inside that root. Relative paths, missing/malformed configuration, unlisted roots and symlinks escaping the root exit 1 on stderr. The mode rejects `--save`, `--ingest`, `--history` and `--rubric` before reading source or touching the store. It always emits the scoring envelope with the packaged `skill.yaml` rubric, so the emitted rubric and weighted baseline ignore any `~/.superskill/rubrics/` override (unlike ordinary `evaluate`).
 
 ## Repository feature verification
 

@@ -879,7 +879,7 @@ an entry at all.
 
 ## ADR-043: Project roots bound MCP skill work orders and history
 
-**Status:** Proposed (H23) · **Date:** 2026-12-14
+**Status:** Accepted (2026-12-15, feature H23, task 0168) · **Date:** 2026-12-14
 
 **Decision.** Require operator-permitted project roots for the skill work-order and trend tools. Use the installed rubric for both the scoring work order and its baseline. Read attributable trends from an atomically published, immutable project history snapshot. Amend ADR-014 only to permit a `bun:sqlite` reader for that snapshot. The live store and snapshot publication use the existing ts-db facade.
 

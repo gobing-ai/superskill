@@ -266,3 +266,30 @@ tools:
       target: ["--target", "{value}"]
     output: json
     timeoutMs: 30000
+
+  - name: skill_rubric_work_order
+    description: Emit a read-only skill scoring work order with the packaged rubric. `projectRoot` and `path` must be absolute, inside SUPERSKILL_MCP_PROJECT_ROOTS, and resolve to a regular SKILL.md.
+    annotations:
+      readOnlyHint: true
+      destructiveHint: false
+      idempotentHint: true
+    params:
+      projectRoot:
+        type: string
+        description: Absolute permitted project root that owns the skill.
+        required: true
+      path:
+        type: string
+        description: Absolute path to the skill directory or SKILL.md inside the permitted project root.
+        required: true
+      target:
+        type: string
+        description: Target agent platform to evaluate against.
+        enum: [claude, codex, pi, omp, opencode, antigravity-cli, antigravity-ide, hermes, grok]
+    command: [superskill, skill, evaluate, --json, --mcp-work-order]
+    args:
+      projectRoot: ["--project-root", "{value}"]
+      path: ["{value}"]
+      target: ["--target", "{value}"]
+    output: json
+    timeoutMs: 30000
