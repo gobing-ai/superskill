@@ -1,10 +1,10 @@
 ---
 schema_version: 1
 name: Register cc_* CLI MCP tools via plugins/cc/mcp-tools.yaml
-status: todo
+status: cancelled
 template: feature-impl
 created_at: 2026-11-24T05:37:32.317Z
-updated_at: "2026-11-27T23:39:24.491Z"
+updated_at: "2026-12-14T23:48:09.149Z"
 
 feature_id: H22
 ac_altitude: task-local
@@ -273,4 +273,5 @@ Branch on `exitFor` (`apps/cli/src/commands/helpers.ts:142-146`) so the stream a
 
 - 2026-11-24T05:44:59.883Z backlog → todo (system)
 - 2026-11-24T05:49:24.943Z feature_id J → H22 (system)
+- 2026-12-14T23:48:09.149Z todo → cancelled (system)
 

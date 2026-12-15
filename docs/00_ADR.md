@@ -859,3 +859,20 @@ an entry at all.
 **Why.** A persona outside the plugin cannot travel with the plugin's native install route and has no home for a second or third persona. Plugin-prefixed staging (`packages/core/src/mapper.ts:271`) already supports the plugin-owned form, so a second root path is redundant.
 
 **Detail:** [design/quiet-guard-and-plugin-magents.md](design/quiet-guard-and-plugin-magents.md) Track B.
+
+## ADR-042: Read-only CLI checks are exposed as `cc_*` MCP tools through spur's manifest contract
+
+**Status:** Proposed (2026-12-14, feature H22) · **Date:** 2026-12-14
+
+**Decision.** superskill exposes a curated set of CLI verbs as MCP tools by shipping `plugins/cc/mcp-tools.yaml` in spur's downstream manifest contract (spur-new task 1447). It writes no MCP server code and no workflow wrappers. The first release has 12 tools: `skill_list`, `script_verify`, and `<noun>_validate`/`<noun>_evaluate` for skill, agent, command, hook and magent. All are `readOnlyHint: true` and idempotent. The rules:
+- Each tool runs the installed `superskill` binary with `--json`.
+- Any tool that takes a path requires an absolute `path`. Manifest tools run with cwd set to the superskill repo, so a relative path would resolve inside superskill rather than in the calling project.
+- Verbs that write files, mutate the score store, or run plugin code are never exposed.
+- Tools that read installed state (`skill_list`, `script_verify`) pin `--global`. Project scope would resolve against the superskill repo's cwd.
+- Verbs that report through a non-zero exit (`update --check`, `doctor`) wait until spur keeps stdout on a non-zero exit (follow-up H24).
+
+`<noun> validate` sends any exit-0 result to stdout (valid, including valid with warnings) and leaves invalid (exit 1) and missing-file (exit 2) results on stderr. Rendered text and exit codes are unchanged.
+
+**Why.** The Spur gateway already routes manifest tools from any registered project, so one YAML file makes superskill's quality checks callable from every project with typed schemas. A workflow wrapper would create a run row on every call, and workflow tools can't be marked read-only (1447 correction 3). The installed binary keeps the tools working while this repo is mid-edit. The repo-local drift test still runs each argv against the CLI.
+
+**Detail:** [04_DESIGN.md § MCP tool manifest](04_DESIGN.md#mcp-tool-manifest-plugins-cc-mcp-tools-yaml).

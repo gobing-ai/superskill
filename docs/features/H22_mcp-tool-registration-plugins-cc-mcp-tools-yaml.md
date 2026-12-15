@@ -6,7 +6,7 @@ status: backlog
 priority: P2
 tags: []
 created_at: "2026-11-24T05:37:31.760Z"
-updated_at: "2026-11-29T08:11:22.238Z"
+updated_at: "2026-12-14T23:43:15.368Z"
 confidence: MEDIUM
 ---
 
@@ -14,24 +14,23 @@ confidence: MEDIUM
 
 ## Goal
 
-Expose the bundled cc plugin's CLI capabilities to MCP hosts as `cc_*` tools through a repo-local declarative manifest, so a coding agent (or the Spur gateway root `/mcp`) can list, validate and evaluate skills/agents/commands/hooks/magents and preview an install without shelling out — with the read-only boundary declared in the manifest and a test that fails when the manifest drifts from the CLI surface it wraps.
+Make superskill's read-only quality and inventory checks callable from any project as typed `cc_*` MCP tools on the Spur gateway. Ship a declarative `plugins/cc/mcp-tools.yaml` that conforms to spur's downstream manifest contract (spur-new task 1447), declares an explicit read-only safety boundary, and is guarded by a test that fails when the manifest drifts from the CLI surface it wraps.
 
 ## Scope
 
 - **In:**
-  - `plugins/cc/mcp-tools.yaml`: the 12-tool manifest (`skill_list`, `<noun>_validate`/`<noun>_evaluate` for skill/agent/command/hook/magent, and `install_preview`), with its safety annotations and non-mutating verb allowlist.
-  - The narrow `<noun> validate` stream fix: a valid result goes to stdout, an invalid one to stderr. Without it every passing validate tool fails under 1447's `JSON.parse(stdout)`.
-  - `plugins/cc/tests/mcp-tools.test.ts`: static contract assertions plus argv execution against the source CLI.
-  - The `docs/04_DESIGN.md` surface subsection.
-  - The live E2E against `spur@0.4.49` or newer (1447 landed).
+  - `plugins/cc/mcp-tools.yaml` with 12 read-only, idempotent tools: `skill_list`, `<noun>_validate` and `<noun>_evaluate` for skill/agent/command/hook/magent, and `script_verify`.
+  - Every path-taking tool takes a required absolute `path` param, because manifest tools run with cwd set to the superskill repo, whichever project the call came from.
+  - The narrow `<noun> validate` stream fix: a valid result goes to stdout. Today every `--json` result goes to stderr (`skill.ts:77` and its four siblings), so every passing validate tool would fail with invalid JSON.
+  - A repo-local contract and argv-execution test, `plugins/cc/tests/mcp-tools.test.ts`.
+  - A live end-to-end check through `spur self serve` (MCP enabled) and the gateway root `/mcp`.
+  - An ADR entry and the `docs/04_DESIGN.md` surface subsection.
 - **Out:**
-  - Exposing `doctor`.
-  - Any other CLI behavior change (exit codes, `--json` on `install`).
-  - Mutating verbs (`update`, `add`, `remove`, `scaffold`, `refine`, `evolve`, `package`, `migrate`, `hook run`, `hook emit`).
-  - Workflow-backed tools.
-  - Upstream loader/schema work (`spur-new` Task 1447, done).
-  - A local JSON Schema copy of the manifest contract.
-  - Packaging/ZIP changes (the manifest stays repo-local).
+  - Mutating or file-writing verbs: `install` (including dry-run preview), `update`, skill `add`/`remove`/`update`, `scaffold`, `refine`, `evolve` apply/rollback, `evaluate --save/--ingest`, `package`, `migrate`.
+  - Code-executing verbs: `script run`, `hook run`, `hook emit`.
+  - `update --check` and `doctor`: they report through non-zero exits that 1447 turns into tool errors (follow-up feature).
+  - Second-wave analysis tools: `evolve --analyze`, rubric envelopes (follow-up feature).
+  - Workflow-backed tools, upstream loader work, and packaging/ZIP changes.
 
 ## Acceptance Criteria
 
@@ -39,34 +38,65 @@ Expose the bundled cc plugin's CLI capabilities to MCP hosts as `cc_*` tools thr
 Feature: MCP tool registration (plugins/cc/mcp-tools.yaml)
 
   @core
-  Scenario: AC1 — the manifest declares exactly the 12 cc tools in the 1447 shape
-    Given `plugins/cc/mcp-tools.yaml` exists and is parsed with `Bun.YAML.parse`
+  Scenario: R1 — The manifest declares exactly the 12 cc tools in the 1447 contract shape
+    # covers: I2, I14
+    Given `plugins/cc/mcp-tools.yaml` parsed with `Bun.YAML.parse`
     When the plugin test inspects it
-    Then `schema_version` is 1 and the tool names are exactly the 12 names this feature scopes
+    Then `schema_version` is 1 and the tool names are exactly `skill_list`, `script_verify`, and `<noun>_validate` plus `<noun>_evaluate` for skill, agent, command, hook and magent
     And every tool carries only the keys name, description, annotations, params, command, args, output and timeoutMs, with all three annotation booleans present
-    And every param has an `args` fragment that repeats exactly one `{value}` element (or none for a boolean), and every `command` starts with the source CLI
-    And the `target` enum matches `TARGETS` in `packages/core/src/targets.ts`
+    And every `<noun>_*` tool's `target` enum equals `TARGETS` in `packages/core/src/targets.ts`
+    And `install_preview` is absent
 
   @core
-  Scenario: AC2 — read-only tools carry no persisting flag and install is pinned to dry-run
+  Scenario: R2 — Every tool is read-only and passes no persisting or mutating verb
+    # covers: I4
     Given the parsed manifest
-    When the test inspects annotations, `command` and `args`
-    Then every tool except `install_preview` is `readOnlyHint: true, destructiveHint: false, idempotentHint: true` and carries no `--save`, `--ingest`, `--rubric` or `--history`
-    And `install_preview` fixes `--dry-run` in `command` and declares `readOnlyHint: false`
-    And no tool invokes a verb from the mutating exclusion list
+    When the test inspects each tool's annotations, `command` and `args`
+    Then every tool declares `readOnlyHint: true`, `destructiveHint: false` and `idempotentHint: true`
+    And no argv contains `--save`, `--ingest`, `--rubric`, `--history`, `--auto` or `--dry-run`
+    And no `command` invokes `install`, `update`, `add`, `remove`, `scaffold`, `refine`, `evolve`, `package`, `migrate`, `doctor`, `script run`, `hook run` or `hook emit`
 
   @core
-  Scenario: AC3 — every tool's argv runs against the source CLI with the declared output
-    Given each tool's argv built from `command` plus its arg fragments with the fixtures frozen in the task Design
-    When the test spawns it without a shell from the repo root
-    Then every `output: json` tool, including each passing `<noun>_validate`, exits 0 with stdout that parses as JSON, and `install_preview` exits 0 with `[DRY-RUN]` in stdout
-    And a `skill_validate` fixture missing `description` exits 1 with empty stdout and `"valid":false` JSON on stderr
+  Scenario: R3 — Path-taking tools require an absolute path so calls from any project resolve correctly
+    # covers: I3
+    Given each `<noun>_validate` and `<noun>_evaluate` tool
+    When the test inspects its params
+    Then `path` is a required string param whose description states it must be absolute
+    And spawning the tool's argv with cwd set to a temp directory outside the repo, and an absolute fixture path, exits 0 with parseable JSON on stdout
 
-  Scenario: AC4 — Spur serves the cc tools with no exposure issues
-    Given `spur` ≥ 0.4.49 (spur-new Task 1447) and `spur self serve` running for this repo with MCP enabled, plus the gateway (`spur self serve --gateway`)
-    When `tools/list` and `tools/call cc_skill_validate` run on the project `/mcp` and the gateway root `/mcp`
-    Then all 12 `cc_*` names are listed with typed input schemas, the catalog exposure issues are empty
-    And the call returns the validate JSON on success and a tool error carrying the findings JSON on failure
+  @core
+  Scenario: R4 — A passing validate writes its JSON result to stdout
+    # covers: I5
+    Given a valid skill, agent, command, hook and magent fixture
+    When `superskill <noun> validate <fixture> --json` runs for each noun
+    Then each exits 0 with `{"valid":true,...}` on stdout and empty stderr
+    And a skill fixture missing `description` still exits 1 with empty stdout and `"valid":false` JSON on stderr
+    And text-mode `validate` output is byte-identical to before for both outcomes
+
+  @core
+  Scenario: R5 — Every tool's argv runs against the CLI with its declared output
+    # covers: I2, I6
+    Given each tool's argv, built from `command` plus its arg fragments and the frozen fixtures
+    When the test spawns each one without a shell
+    Then every `output: json` tool exits 0 with stdout that parses as JSON
+    And every `command` starts with the `superskill` binary rather than the source tree
+
+  @core
+  Scenario: R6 — Spur serves all 12 cc tools through the project serve and the gateway
+    # covers: I7, I3
+    Given `spur` with task 1447, `spur self serve` running for this repo with MCP enabled, and `spur self serve --gateway`
+    When `tools/list` runs on the project `/mcp` and on the gateway root `/mcp`
+    Then all 12 `cc_*` names are listed with typed input schemas, and the catalog exposure issues are empty
+    And a gateway `tools/call cc_skill_validate` with an absolute path from another registered project returns the validate JSON for a valid skill
+    And returns a tool error carrying the findings JSON for an invalid skill
+
+  @core
+  Scenario: R7 — The decision and the tool surface are documented
+    # covers: I1, I8
+    Given the merged change
+    When `docs/00_ADR.md` and `docs/04_DESIGN.md` are read
+    Then a dated ADR entry records exposing the CLI through spur's MCP manifest, the read-only first release, invoking the installed binary, and the absolute-path rule
+    And `04_DESIGN.md` lists each `cc_*` tool with its argv, params and output type
 ```
 
 ## Tasks
@@ -74,7 +104,9 @@ Feature: MCP tool registration (plugins/cc/mcp-tools.yaml)
 <!-- AUTO-GENERATED by spur feature refresh -->
 | WBS | Task | Status |
 | --- | ---- | ------ |
-| 0165 | Register cc_* CLI MCP tools via plugins/cc/mcp-tools.yaml | todo |
+| 0165 | Register cc_* CLI MCP tools via plugins/cc/mcp-tools.yaml | cancelled |
+| 0167 | Register the 12 read-only cc_* MCP tools in plugins/cc/mcp-tools.yaml with a drift test and live gateway E2E | todo |
+| 0166 | Route valid validate --json results to stdout for all five nouns | todo |
 <!-- END AUTO-GENERATED -->
 
 ## Notes

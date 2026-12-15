@@ -633,6 +633,21 @@ A plugin's `hooks.json` is the canonical (abstract) hook definition consumed by 
 
 Non-`hooks` top-level fields (including `minCliVersion`) survive round-trip conversion through `packages/core/src/mapper.ts` (`convertClaudeHooksToCanonical` preserves all non-hooks metadata).
 
+## MCP tool manifest (`plugins/cc/mcp-tools.yaml`)
+
+⏳ planned — ADR-042, feature H22. The contract is owned upstream: spur-new task 1447, `apps/cli/schemas/mcp-tools.schema.json`.
+
+Spur exposes each entry as `cc_<name>`. The dispatcher builds the argv from a fixed `command` plus one fragment per supplied param, with no shell. It runs with cwd set to the superskill repo, and the MCP auth env var is blanked. A non-zero exit becomes a tool error that carries the stderr tail. Every tool is `readOnlyHint: true, destructiveHint: false, idempotentHint: true`, uses `output: json`, and has `timeoutMs: 30000`.
+
+| Tool | argv | Params |
+| --- | --- | --- |
+| `cc_skill_list` | `superskill skill list --global --json` | none |
+| `cc_<noun>_validate` | `superskill <noun> validate --json <path>` (+`--target <t>`, `--strict`) | `path: string` (required, absolute), `target?: enum TARGETS`, `strict?: boolean` |
+| `cc_<noun>_evaluate` | `superskill <noun> evaluate --json <path>` (+`--target <t>`) | `path: string` (required, absolute), `target?: enum TARGETS` |
+| `cc_script_verify` | `superskill script verify --global --json <plugin>` | `plugin: string` (required) |
+
+`<noun>` ∈ skill, agent, command, hook, magent. The `<noun>_*` tools take the `target` enum from `TARGETS` in `packages/core/src/targets.ts`. `path` is always absolute, because cwd is the superskill repo and not the calling project. `skill_list` and `script_verify` pin `--global`: in project scope they would report on the superskill repo (the cwd), not the caller's project. A `validate` result with exit 0 (valid, including valid with warnings) prints on stdout. An invalid result (exit 1) or a missing file (exit 2) prints on stderr, which reaches the caller as a tool error that carries the findings. `script verify` reports drift with exit 2, but it writes the reason and the changed/added/removed paths to stderr (`apps/cli/src/commands/script-verify.ts:175`), so the tool error carries them. That is unlike `update --check`, whose report is stdout-only. Never exposed: verbs that write files or the score store (`install`, `update`, skill `add/remove/update`, `scaffold`, `refine`, `evolve` apply, `evaluate --save/--ingest`, `package`, `migrate`) and code runners (`script run`, `hook run/emit`). `update --check` and `doctor` are deferred to H24.
+
 ## Repository feature verification
 
 Feature verification runs through the bundled `feature-lifecycle` FSM — no project workflow override.
