@@ -1558,17 +1558,6 @@ export async function applyProposalTransaction(input: ProposalTransactionInput):
 // ── Core ─────────────────────────────────────────────────────────────────────
 
 /**
- * The self-evolution loop: analyze historical evaluations, propose improvements,
- * review/apply, and verify score improvement.
- *
- * 5-step workflow:
- * 1. ANALYZE — query evaluations, compute per-dimension trends
- * 2. PROPOSE — generate changes for declining/flat-low dimensions
- * 3. REVIEW — interactive, --propose-only, --accept, or --reject
- * 4. APPLY — apply accepted changes via `applyChange` from F007
- * 5. VERIFY — re-evaluate and display score delta
- */
-/**
  * MCP project-history mode (ADR-043): return attributable skill trends as JSON from the published
  * project snapshot. Runs before legacy store initialization and never opens the live database.
  */
@@ -1626,6 +1615,17 @@ async function analyzeMcpProjectHistory(
     return { baselineScore: score, postScore: score, delta: 0, changesApplied: 0, proposalPath: '' };
 }
 
+/**
+ * The self-evolution loop: analyze historical evaluations, propose improvements,
+ * review/apply, and verify score improvement.
+ *
+ * 5-step workflow:
+ * 1. ANALYZE — query evaluations, compute per-dimension trends
+ * 2. PROPOSE — generate changes for declining/flat-low dimensions
+ * 3. REVIEW — interactive, --propose-only, --accept, or --reject
+ * 4. APPLY — apply accepted changes via `applyChange` from F007
+ * 5. VERIFY — re-evaluate and display score delta
+ */
 export async function evolve(type: ContentType, name: string, opts?: EvolveOptions): Promise<EvolveResult> {
     if (opts?.mcpProjectHistory) {
         return analyzeMcpProjectHistory(type, name, opts);
