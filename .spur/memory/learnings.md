@@ -557,3 +557,57 @@ Verification recorded in the wrapup artifact at `.spur/run/0fd8a029-5165-4ec5-97
 - A run that fails at the `done` close after a PARTIAL verdict can be finished honestly by re-running the gate, regenerating `spur task review-evidence`, re-issuing the cert, and driving `task verdict` → `task record` → `task update <wbs> done --no-lifecycle` — record it as `done (run-failed-recovered)` in the batch report, never as a plain re-run.
 - Isolated worktree batches of this repo register a second project claiming plugin namespace `cc`, so Spur's gateway root `/mcp` withholds `cc_*` tools as `namespace-collision` until the worktree is deregistered or the branch lands; verify through the gateway's project-prefix route meanwhile.
 
+I'll start by loading the doc-evolve skill and reading the wrapup task capture.
+Now applying the repairs. Starting with `docs/03_ARCHITECTURE.md`:
+Repair pass complete. Four files changed, all inside `docs/` and outside the corpus:
+
+| Doc | Drift found (evidence) | Repair |
+| --- | --- | --- |
+| `docs/03_ARCHITECTURE.md` | Module tree missing `commands/mcp-project-scope.ts` and `store/project-history.ts` (`rg` of real tree); ER diagram missing `source_path` (`store/schema.ts:22`) plus `scorer`/`rubric_version`; invariant 12 still called project-scoped analysis "proposed"; no read path for the snapshot | Added both module one-liners, the three columns, a `### Read-only MCP analysis (ADR-043)` data-flow block, invariant 12 now ships-not-proposed; `version 2.23.0→2.24.0`, `updated_at 2026-12-15` |
+| `docs/04_DESIGN.md` | Manifest intro still read as H22-only (12 entries) while the manifest declares 14; work-order reject list omitted that `--publish-project-history` is inert, not rejected (`evaluateWorkOrder` reject array at `evaluate.ts:377`); frontmatter stale | Intro names ADR-043/H23 and 14 entries; inert-flag behavior stated; `version 2.25.0→2.26.0`, `updated_at 2026-12-15` |
+| `docs/00_ADR.md` | ADR-043/044 landed 2026-12-14/15 but frontmatter still `1.18.0` / `2026-10-15` (§4.3 rule 3) | `1.19.0` / `2026-12-15`; entries unchanged (append-only) |
+| `docs/design/mcp-read-only-follow-ups.md` | Opened as "Proposed design for H23 and H24" though H23 shipped; documented `--publish-project-history <path>` for a flag that takes no value | Status paragraph with ADR/04 links and gateway receipts; path corrected to the fixed destination; work-order reject list corrected to shipped behavior |
+
+Not written (out of scope, reported): `docs/05_FEATURES.md` has the H22 row but no H23 row while H23 shipped (§6.6 rule 2), and no `01` scope row names the project-scoped MCP tools (§6.2 rule 2).
+
+Verification: no TypeScript touched, so no lint/typecheck/test delta; checks run were `rg` surface diffs against `skill.ts`/`evaluate.ts`/`evolve.ts`/`project-history.ts`/`mcp-tools.yaml`, frontmatter parse, and an mtime sweep confirming only the four target files changed. `git` is blocked in this session, so diff scope was confirmed by `ls -lt` rather than `git status`.
+
+# Working learnings — H23 (0168, 0169, 0170)
+
+## 2026-12-14 — refinement pass
+
+### 0168 — Scoped skill rubric work order over MCP
+- Gotcha: a "read-only" open of the live WAL store is not observational. A probe against the locked `@gobing-ai/ts-db` 0.9.4 adapter (create enabled, WAL default) showed a read-only query changing `evaluations.db-shm` bytes. Any feature that must not perturb the store cannot read the live file, even read-only.
+- Gotcha: the adapter has no read-only factory option, so the workaround is a snapshot, not a mode flag. Resistance to "just open it readonly" is the design decision.
+- Convention: a narrow exception beats a general permission. The `bun:sqlite` reader was admitted by a dated ADR-014 amendment scoped to one file (`store/project-history.ts`), not by relaxing the ts-db facade rule.
+- Convention: MCP scoring must select packaged rubric bytes explicitly. `loadRubric` checks `~/.superskill/rubrics/` first, so a home override would silently change both the emitted rubric and the baseline weights; the work-order path uses `loadPackagedRubric` and passes one rubric object to envelope construction and baseline weighting.
+- Convention: one scope contract, two consumers. `resolveMcpSkillScope(projectRoot, path)` in `apps/cli/src/commands/mcp-project-scope.ts` returns canonical `root`, `skillPath`, root-relative `relativePath`; the allowlist is a JSON string array in `SUPERSKILL_MCP_PROJECT_ROOTS`; canonicalize then require an exact match; `pathIsOrUnder` decides containment; in-root symlinks pass, escaping symlinks fail.
+- Gotcha: manifest tools run with cwd set to the superskill repo, so a relative path would resolve inside superskill. Every path param is absolute and `projectRoot` is required — not optional convenience.
+- Pattern: reject incompatible flags inside the mode function before any read. `evaluateWorkOrder` rejects `--save`, `--ingest`, `--history`, `--rubric` and returns before path resolution, store open, or content read.
+- Gotcha: `--publish-project-history` is not in that reject list. Because `--mcp-work-order` short-circuits first, a combined invocation emits the work order and publishes nothing — a silent no-op for the requested publish. Documented as inert rather than pretending it is rejected.
+- Convention: a new module on a rule-governed path must be classified. `check-cli-surface.yaml` requires every `commands/*.ts` to export `registerXxx(program)`; the shared scope helper is not a command, so it needed an explicit exclude carrying its ADR reason.
+
+### 0169 — Structured, project-scoped trend analysis
+- Gotcha: the same `-shm` observation invalidated the obvious plan (`open live store readonly → query trends`), and the saved probe also proved the replacement works: `VACUUM INTO` through the bound adapter produced a copy whose bytes stayed identical, no sidecar appeared, and a later live insert was absent from the copy.
+- Convention: attribution is a writer concern with two preconditions — the selected store is project-local (data root equals cwd, not the home fallback) and the canonical skill file lies inside that root. Unattributable rows keep `source_path` NULL; legacy rows are never backfilled.
+- Convention: schema additions stay idempotent and facade-bound: `PRAGMA table_info(evaluations)` then `ALTER TABLE ... ADD COLUMN` for `scorer`, `rubric_version`, `source_path`.
+- Convention: publication is atomic and private — `VACUUM INTO ?` into `mkdtempSync` staging under `.superskill/`, `chmod 0600`, `renameSync` over `evaluations.snapshot.db`, staging removed in `finally`. On failure the previous snapshot survives and the error says the score was already saved (exit 1) — distinguish storage failure from scoring failure in the message.
+- Convention: the reader's guards are part of the contract, not defensive noise: reject a symlinked snapshot, a non-regular file, and any present `-wal`/`-shm`/`-journal` sidecar; open `pathToFileURL(...)` with `?mode=ro&immutable=1`; check `PRAGMA table_info` for `source_path` and return `no_history` for a legacy snapshot; order by `created_at, id`; always close.
+- Pattern: branch the MCP mode before legacy store initialization so the live database is never opened on that path.
+- Pattern (test): temp project dir plus temp `HOME`, spawn the source CLI, and hash every file in the project tree before/after to prove no store, snapshot, or sidecar mutation. Fixtures cover missing snapshot, legacy schema, corrupt snapshot, publication failure, two same-named skills in one project, same-named skills in two projects, and distinct targets.
+
+### 0170 — Gateway registration and end-to-end evidence
+- Convention: pin the exact fixed argv (`[superskill, skill, evolve, --analyze, --json, --mcp-project-history]`) and assert exact param keys, required flags, enum, and arg mapping. Do not widen the manifest test's read-verb allowlist to include `evolve` — a broad allowlist would admit any future evolve mode a catalog edit introduces.
+- Gotcha: H22's saved gateway receipt was HTTP 401. A verification that reuses a broken auth configuration proves nothing about the tool; the replay needs one isolated gateway root with matched serve/route credentials, recorded versions, a redacted tool list, and separate allowed/denied call receipts.
+- Pattern: denied-path receipts (`...-call-denied.json`) are first-class evidence alongside success receipts and a file-inventory snapshot. "It returned the right answer" does not cover "it refuses what it must."
+
+## 2026-12-15 — implementation, verification, wrapup
+
+### All three tasks
+- Observation: all three cleared the light gate on attempt 1 (0168: 14 files/6 checks, 0169: 13 files/4 checks, 0170: 4 files/2 reused); the quality tier was deferred, so "gate PASS" here means the light tier only.
+- Convention: docs-only increments (0170) still run the light gate and legitimately reuse checks at the same tree — no need to re-run format-lint to add a manifest row.
+- Gotcha (drift, repaired in this pass): 0168/0169 edited `docs/00_ADR.md` and `docs/04_DESIGN.md` but never `docs/03_ARCHITECTURE.md`, and no pass bumped frontmatter `version`/`updated_at`. The architecture doc still described "proposed follow-ups" for a shipped feature, omitted both new modules from the tree, and omitted `source_path`/`scorer`/`rubric_version` from the ER diagram.
+- Convention: a shipped feature moves four surfaces together — `00` (decision), `03` (module tree + data flow + invariant), `04` (flags, manifest params, output shape), and the linked design doc's status. Skipping `03` is the easy miss because it has no mechanical trigger.
+- Gotcha (drift, repaired): the design doc still opened with "Proposed design for H23 and H24" and documented `--publish-project-history <path>`, a flag that ships with no value (destination fixed at `<root>/.superskill/evaluations.snapshot.db`). Design prose drifts from the registration when nobody transcribes it back.
+- Convention: a reject list in a doc must be transcribed from the mode's reject array, not from the design proposal — the array is the shipped contract, the proposal is an intention.
+- Open drift (outside this pass's write scope): `docs/05_FEATURES.md` carries the H22 row but no H23 row although H23 shipped (§6.6 rule 2), and no `01` scope row names the project-scoped MCP tools (§6.2 rule 2). Needs a follow-up with write scope over `01`/`05`.

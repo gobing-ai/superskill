@@ -2,10 +2,10 @@
 doc: 03_ARCHITECTURE
 owns: HOW — module boundaries, data flow, runtime model, invariants, rationale-in-depth
 authority: derived
-version: 2.23.0
+version: 2.24.0
 derived_from: [00_ADR, 01_PRD]
 owner: Robin Min
-updated_at: 2026-10-15
+updated_at: 2026-12-15
 read_before: cross-module, seam, or schema work
 edit_rules: 99 §6.4
 sync: [T1]
@@ -198,6 +198,7 @@ apps/cli/src/                     # ── CLI app (@gobing-ai/superskill) ─�
 │   ├── install-post-actions.ts   # target post-install action factories (grok-bot handoff, ADR-037)
 │   ├── install.ts                # superskill install command
 │   ├── magent.ts                 # superskill magent subcommands
+│   ├── mcp-project-scope.ts      # MCP project-root allowlist + SKILL.md scope resolution (ADR-043)
 │   ├── script-convert.ts         # portable .mjs build command
 │   ├── script-path.ts            # staged plugin entrypoint resolver
 │   ├── script-run.ts             # registered plugin script dispatcher
@@ -220,6 +221,7 @@ apps/cli/src/                     # ── CLI app (@gobing-ai/superskill) ─�
 ├── store/                        # ── Persistence database layer (app-owned; ADR-014) ──
 │   ├── db.ts                     # Database connection initialization and migrations (re-exports getDBPath from core)
 │   ├── evaluations.ts            # Append-only evaluations record DAO
+│   ├── project-history.ts        # Immutable snapshot reader + atomic project snapshot publication (ADR-043)
 │   ├── proposals.ts              # Evolution proposal lifecycle DAO
 │   └── schema.ts                 # Database table schema definition
 │
@@ -297,6 +299,15 @@ superskill skill evolve        evolve.ts   ──► proposal ──► proposal
 > [!IMPORTANT]
 > **Invariant:** The evolve loop is closed — every accepted proposal triggers a verification evaluation, creating a feedback trace in the data store.
 
+### Read-only MCP analysis (ADR-043)
+
+```
+skill evaluate --save --publish-project-history   ──► VACUUM INTO (writer adapter) ──► <root>/.superskill/evaluations.snapshot.db
+skill evolve --analyze --mcp-project-history      ──► immutable bun:sqlite read ──────► attributable trends JSON
+```
+
+Both MCP modes resolve scope through `resolveMcpSkillScope` (`apps/cli/src/commands/mcp-project-scope.ts`) against `SUPERSKILL_MCP_PROJECT_ROOTS`. The analysis path branches before legacy store initialization and never opens the live database; shapes in [04 §Project history snapshot](04_DESIGN.md#project-history-snapshot-and-attributable-skill-trends-adr-043-h23).
+
 ## Database Schema & ER Diagram
 
 The database runs on SQLite and is accessed through drizzle-orm using the `@gobing-ai/ts-db` wrapper. It contains two tables tracking evaluations and proposal lifecycles:
@@ -312,6 +323,9 @@ erDiagram
         real aggregate
         string dimensions
         string file_hash
+        string scorer
+        int rubric_version
+        string source_path
         int created_at
         int updated_at
     }
@@ -871,5 +885,5 @@ result alongside plugin-manifest rows and never writes a lock directly.
     share, delete, or read each other's staging, and no persistent cwd `.rulesync/` is produced.
 12. **Cross-host placement vs marketplace discovery boundary.** Marketplaces discover the installer; writers place skills; host registration and per-Bot enablement remain host responsibilities. Superskill CLI converts and places capabilities across target filesystems; native host marketplace discovery (`claude plugin marketplace add`) and installation are host-managed. Filesystem placement does not grant chat slash-menu visibility. An MCP gateway (`@gobing-ai/superskill-mcp`) is deferred until trigger conditions are met (ADR-034, task 0131; detail: `docs/help/native_cc_marketplace_pilot.md`). Read-only CLI checks reach MCP hosts through Spur's own gateway instead: `plugins/cc/mcp-tools.yaml` declares them under Spur's downstream manifest contract, so no superskill-owned server or transport is shipped (ADR-042).
 
-    Proposed follow-ups for project-scoped skill analysis and structured check reports are specified in [the H23/H24 design](design/mcp-read-only-follow-ups.md).
+    Project-scoped skill analysis shipped under ADR-043 (detail: [04 §Project history snapshot](04_DESIGN.md#project-history-snapshot-and-attributable-skill-trends-adr-043-h23)). Structured check reports remain proposed under ADR-044 ([H24 design](design/mcp-read-only-follow-ups.md#h24-update-check-and-grok-bot-doctor)).
 13. **Warm marketplace caches are freshness-checked, never age-trusted.** Every remote marketplace resolution probes the requested ref's current commit before reusing a matching cache; reuse additionally requires a parseable identity marker matching the locator and the probed commit. A probe failure may fall back only to a manifest-bearing cache of matching-or-unknown identity, with one stderr warning, an untouched marker, and no claimed freshness; refresh failures preserve the previous snapshot via transaction rollback.

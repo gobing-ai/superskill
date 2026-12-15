@@ -2,10 +2,10 @@
 doc: 04_DESIGN
 owns: SURFACE — concrete shapes: every CLI command, flag, config key, env var, table, DTO
 authority: derived
-version: 2.25.0
+version: 2.26.0
 derived_from: [00_ADR, 01_PRD, 02_ROADMAP]
 owner: Robin Min
-updated_at: 2026-10-21
+updated_at: 2026-12-15
 read_before: changing a command, flag, env var, or schema
 edit_rules: 99 §6.5
 sync: [T3]
@@ -640,7 +640,7 @@ Non-`hooks` top-level fields (including `minCliVersion`) survive round-trip conv
 
 ## MCP tool manifest (`plugins/cc/mcp-tools.yaml`)
 
-✅ done — ADR-042, feature H22. The manifest is `plugins/cc/mcp-tools.yaml`; `plugins/cc/tests/mcp-tools.test.ts` pins the contract and runs each argv against the source CLI. The contract is owned upstream: spur-new task 1447, `apps/cli/schemas/mcp-tools.schema.json`. The tool argv calls the installed `superskill`, so an exit-0 `validate` result reaches the caller only on a build that includes the stdout routing fix (task 0166).
+✅ done — ADR-042, feature H22; ADR-043 (feature H23) adds the two project-scoped skill tools, for 14 entries. The manifest is `plugins/cc/mcp-tools.yaml`; `plugins/cc/tests/mcp-tools.test.ts` pins the contract and runs each argv against the source CLI. The contract is owned upstream: spur-new task 1447, `apps/cli/schemas/mcp-tools.schema.json`. The tool argv calls the installed `superskill`, so an exit-0 `validate` result reaches the caller only on a build that includes the stdout routing fix (task 0166).
 
 Spur exposes each entry as `cc_<name>`. The dispatcher builds the argv from a fixed `command` plus one fragment per supplied param, with no shell. It runs with cwd set to the superskill repo, and the MCP auth env var is blanked. A non-zero exit becomes a tool error that carries the stderr tail. Every tool is `readOnlyHint: true, destructiveHint: false, idempotentHint: true`, uses `output: json`, and has `timeoutMs: 30000`.
 
@@ -655,7 +655,7 @@ Spur exposes each entry as `cc_<name>`. The dispatcher builds the argv from a fi
 
 `<noun>` ∈ skill, agent, command, hook, magent. The `<noun>_*` tools take the `target` enum from `TARGETS` in `packages/core/src/targets.ts`. `path` is always absolute, because cwd is the superskill repo and not the calling project. `skill_list` and `script_verify` pin `--global`: in project scope they would report on the superskill repo (the cwd), not the caller's project. A `validate` result with exit 0 (valid, including valid with warnings) prints on stdout. An invalid result (exit 1) or a missing file (exit 2) prints on stderr, which reaches the caller as a tool error that carries the findings. `script verify` reports drift with exit 2, but it writes the reason and the changed/added/removed paths to stderr (`apps/cli/src/commands/script-verify.ts:175`), so the tool error carries them. That is unlike `update --check`, whose report is stdout-only. Never exposed: verbs that write files or the score store (`install`, `update`, skill `add/remove/update`, `scaffold`, `refine`, `evolve` apply, `evaluate --save/--ingest`, `package`, `migrate`) and code runners (`script run`, `hook run/emit`). `update --check` and `doctor` are deferred to H24.
 
-`cc_skill_rubric_work_order` (ADR-043, feature H23) is the first project-scoped MCP tool. `superskill skill evaluate --mcp-work-order --project-root <root> <path>` resolves the scope through `resolveMcpSkillScope` (`apps/cli/src/commands/mcp-project-scope.ts`): `projectRoot` must be an existing absolute directory whose canonical path exactly matches the JSON string array in `SUPERSKILL_MCP_PROJECT_ROOTS`, and `path` must resolve (after canonicalization) to a regular `SKILL.md` inside that root. Relative paths, missing/malformed configuration, unlisted roots and symlinks escaping the root exit 1 on stderr. The mode rejects `--save`, `--ingest`, `--history` and `--rubric` before reading source or touching the store. It always emits the scoring envelope with the packaged `skill.yaml` rubric, so the emitted rubric and weighted baseline ignore any `~/.superskill/rubrics/` override (unlike ordinary `evaluate`).
+`cc_skill_rubric_work_order` (ADR-043, feature H23) is the first project-scoped MCP tool. `superskill skill evaluate --mcp-work-order --project-root <root> <path>` resolves the scope through `resolveMcpSkillScope` (`apps/cli/src/commands/mcp-project-scope.ts`): `projectRoot` must be an existing absolute directory whose canonical path exactly matches the JSON string array in `SUPERSKILL_MCP_PROJECT_ROOTS`, and `path` must resolve (after canonicalization) to a regular `SKILL.md` inside that root. Relative paths, missing/malformed configuration, unlisted roots and symlinks escaping the root exit 1 on stderr. The mode rejects `--save`, `--ingest`, `--history` and `--rubric` before reading source or touching the store; `--publish-project-history` is not rejected but is inert, because the work-order branch returns before the publish checks. It always emits the scoring envelope with the packaged `skill.yaml` rubric, so the emitted rubric and weighted baseline ignore any `~/.superskill/rubrics/` override (unlike ordinary `evaluate`).
 
 ## Project history snapshot and attributable skill trends (ADR-043, H23)
 
