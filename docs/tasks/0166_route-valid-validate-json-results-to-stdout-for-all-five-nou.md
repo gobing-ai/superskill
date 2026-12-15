@@ -4,7 +4,7 @@ name: Route valid validate --json results to stdout for all five nouns
 status: done
 template: feature-impl
 created_at: 2026-12-14T23:47:18.537Z
-updated_at: "2026-12-15T01:09:42.588Z"
+updated_at: "2026-12-15T03:43:49.516Z"
 feature_id: H22
 priority: P2
 tags:
@@ -72,10 +72,10 @@ Avoid: changing `formatValidationResult`, putting the stream choice in core (cor
 
 ### Plan
 
-- [ ] Write `validate-streams.test.ts` (R3) first and confirm it fails today on the valid → stdout case for all five nouns
-- [ ] Add `reportValidation` to `helpers.ts` and switch the five handlers to it
-- [ ] Re-run the new test and the existing `command.test.ts` / `content-command-modules.test.ts` validate cases
-- [ ] Run `bun run check` and `bun run spur-check`
+- [x] Write `validate-streams.test.ts` (R3) first and confirm it fails today on the valid → stdout case for all five nouns
+- [x] Add `reportValidation` to `helpers.ts` and switch the five handlers to it
+- [x] Re-run the new test and the existing `command.test.ts` / `content-command-modules.test.ts` validate cases
+- [x] Run `bun run check` and `bun run spur-check`
 
 ### Solution
 

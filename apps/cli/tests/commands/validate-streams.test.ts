@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -37,6 +37,21 @@ describe('validate --json routes its stream by exit code', () => {
             expect(JSON.parse(r.stderr).valid).toBe(false);
         }, 30000);
     }
+
+    it('skill: a valid result with warnings exits 0 on stdout in text mode (the case the old text compare sent to stderr)', () => {
+        const warnFile = join(workdir, 'warn.md');
+        writeFileSync(
+            warnFile,
+            `${readFileSync(join(VALID_DIR, 'valid-skill.md'), 'utf-8')}\nSee [missing](./nope.md).\n`,
+        );
+        const r = spawnSync(process.execPath, [CLI, 'skill', 'validate', warnFile], {
+            cwd: workdir,
+            encoding: 'utf-8',
+        });
+        expect(r.stderr).toBe('');
+        expect(r.status).toBe(0);
+        expect(r.stdout).toContain('[WARNING] _links');
+    }, 30000);
 
     it('skill: a missing file exits 2 with empty stdout and its finding JSON on stderr', () => {
         const r = runValidate('skill', join(workdir, 'missing.md'), workdir);
