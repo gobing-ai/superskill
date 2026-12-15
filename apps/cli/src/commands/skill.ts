@@ -87,6 +87,7 @@ export async function skillEvaluate(opts: {
     history?: boolean;
     mcpWorkOrder?: boolean;
     projectRoot?: string;
+    publishProjectHistory?: boolean;
 }): Promise<number | undefined> {
     const target = resolveTarget(opts);
     const report = await evaluate('skill', opts.nameOrPath, {
@@ -94,6 +95,7 @@ export async function skillEvaluate(opts: {
         save: opts.save,
         history: opts.history,
         mcpWorkOrder: opts.mcpWorkOrder,
+        publishProjectHistory: opts.publishProjectHistory,
         ...(opts.projectRoot ? { projectRoot: opts.projectRoot } : {}),
         ...(opts.rubric ? { rubric: opts.rubric } : {}),
         ...(opts.ingest ? { ingest: opts.ingest } : {}),
@@ -135,6 +137,8 @@ export async function skillEvolve(opts: {
     confirm?: boolean;
     evalGate?: boolean;
     prune?: boolean;
+    mcpProjectHistory?: boolean;
+    projectRoot?: string;
 }): Promise<number | undefined> {
     const target = resolveTarget(opts);
     await evolve('skill', opts.name, {
@@ -152,6 +156,8 @@ export async function skillEvolve(opts: {
         confirm: opts.confirm,
         evalGate: opts.evalGate,
         prune: opts.prune,
+        mcpProjectHistory: opts.mcpProjectHistory,
+        ...(opts.projectRoot ? { projectRoot: opts.projectRoot } : {}),
     });
     return undefined;
 }
@@ -191,6 +197,7 @@ export async function handleSkillEvaluate(
         history?: boolean;
         mcpWorkOrder?: boolean;
         projectRoot?: string;
+        publishProjectHistory?: boolean;
     },
 ): Promise<void> {
     await runOperation(() => skillEvaluate({ nameOrPath, ...opts }));
@@ -221,6 +228,8 @@ export async function handleSkillEvolve(
         confirm?: boolean;
         evalGate?: boolean;
         prune?: boolean;
+        mcpProjectHistory?: boolean;
+        projectRoot?: string;
     },
 ): Promise<void> {
     await runOperation(() => skillEvolve({ name, ...opts }));
@@ -516,7 +525,11 @@ export function registerSkill(program: Command): void {
                             '--mcp-work-order',
                             'Emit a read-only MCP scoring work order for an allowlisted project skill',
                         )
-                        .option('--project-root <root>', 'Permitted project root authorizing --mcp-work-order'),
+                        .option('--project-root <root>', 'Permitted project root authorizing --mcp-work-order')
+                        .option(
+                            '--publish-project-history',
+                            'Publish an immutable project history snapshot after a successful project-local save',
+                        ),
                 ),
             ),
         ),
@@ -530,7 +543,14 @@ export function registerSkill(program: Command): void {
     ).action(handleSkillRefine);
 
     addEvolveOptions(
-        cmd.command('evolve <name>').description('Longitudinal improvement from evaluation history'),
+        cmd
+            .command('evolve <name>')
+            .description('Longitudinal improvement from evaluation history')
+            .option(
+                '--mcp-project-history',
+                'Read-only MCP mode: JSON skill trends from the published project snapshot',
+            )
+            .option('--project-root <root>', 'Permitted project root authorizing --mcp-project-history'),
     ).action(handleSkillEvolve);
 
     cmd.command('package <name>')

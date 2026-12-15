@@ -99,6 +99,8 @@ rules:
       - "**/vendors/**"
       - "**/tests/**"
       - "**/db/**"
+      # ADR-043 immutable project-history snapshot reader (bun:sqlite read-only URI)
+      - "**/store/project-history.ts"
 
   - id: no-sql-text-imports
     description: >

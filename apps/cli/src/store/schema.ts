@@ -18,6 +18,8 @@ export const evaluations = defineTable('evaluations', {
     scorer: text('scorer'),
     /** Rubric version stamped on rubric-scored rows. Null for heuristic rows. */
     rubric_version: integer('rubric_version'),
+    /** Root-relative canonical SKILL.md path for attributable project-local saves (ADR-043). */
+    source_path: text('source_path'),
     ...standardColumns,
 });
 

@@ -1,12 +1,16 @@
-import { readFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { readFileSync, realpathSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, relative, resolve, sep } from 'node:path';
+import { cwd } from 'node:process';
 import {
     type ContentType,
     type DimensionScore,
     evaluate as evaluateContent,
+    getDataRoot,
     hashContent,
     loadPackagedRubric,
     loadRubric,
+    pathIsOrUnder,
     type QualityReport,
     type Rubric,
     resolveContentName,
@@ -19,6 +23,7 @@ import { resolveMcpSkillScope } from '../commands/mcp-project-scope';
 import type { DbAdapter } from '../store';
 import { openStore } from '../store/db';
 import { EvaluationDao } from '../store/evaluations';
+import { publishProjectSnapshot } from '../store/project-history';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -46,6 +51,8 @@ export interface EvaluateOptions {
     mcpWorkOrder?: boolean;
     /** Project root authorizing an MCP work order (required with `mcpWorkOrder`). */
     projectRoot?: string;
+    /** With `save`: publish an immutable project history snapshot after a project-local heuristic save. */
+    publishProjectHistory?: boolean;
     /**
      * Directory that relative markdown links in the content resolve against. Defaults to the
      * evaluated file's own directory, which is what relative links mean. Override when the content
@@ -120,12 +127,16 @@ export async function evaluate(
     if (opts?.mcpWorkOrder) {
         return evaluateWorkOrder(type, nameOrPath, opts);
     }
+    if (opts?.publishProjectHistory) {
+        validatePublishFlags(type, opts);
+    }
 
     // 1. Resolve path
     const resolvedPath = resolveContentPath(type, nameOrPath);
     if (!resolvedPath) {
         throw Object.assign(new Error(`File not found: ${nameOrPath}`), { code: 2 });
     }
+    const publishRoot = opts?.publishProjectHistory ? resolvePublishRoot(resolvedPath) : undefined;
 
     // History mode: show prior evaluations from the store (E7)
     if (opts?.history) {
@@ -165,6 +176,7 @@ export async function evaluate(
     if (opts?.save) {
         try {
             const adapter = opts.adapter ?? (await openStore());
+            const sourcePath = attributableSourcePath(type, resolvedPath);
             report.evaluationId = await new EvaluationDao(adapter).insertEvaluation({
                 content_type: type,
                 content_name: resolveContentName(resolvedPath),
@@ -174,15 +186,99 @@ export async function evaluate(
                 dimensions: report.dimensions as Record<string, { score: number; note: string }>,
                 file_hash: hashContent(resolvedPath),
                 scorer: 'heuristic',
+                ...(sourcePath !== undefined ? { source_path: sourcePath } : {}),
             });
+            if (publishRoot !== undefined) {
+                try {
+                    await publishProjectSnapshot(adapter, publishRoot);
+                } catch (err) {
+                    const detail = err instanceof Error ? err.message : String(err);
+                    throw Object.assign(
+                        new Error(
+                            `Project history publication failed: ${detail}. The evaluation score was saved; the previous snapshot was retained.`,
+                        ),
+                        { code: 1 },
+                    );
+                }
+            }
         } catch (err) {
-            if (opts.requireSave) throw err;
+            if (opts.requireSave || opts.publishProjectHistory) throw err;
             const msg = err instanceof Error ? err.message : String(err);
             echoError(`Warning: failed to save evaluation: ${msg}`);
         }
     }
 
     return report;
+}
+
+/** Reject incompatible flags for `--publish-project-history` before any file or store access. */
+function validatePublishFlags(type: ContentType, opts: EvaluateOptions): void {
+    if (type !== 'skill') {
+        throw Object.assign(new Error('--publish-project-history supports only skill evaluations'), { code: 1 });
+    }
+    if (!opts.save) {
+        throw Object.assign(new Error('--publish-project-history requires --save'), { code: 1 });
+    }
+    const conflicts: Array<[string, unknown]> = [
+        ['--ingest', opts.ingest],
+        ['--rubric', opts.rubric],
+        ['--history', opts.history],
+        ['--mcp-work-order', opts.mcpWorkOrder],
+    ];
+    for (const [flag, value] of conflicts) {
+        if (value) {
+            throw Object.assign(new Error(`--publish-project-history does not accept ${flag}`), { code: 1 });
+        }
+    }
+}
+
+/** Resolve the project-local publish root, or reject a non-local store or out-of-root skill. */
+function resolvePublishRoot(resolvedPath: string): string {
+    const root = getDataRoot();
+    const projectRoot = cwd();
+    if (resolve(root) !== resolve(projectRoot)) {
+        throw Object.assign(
+            new Error(
+                '--publish-project-history requires a project-local evaluation store (.superskill in the project root)',
+            ),
+            { code: 1 },
+        );
+    }
+    const realRoot = realpathSync(root);
+    if (realRoot === realpathSync(homedir())) {
+        throw Object.assign(
+            new Error(
+                '--publish-project-history requires a project-local evaluation store (.superskill in the project root)',
+            ),
+            { code: 1 },
+        );
+    }
+    const realSkill = realpathSync(resolvedPath);
+    if (!pathIsOrUnder(realRoot, realSkill)) {
+        throw Object.assign(
+            new Error('--publish-project-history requires the skill file to lie inside the project root'),
+            {
+                code: 1,
+            },
+        );
+    }
+    return realRoot;
+}
+
+/** Attribute a saved skill row when the selected store is project-local and owns the canonical file. */
+function attributableSourcePath(type: ContentType, resolvedPath: string): string | undefined {
+    if (type !== 'skill') return undefined;
+    const root = getDataRoot();
+    if (resolve(root) !== resolve(cwd())) return undefined;
+    try {
+        const realRoot = realpathSync(root);
+        if (realRoot === realpathSync(homedir())) return undefined;
+        const realFile = realpathSync(resolvedPath);
+        if (!pathIsOrUnder(realRoot, realFile)) return undefined;
+        return relative(realRoot, realFile).split(sep).join('/');
+    } catch {
+        return undefined;
+    }
 }
 
 // ── Scorer Seam (F022) ───────────────────────────────────────────────────────

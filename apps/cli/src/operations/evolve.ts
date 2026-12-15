@@ -21,8 +21,10 @@ import {
 } from '@gobing-ai/superskill-core';
 import { echo, echoError } from '@gobing-ai/ts-utils';
 import { z } from 'zod';
+import { resolveMcpSkillScope } from '../commands/mcp-project-scope';
 import type { DbAdapter, Evaluation, Proposal } from '../store';
 import { EvaluationDao } from '../store/evaluations';
+import { readProjectHistory } from '../store/project-history';
 import { ProposalDao } from '../store/proposals';
 import { evaluate } from './evaluate';
 import { estimateNoiseFloor, rejectsWithinNoise } from './noise-floor';
@@ -53,6 +55,10 @@ export interface EvolveOptions {
     skipDeltaGate?: boolean;
     /** Print analysis summary (trend table + score/grade + data sources) without writing a proposal. */
     analyze?: boolean;
+    /** Read-only MCP project-history analysis mode: JSON trends from the published project snapshot. */
+    mcpProjectHistory?: boolean;
+    /** Project root authorizing `mcpProjectHistory` (required with it). */
+    projectRoot?: string;
     /** List applied proposal versions from the store. */
     history?: boolean;
     /** Rollback to a prior version by proposal_id (requires --confirm). */
@@ -1562,7 +1568,68 @@ export async function applyProposalTransaction(input: ProposalTransactionInput):
  * 4. APPLY — apply accepted changes via `applyChange` from F007
  * 5. VERIFY — re-evaluate and display score delta
  */
+/**
+ * MCP project-history mode (ADR-043): return attributable skill trends as JSON from the published
+ * project snapshot. Runs before legacy store initialization and never opens the live database.
+ */
+async function analyzeMcpProjectHistory(
+    type: ContentType,
+    skillPath: string,
+    opts: EvolveOptions,
+): Promise<EvolveResult> {
+    const rejected: Array<[string, unknown]> = [
+        ['--from', opts.from],
+        ['--propose-only', opts.proposeOnly],
+        ['--accept', opts.acceptId],
+        ['--reject', opts.rejectId],
+        ['--ingest', opts.ingest],
+        ['--history', opts.history],
+        ['--rollback', opts.rollback],
+        ['--confirm', opts.confirm],
+        ['--eval-gate', opts.evalGate],
+        ['--prune', opts.prune],
+    ];
+    for (const [flag, value] of rejected) {
+        if (value !== undefined && value !== false) {
+            throw Object.assign(new Error(`--mcp-project-history does not accept ${flag}`), { code: 1 });
+        }
+    }
+    if (!opts.analyze || !opts.json) {
+        throw Object.assign(new Error('--mcp-project-history requires --analyze --json'), { code: 1 });
+    }
+    if (type !== 'skill') {
+        throw Object.assign(new Error('--mcp-project-history supports only skill evaluations'), { code: 1 });
+    }
+    const scope = resolveMcpSkillScope(opts.projectRoot, skillPath);
+    const target = opts.target ?? 'claude';
+    const history = await readProjectHistory(scope.root, scope.relativePath, target, 'skill');
+    const result =
+        history === null
+            ? {
+                  status: 'no_history',
+                  path: scope.relativePath,
+                  target,
+                  sampleCount: 0,
+                  baseline: null,
+                  trends: [],
+              }
+            : {
+                  status: 'ok',
+                  path: scope.relativePath,
+                  target,
+                  sampleCount: history.evaluations.length,
+                  baseline: history.baseline,
+                  trends: computeTrends(history.evaluations),
+              };
+    echo(JSON.stringify(result, null, 2));
+    const score = history?.baseline.score ?? 0;
+    return { baselineScore: score, postScore: score, delta: 0, changesApplied: 0, proposalPath: '' };
+}
+
 export async function evolve(type: ContentType, name: string, opts?: EvolveOptions): Promise<EvolveResult> {
+    if (opts?.mcpProjectHistory) {
+        return analyzeMcpProjectHistory(type, name, opts);
+    }
     if (opts?.margin !== undefined && (!Number.isFinite(opts.margin) || opts.margin < 0 || opts.margin > 1)) {
         throw Object.assign(new Error('--margin must be a finite number between 0 and 1'), { code: 1 });
     }

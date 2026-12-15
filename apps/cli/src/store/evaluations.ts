@@ -26,6 +26,8 @@ export interface EvaluationInput {
     scorer?: string;
     /** Rubric version stamped on rubric-scored rows. Null/absent for heuristic rows. */
     rubric_version?: number;
+    /** Root-relative canonical SKILL.md path for attributable project-local saves (ADR-043). */
+    source_path?: string;
 }
 /** Full evaluation row as returned from the store. */
 export interface Evaluation extends EvaluationInput {
@@ -59,6 +61,7 @@ export class EvaluationDao extends EntityDao<typeof evaluations.table, typeof ev
             ...(record.file_hash !== undefined ? { file_hash: record.file_hash } : {}),
             ...(record.scorer !== undefined ? { scorer: record.scorer } : {}),
             ...(record.rubric_version !== undefined ? { rubric_version: record.rubric_version } : {}),
+            ...(record.source_path !== undefined ? { source_path: record.source_path } : {}),
         } as Parameters<EvaluationDao['create']>[0]);
         return row.id;
     }
@@ -115,6 +118,7 @@ function deserializeEvaluation(row: Record<string, unknown>): Evaluation {
         file_hash: (row.file_hash as string | null) ?? undefined,
         scorer: (row.scorer as string | null) ?? undefined,
         rubric_version: (row.rubric_version as number | null) ?? undefined,
+        source_path: (row.source_path as string | null) ?? undefined,
         created_at: row.createdAt as number,
     };
 }

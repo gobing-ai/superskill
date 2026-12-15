@@ -203,6 +203,12 @@ Reversals = new entries naming what they supersede. Burned numbers get a `Skippe
 is therefore a compatibility column, not mutation permission. This retires only the original
 `appendOnlyColumns` / `created_at`-only clause; the rest of ADR-014 remains unchanged.
 
+**Amendment (2026-12-15, ADR-043).** One narrow exception: the read-only project-history reader
+(`apps/cli/src/store/project-history.ts`) opens the atomically published
+`<projectRoot>/.superskill/evaluations.snapshot.db` with `bun:sqlite` through a `pathToFileURL`
+immutable read-only URI. The live store and snapshot publication (`VACUUM INTO` through the writer
+adapter) still go through the ts-db facade.
+
 ---
 
 ## ADR-015: anti-hallucination skill migrated from Spur; engine single-sourced in `plugins/cc/scripts/`

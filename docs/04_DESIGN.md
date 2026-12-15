@@ -653,6 +653,37 @@ Spur exposes each entry as `cc_<name>`. The dispatcher builds the argv from a fi
 
 `cc_skill_rubric_work_order` (ADR-043, feature H23) is the first project-scoped MCP tool. `superskill skill evaluate --mcp-work-order --project-root <root> <path>` resolves the scope through `resolveMcpSkillScope` (`apps/cli/src/commands/mcp-project-scope.ts`): `projectRoot` must be an existing absolute directory whose canonical path exactly matches the JSON string array in `SUPERSKILL_MCP_PROJECT_ROOTS`, and `path` must resolve (after canonicalization) to a regular `SKILL.md` inside that root. Relative paths, missing/malformed configuration, unlisted roots and symlinks escaping the root exit 1 on stderr. The mode rejects `--save`, `--ingest`, `--history` and `--rubric` before reading source or touching the store. It always emits the scoring envelope with the packaged `skill.yaml` rubric, so the emitted rubric and weighted baseline ignore any `~/.superskill/rubrics/` override (unlike ordinary `evaluate`).
 
+## Project history snapshot and attributable skill trends (ADR-043, H23)
+
+`evaluations.source_path` is a nullable, backward-compatible column (added by the `openStore`
+migration) holding the canonical root-relative `SKILL.md` path (POSIX separators). Ordinary heuristic
+`skill evaluate --save` writes it only when the selected store is project-local (the data root is the
+cwd, not the home fallback) and the canonical skill file lies inside that root; other types, home
+stores and out-of-root files leave it NULL, and legacy rows stay NULL.
+
+`skill evaluate --save --publish-project-history` publishes a point-in-time copy after a successful
+project-local heuristic save. It requires `--save`, a project-local `.superskill/` store, the skill
+file inside that root, and rejects `--ingest`, `--rubric`, `--history` and `--mcp-work-order`. The
+snapshot is written with `VACUUM INTO ?` through the writer adapter into a private staging directory
+under `.superskill/`, chmod `0600`, then atomically renamed over
+`<projectRoot>/.superskill/evaluations.snapshot.db`. A failed export exits 1, retains the previous
+snapshot and says the score was already saved; concurrent refreshes use the last completed publish.
+
+`skill evolve <path> --analyze --json --mcp-project-history --project-root <root>` is the dedicated
+read-only analysis mode. It resolves the scope through `resolveMcpSkillScope` (same
+`SUPERSKILL_MCP_PROJECT_ROOTS` allowlist as the work order), then reads the snapshot at
+`<root>/.superskill/evaluations.snapshot.db` with `bun:sqlite` through a `pathToFileURL` immutable
+read-only URI (`mode=ro&immutable=1`). It rejects symbolic links at the snapshot filename and any
+present `-wal`/`-shm`/`-journal` sidecars, binds the query by `content_type`, `source_path` and
+`target_agent`, orders by `created_at` then id, and reuses `computeTrends`. Output:
+`{status:"ok", path, target, sampleCount, baseline:{score,evaluatedAt}, trends}` or
+`{status:"no_history", path, target, sampleCount:0, baseline:null, trends:[]}` for a missing
+snapshot, legacy schema without `source_path`, or zero matches. Corrupt/unreadable snapshots,
+symlinks, sidecars, path errors and rejected evolve flags (`--from`, `--propose-only`, `--accept`,
+`--reject`, `--ingest`, `--history`, `--rollback`, `--confirm`, `--eval-gate`, `--prune`, or missing
+`--analyze --json`) exit nonzero on stderr. The mode branches before legacy store initialization and
+never opens or writes the live database.
+
 ## Repository feature verification
 
 Feature verification runs through the bundled `feature-lifecycle` FSM — no project workflow override.

@@ -52,4 +52,7 @@ async function migrateEvaluations(adapter: DbAdapter): Promise<void> {
     if (!names.has('rubric_version')) {
         await adapter.exec('ALTER TABLE evaluations ADD COLUMN rubric_version INTEGER');
     }
+    if (!names.has('source_path')) {
+        await adapter.exec('ALTER TABLE evaluations ADD COLUMN source_path TEXT');
+    }
 }
