@@ -3,7 +3,6 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parse } from 'yaml';
 // WHY relative (0163): `plugins/cc` is not a workspace, so it has no `@<scope>/*` alias entry.
 import { TARGETS } from '../../../packages/core/src/targets';
 import { getEnvVars } from '../scripts/anti-hallucination/lib/env';
@@ -40,7 +39,10 @@ interface ManifestTool {
     timeoutMs?: number;
 }
 
-const manifest = parse(readFileSync(MANIFEST_PATH, 'utf-8')) as { schema_version: number; tools: ManifestTool[] };
+const manifest = Bun.YAML.parse(readFileSync(MANIFEST_PATH, 'utf-8')) as {
+    schema_version: number;
+    tools: ManifestTool[];
+};
 const byName = new Map(manifest.tools.map((tool) => [tool.name, tool]));
 
 /** Mirrors spur's `buildManifestArgv`: fixed command + one fragment per supplied param, no shell. */
