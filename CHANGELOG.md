@@ -6,6 +6,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-14
+
+### Added
+
+- Ship `plugins/cc/mcp-tools.yaml` with 12 read-only `cc_*` MCP tools (five noun validate/evaluate pairs plus `skill_list` and `script_verify`) under Spur's downstream manifest contract (9a46538)
+  <!-- src: plugins/cc/mcp-tools.yaml:3 · confidence: HIGH -->
+- Route `validate` output by exit code in the CLI: a valid result now prints to stdout for all five nouns via `reportValidation`, with exit codes and content unchanged (9d3e05e)
+  <!-- src: apps/cli/src/commands/helpers.ts:160 · confidence: HIGH -->
+
+### Changed
+
+- Cover the text-mode case in `validate-streams.test.ts`: a valid skill with a link warning exits 0 with the warning on stdout (c80d2b7)
+  <!-- src: apps/cli/tests/commands/validate-streams.test.ts:41 · confidence: HIGH -->
+- Raise the workspace `@gobing-ai/ts-*` catalog from 0.9.2 to 0.9.3 (779dba7)
+  <!-- src: package.json:12 · confidence: HIGH -->
+- Raise the workspace `@gobing-ai/ts-*` catalog from 0.9.3 to 0.9.4 (7da723a)
+  <!-- src: package.json:12 · confidence: HIGH -->
+- Add ADR-042 planning the read-only `cc_*` MCP tool manifest and splitting the deferred MCP work into H23/H24 (f648fa9)
+  <!-- src: docs/00_ADR.md:863 · confidence: HIGH -->
+- Mark feature H22 done after both linked tasks (0166, 0167) closed (0997f9b)
+  <!-- src: docs/features/INDEX.md:50 · confidence: HIGH -->
+- Record in the architecture invariants that read-only CLI checks reach MCP hosts through Spur's manifest, not a superskill-owned gateway (94e6c12)
+  <!-- src: docs/03_ARCHITECTURE.md:872 · confidence: HIGH -->
+- Tick the remaining 0167 close-out checkboxes with the live-E2E verify evidence (f24f577)
+  <!-- src: docs/tasks/0167_register-the-12-read-only-cc-mcp-tools-in-plugins-cc-mcp-too.md:86 · confidence: HIGH -->
+
 ## [0.4.1] - 2026-12-12
 
 ### Fixed
