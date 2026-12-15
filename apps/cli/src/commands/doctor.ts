@@ -1,6 +1,6 @@
 import { resolve as resolvePath } from 'node:path';
 import { type GrokBotDoctorReport, getEnvVar, inspectGrokBotTarget } from '@gobing-ai/superskill-core';
-import { echo } from '@gobing-ai/ts-utils';
+import { echo, echoError } from '@gobing-ai/ts-utils';
 import type { Command } from 'commander';
 import { resolveHomeDir } from './install';
 
@@ -72,11 +72,40 @@ export function registerDoctor(program: Command): void {
             '--receipt <path>',
             'Path to a probe receipt produced by cc-grok-bot-probe (default: <dataRoot>/.superskill/grok-bot/probe/receipt.json)',
         )
-        .action((options: { targets?: string; json?: boolean; receipt?: string }) => {
+        .option(
+            '--report-only',
+            'Emit one complete JSON health report and exit 0 (requires --targets grok-bot --json, default receipt)',
+            false,
+        )
+        .action((options: { targets?: string; json?: boolean; receipt?: string; reportOnly?: boolean }) => {
             const requested = (options.targets ?? '')
                 .split(',')
                 .map((t) => t.trim())
                 .filter((t) => t.length > 0);
+            if (options.reportOnly === true) {
+                if (
+                    requested.length !== 1 ||
+                    requested[0] !== 'grok-bot' ||
+                    options.json !== true ||
+                    options.receipt !== undefined
+                ) {
+                    echoError(
+                        'Error: superskill doctor --report-only requires --targets grok-bot --json and the default probe receipt',
+                    );
+                    process.exit(1);
+                }
+                try {
+                    const report = inspectGrokBotTarget({
+                        sandData: getEnvVar('SAND_DATA'),
+                        homeDir: resolveHomeDir(),
+                    });
+                    echo(JSON.stringify(report, null, 2));
+                } catch (err) {
+                    echoError(`Error: ${err instanceof Error ? err.message : String(err)}`);
+                    process.exit(1);
+                }
+                process.exit(0);
+            }
             if (requested.length !== 1 || requested[0] !== 'grok-bot') {
                 echo(
                     'Error: superskill doctor only inspects the grok-bot target. ' +

@@ -330,3 +330,13 @@ tools:
     command: [superskill, update, --check, --json, --report-only]
     output: json
     timeoutMs: 30000
+
+  - name: grok_bot_doctor
+    description: Report Grok Bot health as one JSON report from the default probe receipt. Process success marks a complete report; the report's available field and issues carry the health outcome.
+    annotations:
+      readOnlyHint: true
+      destructiveHint: false
+      idempotentHint: true
+    command: [superskill, doctor, --targets, grok-bot, --json, --report-only]
+    output: json
+    timeoutMs: 30000

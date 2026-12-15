@@ -230,3 +230,88 @@ describe('doctor command (task 0128 / R6)', () => {
         }
     });
 });
+
+async function runDoctorSplit(args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
+    let stdout = '';
+    let stderr = '';
+    const spyOut = spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+        stdout += String(chunk);
+        return true;
+    });
+    const spyErr = spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+        stderr += String(chunk);
+        return true;
+    });
+    const exits: number[] = [];
+    const spyExit = spyOn(process, 'exit').mockImplementation(((code?: number) => {
+        exits.push(code ?? 0);
+        throw new Error(`exit:${code}`);
+    }) as typeof process.exit);
+    const program = new Command();
+    registerDoctor(program);
+    try {
+        await program.parseAsync(['doctor', ...args], { from: 'user' });
+    } catch {
+        // process.exit is mocked to unwind.
+    } finally {
+        spyOut.mockRestore();
+        spyErr.mockRestore();
+        spyExit.mockRestore();
+    }
+    return { code: exits[0] ?? 0, stdout, stderr };
+}
+
+describe('doctor --report-only (H24 / ADR-044)', () => {
+    it('registers --report-only and documents its requirements', () => {
+        const program = new Command();
+        registerDoctor(program);
+        const cmd = program.commands.find((c) => c.name() === 'doctor');
+        expect(cmd?.options.map((o) => o.long)).toContain('--report-only');
+        expect(cmd?.helpInformation().replace(/\s+/g, ' ')).toContain('requires --targets grok-bot --json');
+    });
+
+    it('rejects report-only misuse with nonzero exit and stderr diagnostics', async () => {
+        const cases: string[][] = [
+            ['--report-only'],
+            ['--targets', 'grok-bot', '--report-only'],
+            ['--targets', 'codex', '--json', '--report-only'],
+            ['--targets', 'grok-bot', '--json', '--receipt', '/tmp/receipt.json', '--report-only'],
+        ];
+        for (const args of cases) {
+            const res = await runDoctorSplit(args);
+            expect(res.code).not.toBe(0);
+            expect(res.stderr.length).toBeGreaterThan(0);
+        }
+    });
+
+    it('returns process success with available and unavailable complete reports', async () => {
+        const home = mkdtempSync(join(tmpdir(), 'superskill-doctor-report-'));
+        const savedHome = getEnvVar('HOME_DIR');
+        const savedSand = getEnvVar('SAND_DATA');
+        setEnvVar('HOME_DIR', home);
+        removeEnvVar('SAND_DATA');
+        try {
+            const unavailable = await runDoctorSplit(['--targets', 'grok-bot', '--json', '--report-only']);
+            expect(unavailable.code).toBe(0);
+            expect(unavailable.stderr).toBe('');
+            expect((JSON.parse(unavailable.stdout) as { available: boolean }).available).toBe(false);
+
+            const ordinaryUnavailable = await runDoctorSplit(['--targets', 'grok-bot', '--json']);
+            expect(ordinaryUnavailable.code).toBe(1);
+
+            mkdirSync(join(home, 'sand-data'), { recursive: true });
+            const available = await runDoctorSplit(['--targets', 'grok-bot', '--json', '--report-only']);
+            expect(available.code).toBe(0);
+            const report = JSON.parse(available.stdout) as { available: boolean; issues: unknown[] };
+            expect(report.available).toBe(true);
+            expect(Array.isArray(report.issues)).toBe(true);
+            expect((await runDoctorSplit(['--targets', 'grok-bot', '--json'])).code).toBe(0);
+        } finally {
+            if (savedHome === undefined) removeEnvVar('HOME_DIR');
+            else setEnvVar('HOME_DIR', savedHome);
+            if (savedSand === undefined) removeEnvVar('SAND_DATA');
+            else setEnvVar('SAND_DATA', savedSand);
+            rmSync(home, { recursive: true, force: true });
+        }
+    });
+});

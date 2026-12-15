@@ -28,6 +28,7 @@ const EXPECTED_TOOLS = [
     'skill_rubric_work_order',
     'skill_analyze',
     'update_check',
+    'grok_bot_doctor',
     ...NOUNS.flatMap((n) => [`${n}_validate`, `${n}_evaluate`]),
 ].sort();
 
@@ -87,7 +88,7 @@ afterAll(() => {
 });
 
 describe('plugins/cc/mcp-tools.yaml — 1447 manifest contract', () => {
-    it('declares schema_version 1 and exactly the 15 scoped tools', () => {
+    it('declares schema_version 1 and exactly the 16 scoped tools', () => {
         expect(manifest.schema_version).toBe(1);
         expect(manifest.tools.map((tool) => tool.name).sort()).toEqual(EXPECTED_TOOLS);
         expect(byName.has('install_preview')).toBe(false);
@@ -98,6 +99,7 @@ describe('plugins/cc/mcp-tools.yaml — 1447 manifest contract', () => {
         const fixedToolCommands: Record<string, string[]> = {
             skill_analyze: ['superskill', 'skill', 'evolve', '--analyze', '--json', '--mcp-project-history'],
             update_check: ['superskill', 'update', '--check', '--json', '--report-only'],
+            grok_bot_doctor: ['superskill', 'doctor', '--targets', 'grok-bot', '--json', '--report-only'],
         };
         for (const tool of manifest.tools) {
             expect(tool.annotations).toEqual({ readOnlyHint: true, destructiveHint: false, idempotentHint: true });
@@ -151,6 +153,13 @@ describe('plugins/cc/mcp-tools.yaml — 1447 manifest contract', () => {
     it('update_check pins the argument-free global report-only command', () => {
         const tool = byName.get('update_check');
         expect(tool?.command).toEqual(['superskill', 'update', '--check', '--json', '--report-only']);
+        expect(tool?.params).toBeUndefined();
+        expect(tool?.args).toBeUndefined();
+    });
+
+    it('grok_bot_doctor pins the argument-free grok-bot report-only command', () => {
+        const tool = byName.get('grok_bot_doctor');
+        expect(tool?.command).toEqual(['superskill', 'doctor', '--targets', 'grok-bot', '--json', '--report-only']);
         expect(tool?.params).toBeUndefined();
         expect(tool?.args).toBeUndefined();
     });
@@ -438,5 +447,19 @@ describe('plugins/cc/mcp-tools.yaml — skill_analyze project-scoped history', (
         expect(typeof report.exitCode).toBe('number');
         expect(Array.isArray(report.rows)).toBe(true);
         expect(typeof report.summary.stale).toBe('number');
+    }, 30_000);
+
+    it('grok_bot_doctor returns process success for unavailable and available reports', () => {
+        const home = mkdtempSync(join(workdir, 'home-doctor-'));
+        const env = { HOME_DIR: home, SAND_DATA: join(home, 'sand-data') };
+        const unavailable = runTool('grok_bot_doctor', {}, { env });
+        expect(unavailable.status).toBe(0);
+        expect((JSON.parse(unavailable.stdout) as { available: boolean }).available).toBe(false);
+        mkdirSync(join(home, 'sand-data'), { recursive: true });
+        const available = runTool('grok_bot_doctor', {}, { env });
+        expect(available.status).toBe(0);
+        const report = JSON.parse(available.stdout) as { available: boolean; issues: unknown[] };
+        expect(report.available).toBe(true);
+        expect(Array.isArray(report.issues)).toBe(true);
     }, 30_000);
 });
