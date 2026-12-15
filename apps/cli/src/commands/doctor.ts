@@ -104,7 +104,8 @@ export function registerDoctor(program: Command): void {
                     echoError(`Error: ${err instanceof Error ? err.message : String(err)}`);
                     process.exit(1);
                 }
-                process.exit(0);
+                // Let queued stdout writes drain before the process exits.
+                return;
             }
             if (requested.length !== 1 || requested[0] !== 'grok-bot') {
                 echo(

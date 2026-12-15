@@ -4,7 +4,7 @@ name: Deliver Grok Bot doctor reports over MCP
 status: done
 template: feature-impl
 created_at: 2026-12-15T06:20:32.613Z
-updated_at: "2026-12-15T21:47:43.478Z"
+updated_at: "2026-12-15T22:43:22.907Z"
 feature_id: H24
 priority: P2
 estimate_hours: 2
@@ -41,9 +41,9 @@ Apply [H24 report semantics](../design/mcp-read-only-follow-ups.md#h24-update-ch
 
 ### Plan
 
-- [ ] Prepare isolated Sand fixtures for available and unavailable installations, including a synthetic default probe receipt.
-- [ ] Add the JSON report-only mode, fixed manifest entry and docs.
-- [ ] Replay default CLI exits and authenticated tool calls for both states. Record sanitized receipts and run verification gates.
+- [x] Prepare isolated Sand fixtures for available and unavailable installations, including a synthetic default probe receipt.
+- [x] Add the JSON report-only mode, fixed manifest entry and docs.
+- [x] Replay default CLI exits and authenticated tool calls for both states. Record sanitized receipts and run verification gates.
 
 ### Solution
 
@@ -65,12 +65,12 @@ Verification receipts: `.spur/run/0172-gateway-doctor.json` (typed `cc_grok_bot_
 
 | Requirement | Status | Evidence |
 |-------------|--------|----------|
-| R1 | MET | apps/cli/src/commands/doctor.ts:85, apps/cli/src/commands/doctor.ts:104, apps/cli/tests/commands/doctor.test.ts:264 |
-| R2 | MET | plugins/cc/mcp-tools.yaml:334, plugins/cc/tests/mcp-tools.test.ts:160, plugins/cc/tests/mcp-tools.test.ts:450, .spur/run/0172-gateway-doctor.json:1, .spur/run/0172-cli-exit-contract.json:1 |
+| R1 | MET | apps/cli/src/commands/doctor.ts:85 and apps/cli/tests/commands/doctor.test.ts:273 verify flags, usage exits and unchanged ordinary availability exits. |
+| R2 | MET | .spur/run/H24-force-gateway.json:1 verifies both availability states, default receipt and argument-free schema. Delayed pipe replay delivered 104194 bytes and 400 issues. |
 
 | Acceptance Criteria | Status | Evidence Type | Evidence |
 |---------------------|--------|---------------|----------|
-| AC1 | MET | command | cd apps/cli && bun test --coverage --coverage-reporter=text tests/commands/doctor.test.ts (PASS) |
+| Grok Bot doctor delivers available and unavailable reports | MET | command | python3 .spur/run/H24-force-gateway.py PASS. Ten authenticated requests and unchanged fixtures. The 67 focused command tests also passed. |
 - Coverage: N/A (verdict-based; verify pipeline does not measure code coverage)
 
 ### Review
@@ -82,6 +82,10 @@ Verification receipts: `.spur/run/0172-gateway-doctor.json` (typed `cc_grok_bot_
 | P4 | Docs | `docs/04_DESIGN.md:373` | The doctor row says "negative report-flag misuse" where "invalid report-flag combinations" is meant. Cosmetic wording only; no action. |
 
 No P1–P3 findings. R1–R2 and AC1 certified MET in `.spur/run/45f22711-e5f2-4404-ac60-93d69d259c20-review-cert.json`; gateway and CLI exit receipts live under `.spur/run/0172-*`.
+
+**Forced verification (2026-12-15)**
+
+Report-only doctor now lets stdout drain before exit. The delayed-pipe replay returned all 400 issues and 104194 bytes of JSON. Replay and receipts are in `.spur/run/H24-force-gateway.py` and `.spur/run/H24-force-gateway.json`.
 
 ### References
 

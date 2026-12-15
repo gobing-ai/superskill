@@ -4,7 +4,7 @@ name: Deliver global update check reports over MCP
 status: done
 template: feature-impl
 created_at: 2026-12-15T06:20:32.610Z
-updated_at: "2026-12-15T21:34:52.183Z"
+updated_at: "2026-12-15T22:43:21.512Z"
 feature_id: H24
 priority: P2
 estimate_hours: 4
@@ -41,10 +41,10 @@ Implement the global update slice in [the H24 design](../design/mcp-read-only-fo
 
 ### Plan
 
-- [ ] Capture authenticated gateway-root H22 evidence in a disposable local configuration, with the installed Superskill binary and bearer omitted from artifacts.
-- [ ] Prepare a deterministic fixture matrix for current, stale, unavailable upstream and unavailable scope with no live upstream dependency.
-- [ ] Implement CLI report mode and fixed manifest registration. Verify default CLI exits and full tool reports for the same fixtures.
-- [ ] Record sanitized native gateway receipts, update owning docs and run repository verification gates.
+- [x] Capture authenticated gateway-root H22 evidence in a disposable local configuration, with the installed Superskill binary and bearer omitted from artifacts.
+- [x] Prepare a deterministic fixture matrix for current, stale, unavailable upstream and unavailable scope with no live upstream dependency.
+- [x] Implement CLI report mode and fixed manifest registration. Verify default CLI exits and full tool reports for the same fixtures.
+- [x] Record sanitized native gateway receipts, update owning docs and run repository verification gates.
 
 ### Solution
 
@@ -67,13 +67,13 @@ Verification receipts: `.spur/run/0171-gateway-h22-baseline.json` (authenticated
 
 | Requirement | Status | Evidence |
 |-------------|--------|----------|
-| R1 | MET | .spur/run/0171-gateway-h22-baseline.json:1, .spur/run/0171-gateway-update-check.json:1 |
-| R2 | MET | apps/cli/src/commands/update.ts:163, apps/cli/src/commands/update.ts:358, apps/cli/src/commands/update.ts:373, apps/cli/src/commands/update.ts:535, apps/cli/tests/commands/update.test.ts:1730 |
-| R3 | MET | plugins/cc/mcp-tools.yaml:324, plugins/cc/tests/mcp-tools.test.ts:151, plugins/cc/tests/mcp-tools.test.ts:423, .spur/run/0171-cli-exit-contract.json:1 |
+| R1 | MET | H24 replay .spur/run/H24-force-gateway.json:1 captured authenticated H22 validate and the report tool schema. |
+| R2 | MET | apps/cli/src/commands/update.ts:140 and .spur/run/H24-force-gateway.json:1 verify complete output for current, stale, unavailable and scope failure. Delayed pipe replay delivered 132188 bytes and 400 rows. |
+| R3 | MET | plugins/cc/mcp-tools.yaml:324 pins the argument-free tool. .spur/run/H24-force-gateway.json:1 confirms ordinary CLI exit codes 0, 1 and 2 against the same fixtures. |
 
 | Acceptance Criteria | Status | Evidence Type | Evidence |
 |---------------------|--------|---------------|----------|
-| AC1 | MET | command | cd apps/cli && bun test --coverage --coverage-reporter=text tests/commands/update.test.ts (PASS) |
+| Global update check delivers complete reports for all domain outcomes | MET | command | python3 .spur/run/H24-force-gateway.py PASS. Ten authenticated requests and unchanged fixtures. The 67 focused command tests also passed. |
 - Coverage: N/A (verdict-based; verify pipeline does not measure code coverage)
 
 ### Review
@@ -85,6 +85,10 @@ Verification receipts: `.spur/run/0171-gateway-h22-baseline.json` (authenticated
 | P4 | Scope | `apps/cli/src/commands/update.ts:106` | `--report-only` is registered on `update` for the manifest's fixed argv; callers cannot pass params through `cc_update_check`, but direct CLI users can still combine it with `[name]` (a valid subset report). No action. |
 
 No P1–P3 findings. R1–R3 and AC1 certified MET in `.spur/run/d313df9d-ab0d-4594-af06-58c6376ccef7-review-cert.json`; gateway and CLI exit receipts live under `.spur/run/0171-*`.
+
+**Forced verification (2026-12-15)**
+
+Report-only update now lets stdout drain before exit. The delayed-pipe replay returned all 400 rows and 132188 bytes of JSON. Replay and receipts are in `.spur/run/H24-force-gateway.py` and `.spur/run/H24-force-gateway.json`.
 
 ### References
 

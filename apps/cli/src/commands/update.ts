@@ -137,6 +137,8 @@ export function registerUpdate(program: Command): void {
                     json: options.json === true,
                     reportOnly: options.reportOnly === true,
                 });
+                // Let the complete report drain through stdout before exiting.
+                if (options.reportOnly === true) return;
                 process.exit(code);
             } catch (err) {
                 const message = `Error: ${err instanceof Error ? err.message : String(err)}`;

@@ -2,7 +2,7 @@
 doc: 01_PRD
 owns: WHAT — product vision, users, scope (in / out / deferred)
 authority: authoritative-on-scope
-version: 3.8.0
+version: 3.9.0
 derived_from: [00_ADR]
 owner: Robin Min
 updated_at: 2026-12-15
@@ -72,6 +72,7 @@ Source: bundled `plugins/cc/skills/cc-*` authoring skills.
 | `superskill magent` | `cc-magents` | Scaffold, validate, evaluate, refine, evolve main-agent configs | — |
 | `superskill script` | plugin scripts | Run registered scripts, resolve staged entrypoint paths, build portable `.mjs` twins | 023, 024 |
 | Project-scoped skill analysis over MCP | `cc-skills` | Read-only skill rubric work orders and evaluation trends from locally published project history | 043 |
+| Update and Grok Bot health reports over MCP | CLI report commands | Read-only global update checks and Grok Bot health reports, including stale and unavailable outcomes | 044 |
 
 The `agent`, `command`, `magent`, and `skill` authoring lifecycles support five shared operations:
 

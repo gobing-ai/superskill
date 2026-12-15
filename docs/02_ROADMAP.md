@@ -2,7 +2,7 @@
 doc: 02_ROADMAP
 owns: WHEN — phases, current vs deferred, sequencing
 authority: derived
-version: 3.10.0
+version: 3.11.0
 derived_from: [00_ADR, 01_PRD]
 owner: Robin Min
 updated_at: 2026-12-15
@@ -49,6 +49,7 @@ sync: [T5]
 - [x] SQLite evaluations + proposals store shipped (F4)
 - [x] Built-in templates and user override resolution shipped (G21)
 - [x] Project-scoped skill rubric work orders and evaluation trends available over Spur MCP (H23)
+- [x] Global update checks and Grok Bot health reports available over Spur MCP (H24)
 
 **Exit (met):** Data-backed evolution and its persistence/command integration are covered by G26, F5, and E3.
 

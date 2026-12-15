@@ -4,7 +4,7 @@ name: Verify the MCP report error boundary
 status: done
 template: feature-impl
 created_at: 2026-12-15T06:20:32.614Z
-updated_at: "2026-12-15T22:19:17.362Z"
+updated_at: "2026-12-15T22:43:24.287Z"
 feature_id: H24
 priority: P2
 estimate_hours: 2
@@ -41,9 +41,9 @@ Use the installed Superskill report commands and a temporary test manifest regis
 
 ### Plan
 
-- [ ] Prepare isolated fixtures with an invalid report invocation, a timed-out child and a child emitting malformed JSON.
-- [ ] Replay through the CLI or authenticated gateway root as applicable, asserting error shape and unchanged fixtures.
-- [ ] Save sanitized verification receipts with replay commands and versions. Run repository verification gates and link the final report.
+- [x] Prepare isolated fixtures with an invalid report invocation, a timed-out child and a child emitting malformed JSON.
+- [x] Replay through the CLI or authenticated gateway root as applicable, asserting error shape and unchanged fixtures.
+- [x] Save sanitized verification receipts with replay commands and versions. Run repository verification gates and link the final report.
 
 ### Solution
 
@@ -61,12 +61,12 @@ Verified the H24 report error boundary with in-process CLI tests and isolated ga
 
 | Requirement | Status | Evidence |
 |-------------|--------|----------|
-| R1 | MET | apps/cli/tests/commands/update.test.ts:1895, apps/cli/tests/commands/doctor.test.ts:264, .spur/run/0173-cli-report-misuse.json:1 |
-| R2 | MET | .spur/run/0173-gateway-replay.py:1, .spur/run/0173-gateway-error-boundary.json:1, .spur/run/0173-cli-report-misuse.json:1 |
+| R1 | MET | apps/cli/tests/commands/update.test.ts:1896 and apps/cli/tests/commands/update.test.ts:1912 verify rejection diagnostics and zero apply dispatch. The installed CLI replay verified misuse with empty stdout and unchanged fixtures. |
+| R2 | MET | .spur/run/H24-force-gateway.py:1 and .spur/run/H24-force-gateway.json:1 record timeout and malformed output tool errors and unchanged fixture hashes. |
 
 | Acceptance Criteria | Status | Evidence Type | Evidence |
 |---------------------|--------|---------------|----------|
-| AC1 | MET | command | cd apps/cli && bun test --coverage --coverage-reporter=text tests/commands/update.test.ts (PASS) |
+| Report delivery preserves execution errors | MET | command | python3 .spur/run/H24-force-gateway.py PASS. Ten authenticated requests and unchanged fixtures. The 67 focused command tests also passed. |
 - Coverage: N/A (verdict-based; verify pipeline does not measure code coverage)
 
 ### Review
@@ -78,6 +78,10 @@ Verified the H24 report error boundary with in-process CLI tests and isolated ga
 | P4 | Verification | `.spur/run/0173-gateway-error-boundary.json` | Timeout/malformed-stdout errors are verified against a synthetic fixture manifest rather than the shipped report tools, exactly as task 0173's design directs (`output: json` decoding is shared by Spur's manifest executor). No action. |
 
 No P1–P3 findings. R1–R2 and AC1 certified MET in `.spur/run/e9296914-b984-48b8-9e27-82527eac04d9-review-cert.json`; replay script and sanitized receipts live under `.spur/run/0173-*`.
+
+**Forced verification (2026-12-15)**
+
+The disposable gateway replay uses fresh ports and only stops its own processes. It verified misuse, timeout, invalid JSON and unchanged fixtures. Replay and receipts are in `.spur/run/H24-force-gateway.py` and `.spur/run/H24-force-gateway.json`.
 
 ### References
 
