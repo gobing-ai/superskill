@@ -6,6 +6,41 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-15
+
+### Added
+
+- Expose the `skill_rubric_work_order` MCP tool, a read-only skill scoring work order bounded by permitted project roots and backed by `--mcp-work-order` (90e1798)
+  <!-- src: plugins/cc/mcp-tools.yaml:270 · confidence: HIGH -->
+- Publish immutable per-project skill history snapshots (`evaluations.snapshot.db`) and read attributable evaluation trends from them (518c75b)
+  <!-- src: apps/cli/src/store/project-history.ts:81 · confidence: HIGH -->
+- Expose the `skill_analyze` MCP tool, reading attributable skill trends from a permitted project's published history snapshot (243d240)
+  <!-- src: plugins/cc/mcp-tools.yaml:297 · confidence: HIGH -->
+- Add `update --report-only` (requires `--check --json` and global scope) and the `update_check` MCP tool; process success marks a complete report whose domain outcome sits in `exitCode` (881a15b)
+  <!-- src: apps/cli/src/commands/update.ts:165 · confidence: HIGH -->
+- Add `doctor --report-only` (requires `--targets grok-bot --json` and the default receipt) and the `grok_bot_doctor` MCP tool; `available` and `issues` carry the health outcome (58f976e)
+  <!-- src: apps/cli/src/commands/doctor.ts:76 · confidence: HIGH -->
+
+### Fixed
+
+- Let queued stdout writes drain before exiting report-only `doctor` and `update`, so slow consumers receive the complete JSON report (5adb6ce)
+  <!-- src: apps/cli/src/commands/doctor.ts:107 · confidence: HIGH -->
+- Reject `--publish-project-history` in MCP work-order mode and validate the project data directory and live DB symlink before snapshot publication or reads (8f82a94)
+  <!-- src: apps/cli/src/store/project-history.ts:61 · confidence: HIGH -->
+
+### Changed
+
+- Record ADR-043 bounding MCP skill work orders and project history to permitted project roots, and ADR-044 defining the explicit `--report-only` report mode for read-only MCP checks (5b464e1)
+  <!-- src: docs/00_ADR.md:886 · confidence: HIGH -->
+- Document the read-only MCP analysis flow (project-scoped work orders and immutable trend history) in the architecture and design records (770a81f)
+  <!-- src: docs/03_ARCHITECTURE.md:305 · confidence: HIGH -->
+- Mark H24 shipped in the MCP follow-up design after tasks 0171-0173 closed (357a923)
+  <!-- src: docs/design/mcp-read-only-follow-ups.md:5 · confidence: HIGH -->
+- Mark features H23 and H24 done after their linked tasks closed (daf2cf6, 3de0cef)
+  <!-- src: docs/features/INDEX.md:51 · confidence: HIGH -->
+- Cover evaluate publish-project-history branches and the update report-only CLI error boundary (6bb3c50, 0497ede)
+  <!-- src: apps/cli/tests/operations/evaluate-publish.test.ts:50 · confidence: HIGH -->
+
 ## [0.4.2] - 2026-12-14
 
 ### Added
