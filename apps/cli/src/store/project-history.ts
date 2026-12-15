@@ -1,4 +1,4 @@
-import { Database } from 'bun:sqlite';
+import { constants, Database } from 'bun:sqlite';
 import { chmodSync, lstatSync, mkdtempSync, realpathSync, renameSync, rmSync, type Stats } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -151,7 +151,8 @@ export async function readProjectHistory(
     let db: Database | undefined;
     try {
         const uri = `${pathToFileURL(snapshotPath).href}?mode=ro&immutable=1`;
-        db = new Database(uri, { readonly: true });
+        // Bun's bundled SQLite can leave URI parsing disabled by default.
+        db = new Database(uri, constants.SQLITE_OPEN_READONLY | constants.SQLITE_OPEN_URI);
         const columns = db.query('PRAGMA table_info(evaluations)').all() as Array<{ name: string }>;
         if (!columns.some((column) => column.name === 'source_path')) return null;
         const rows = db
