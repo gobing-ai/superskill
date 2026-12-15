@@ -318,7 +318,17 @@ describe('hook run — script execution and host translation', () => {
         capture(
             'acme',
             'h',
-            { PATH: getEnvVar('PATH'), SUPERSKILL_PLUGIN_ROOT: root, FIXTURE_DIR: dir, FIXTURE_MODE: mode, ...extra },
+            {
+                PATH: getEnvVar('PATH'),
+                SUPERSKILL_PLUGIN_ROOT: root,
+                FIXTURE_DIR: dir,
+                FIXTURE_MODE: mode,
+                // Spawning a bun fixture on a loaded CI host can outlive the 10 s production default,
+                // which would make the runner fail open mid-assertion. The deadline logic itself is
+                // covered separately; these cases assert translation, not timing.
+                SUPERSKILL_HOOK_TIMEOUT_MS: '60000',
+                ...extra,
+            },
             typeof payload === 'string' ? payload : JSON.stringify(payload),
             profile,
             { home: dir, cwd: dir },
@@ -330,7 +340,7 @@ describe('hook run — script execution and host translation', () => {
     it('a silent capture hook exits 0 with no output on every host', async () => {
         expect(await run('silent', stop)).toEqual({ code: 0, out: '', err: '' });
         expect(await run('allow', pre, claude)).toEqual({ code: 0, out: '', err: '' });
-    });
+    }, 120_000);
 
     it('renders a neutral PreToolUse deny/ask as permissionDecision JSON on Claude Code', async () => {
         const deny = await run('deny', pre, claude);
@@ -344,7 +354,7 @@ describe('hook run — script execution and host translation', () => {
         });
         const ask = await run('ask', pre, claude);
         expect(JSON.parse(ask.out).hookSpecificOutput.permissionDecision).toBe('ask');
-    });
+    }, 120_000);
 
     it('renders a neutral PreToolUse deny/ask as exit 2 + stderr elsewhere (unconfirmable ask fails closed)', async () => {
         expect(await run('deny', pre)).toEqual({ code: 2, out: '', err: 'nope\n' });
@@ -354,7 +364,7 @@ describe('hook run — script execution and host translation', () => {
             out: '',
             err: 'sure?\n',
         });
-    });
+    }, 120_000);
 
     it('renders a neutral Stop block as decision JSON (deny under --profile deny), exit 2 on omp', async () => {
         const block = await run('block', stop, claude);
@@ -362,14 +372,14 @@ describe('hook run — script execution and host translation', () => {
         const gemini = await run('block', stop, {}, 'deny');
         expect(JSON.parse(gemini.out)).toEqual({ decision: 'deny', reason: 'inbox' });
         expect(await run('block', stop, { SUPERSKILL_HOOK_HOST: 'omp' })).toEqual({ code: 2, out: '', err: 'inbox\n' });
-    });
+    }, 120_000);
 
     it('forwards legacy Claude-native JSON verbatim on Claude Code and re-expresses it elsewhere', async () => {
         const verbatim = await run('claude-deny', pre, claude);
         expect(JSON.parse(verbatim.out).hookSpecificOutput.permissionDecision).toBe('deny');
         expect(await run('claude-deny', pre)).toEqual({ code: 2, out: '', err: 'legacy deny\n' });
         expect(await run('claude-allow', pre)).toEqual({ code: 0, out: '', err: '' });
-    });
+    }, 120_000);
 
     it('hands Pi the decision itself: neutral ask/deny JSON at exit 0, legacy Claude-native included', async () => {
         const pi = { SUPERSKILL_HOOK_HOST: 'pi' };
@@ -387,17 +397,17 @@ describe('hook run — script execution and host translation', () => {
         });
         expect(await run('claude-allow', pre, pi)).toEqual({ code: 0, out: '', err: '' });
         expect(await run('ask', stop, pi)).toEqual({ code: 0, out: '', err: '' });
-    });
+    }, 120_000);
 
     it('drops a legacy bare PreToolUse allow on Claude Code too (it would auto-approve the call)', async () => {
         expect(await run('claude-allow', pre, claude)).toEqual({ code: 0, out: '', err: '' });
-    });
+    }, 120_000);
 
     it('forwards other stdout, the script stderr, and an exit-2 block as-is', async () => {
         expect(await run('text', stop)).toEqual({ code: 0, out: 'plain text\n', err: '' });
         expect(await run('warn', stop)).toEqual({ code: 0, out: '', err: 'a warning\n' });
         expect(await run('exit2', pre)).toEqual({ code: 2, out: '', err: 'blocked by exit code\n' });
-    });
+    }, 120_000);
 
     it('normalizes an omp tool_call event into the canonical payload the script reads', async () => {
         const omp = { toolName: 'write', input: { path: '/r/a.md', content: 'hi' } };
@@ -408,7 +418,7 @@ describe('hook run — script execution and host translation', () => {
         expect(seen.tool_name).toBe('Write');
         expect(seen.tool_input.file_path).toBe('/r/a.md');
         expect(JSON.parse(readFileSync(join(dir, 'env'), 'utf-8')).host).toBe('omp');
-    });
+    }, 120_000);
 
     it('fails open (exit 0, no stdout) with the cause and the script stderr on any other exit status', async () => {
         const { code, out, err } = await run('crash', pre);
@@ -418,7 +428,7 @@ describe('hook run — script execution and host translation', () => {
             `superskill hook run acme h: ${join(root, 'hooks', 'h.ts')} exited 3; failing open (exit 0).`,
         );
         expect(err).toContain('boom');
-    });
+    }, 120_000);
 
     it('fails open and kills the script when it outlives the deadline', async () => {
         const resolved = { script: join(root, 'hooks', 'h.ts'), root, source: 'env' as const };

@@ -15,7 +15,7 @@ import { migrateSkills } from '../operations/migrate';
 import { packageSkill } from '../operations/package';
 import { refine } from '../operations/refine';
 import { scaffold } from '../operations/scaffold';
-import { formatValidationResult, validate } from '../operations/validate';
+import { validate } from '../operations/validate';
 import {
     addAutoOption,
     addDryRunOption,
@@ -26,8 +26,8 @@ import {
     addScaffoldOptions,
     addStrictOption,
     addTargetOption,
-    exitFor,
     parseMargin,
+    reportValidation,
     resolveTarget,
     runOperation,
 } from './helpers';
@@ -73,10 +73,7 @@ export async function skillValidate(opts: {
 }): Promise<number | undefined> {
     const target = resolveTarget(opts);
     const result = await validate('skill', opts.nameOrPath, { target, strict: opts.strict });
-    const output = formatValidationResult(result, opts.json);
-    if (output !== 'Valid') echoError(`${output}`);
-    else echo(`${output}`);
-    return exitFor(result);
+    return reportValidation(result, opts.json);
 }
 
 /** Evaluate a skill definition and print the report. */

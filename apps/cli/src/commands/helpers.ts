@@ -1,6 +1,7 @@
 import { TARGETS, type Target } from '@gobing-ai/superskill-core';
-import { echoError } from '@gobing-ai/ts-utils';
+import { echo, echoError } from '@gobing-ai/ts-utils';
 import { type Command, InvalidArgumentError } from 'commander';
+import { formatValidationResult, type ValidationResult } from '../operations/validate';
 
 /** Parse and validate a quality delta margin in the inclusive [0, 1] range. */
 export function parseMargin(value: string): number {
@@ -147,4 +148,16 @@ export function exitFor(result: { valid?: boolean; findings?: Array<{ field: str
     if (result.findings?.some((f) => f.field === '_file')) return 2;
     if (result.valid === false) return 1;
     return 0;
+}
+
+/**
+ * Print a validation result on the stream its exit code implies (0 → stdout, else stderr) and return the code.
+ * A valid result with warnings renders findings text but still exits 0, so the exit code — not the text — picks the stream.
+ */
+export function reportValidation(result: ValidationResult, json?: boolean): number {
+    const code = exitFor(result);
+    const output = formatValidationResult(result, json);
+    if (code === 0) echo(output);
+    else echoError(output);
+    return code;
 }

@@ -1,12 +1,12 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { mapPluginToRulesync, runRulesync, type Target } from '@gobing-ai/superskill-core';
-import { echo, echoError } from '@gobing-ai/ts-utils';
+import { echo } from '@gobing-ai/ts-utils';
 import type { Command } from 'commander';
 import { evaluate, formatEvaluationReport } from '../operations/evaluate';
 import { evolve } from '../operations/evolve';
 import { refine } from '../operations/refine';
-import { formatValidationResult, validate } from '../operations/validate';
+import { validate } from '../operations/validate';
 import {
     addEvaluateOptions,
     addHookEvolveOptions,
@@ -15,7 +15,7 @@ import {
     addSaveOption,
     addStrictOption,
     addTargetOption,
-    exitFor,
+    reportValidation,
     resolveTarget,
     runOperation,
 } from './helpers';
@@ -129,10 +129,7 @@ export async function hookValidate(opts: {
     json?: boolean;
 }): Promise<number | undefined> {
     const result = await validateHook(opts.nameOrPath, opts);
-    const output = formatValidationResult(result, opts.json);
-    if (output !== 'Valid') echoError(`${output}`);
-    else echo(`${output}`);
-    return exitFor(result);
+    return reportValidation(result, opts.json);
 }
 
 /** Evaluate a hook definition and print the report. */

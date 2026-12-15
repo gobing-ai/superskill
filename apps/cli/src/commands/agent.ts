@@ -1,10 +1,10 @@
-import { echo, echoError } from '@gobing-ai/ts-utils';
+import { echo } from '@gobing-ai/ts-utils';
 import type { Command } from 'commander';
 import { evaluate, formatEvaluationReport } from '../operations/evaluate';
 import { evolve } from '../operations/evolve';
 import { refine } from '../operations/refine';
 import { scaffold } from '../operations/scaffold';
-import { formatValidationResult, validate } from '../operations/validate';
+import { validate } from '../operations/validate';
 import {
     addAutoOption,
     addDryRunOption,
@@ -15,7 +15,7 @@ import {
     addScaffoldOptions,
     addStrictOption,
     addTargetOption,
-    exitFor,
+    reportValidation,
     resolveTarget,
     runOperation,
 } from './helpers';
@@ -52,10 +52,7 @@ export async function agentValidate(opts: {
 }): Promise<number | undefined> {
     const target = resolveTarget(opts);
     const result = await validate('agent', opts.nameOrPath, { target, strict: opts.strict });
-    const output = formatValidationResult(result, opts.json);
-    if (output !== 'Valid') echoError(`${output}`);
-    else echo(`${output}`);
-    return exitFor(result);
+    return reportValidation(result, opts.json);
 }
 
 /** Evaluate an agent definition and print the report. */

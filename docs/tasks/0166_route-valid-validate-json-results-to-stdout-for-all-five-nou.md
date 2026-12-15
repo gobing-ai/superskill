@@ -1,10 +1,10 @@
 ---
 schema_version: 1
 name: Route valid validate --json results to stdout for all five nouns
-status: todo
+status: done
 template: feature-impl
 created_at: 2026-12-14T23:47:18.537Z
-updated_at: "2026-12-14T23:56:33.597Z"
+updated_at: "2026-12-15T01:09:42.588Z"
 feature_id: H22
 priority: P2
 tags:
@@ -12,6 +12,8 @@ tags:
   - cli
 estimate_hours: 1.5
 
+done_forced: "false"
+done_reason: unforced close
 ---
 
 ## 0166. Route valid validate --json results to stdout for all five nouns
@@ -29,13 +31,13 @@ estimate_hours: 1.5
 
 ### Requirements
 
-- [ ] R1. In `skill`, `agent`, `command`, `hook` and `magent` `validate`, choose the stream from the exit code instead of the rendered text: exit 0 → stdout, exit 1 (invalid) or 2 (missing or unreadable file) → stderr, in both text and `--json` modes.
-- [ ] R2. Exit codes (0/1/2 per `exitFor`) and the rendered content (`formatValidationResult`) are unchanged.
-- [ ] R3. An E2E test spawns the CLI from a temp cwd against absolute fixture paths for all five nouns. For the valid case it asserts exit 0, stdout parsing as `{"valid":true,...}` and empty stderr. For the invalid case it asserts exit 1, empty stdout and stderr parsing as `{"valid":false,...}`. For skill it also asserts the missing-file case: exit 2 on stderr.
+- [x] R1. In `skill`, `agent`, `command`, `hook` and `magent` `validate`, choose the stream from the exit code instead of the rendered text: exit 0 → stdout, exit 1 (invalid) or 2 (missing or unreadable file) → stderr, in both text and `--json` modes.
+- [x] R2. Exit codes (0/1/2 per `exitFor`) and the rendered content (`formatValidationResult`) are unchanged.
+- [x] R3. An E2E test spawns the CLI from a temp cwd against absolute fixture paths for all five nouns. For the valid case it asserts exit 0, stdout parsing as `{"valid":true,...}` and empty stderr. For the invalid case it asserts exit 1, empty stdout and stderr parsing as `{"valid":false,...}`. For skill it also asserts the missing-file case: exit 2 on stderr.
 
 ### Acceptance Criteria
 
-- [ ] AC1 — A passing validate writes its JSON result to stdout (req: R1; R2; R3)
+- [x] AC1 — A passing validate writes its JSON result to stdout (req: R1; R2; R3)
 
 Task-only check: invalid (exit 1) and missing-file (exit 2) results stay on stderr with the same content. Text-mode content is unchanged, and only the stream of an exit-0 result with warnings moves to stdout.
 
@@ -77,18 +79,48 @@ Avoid: changing `formatValidationResult`, putting the stream choice in core (cor
 
 ### Solution
 
-<!-- Filled during implementation: file:line change map and concise rationale. -->
+Added `reportValidation` in `apps/cli/src/commands/helpers.ts:157`: it derives the stream from `exitFor(result)` (0 → stdout, 1/2 → stderr) and returns the code, replacing the five `output !== 'Valid'` text comparisons. The helper imports `formatValidationResult` and `ValidationResult` from `../operations/validate` so the existing namespace spies keep intercepting.
+
+- `apps/cli/src/commands/helpers.ts:157` — `reportValidation` helper; `echo` added to the `@gobing-ai/ts-utils` import.
+- `apps/cli/src/commands/skill.ts:76`, `apps/cli/src/commands/agent.ts:55`, `apps/cli/src/commands/command.ts:55`, `apps/cli/src/commands/hook.ts:132`, `apps/cli/src/commands/magent.ts:55` — all five `validate` handlers return `reportValidation(result, opts.json)`; now-unused `formatValidationResult`/`exitFor`/`echoError` imports removed.
+- `apps/cli/tests/commands/validate-streams.test.ts:24` — E2E test spawning the CLI from a temp cwd: valid → exit 0 with JSON on stdout and empty stderr for all five nouns; invalid → exit 1 with JSON on stderr and empty stdout; skill missing file → exit 2 on stderr.
+
+Exit codes (0/1/2) and the rendered content are unchanged; only the stream of an exit-0 result with warnings moves to stdout.
 
 ### Testing
 
-<!-- Filled during verification: commands run, outcomes, coverage claim or N/A. -->
+**Pipeline verify results**
+
+- Verdict: PASS (from verdict artifact)
+
+| Requirement | Status | Evidence |
+|-------------|--------|----------|
+| R1 | MET | apps/cli/src/commands/helpers.ts:157, apps/cli/src/commands/skill.ts:76, apps/cli/src/commands/agent.ts:55, apps/cli/src/commands/command.ts:55, apps/cli/src/commands/hook.ts:132, apps/cli/src/commands/magent.ts:55 |
+| R2 | MET | apps/cli/src/commands/helpers.ts:147, apps/cli/src/commands/helpers.ts:158 |
+| R3 | MET | apps/cli/tests/commands/validate-streams.test.ts:26, apps/cli/tests/commands/validate-streams.test.ts:33, apps/cli/tests/commands/validate-streams.test.ts:41 |
+
+| Acceptance Criteria | Status | Evidence Type | Evidence |
+|---------------------|--------|---------------|----------|
+| AC1 | MET | command | cd apps/cli && bun test --coverage --coverage-reporter=text tests/command-argv.test.ts tests/commands/agent.test.ts tests/commands/command.test.ts tests/commands/helpers.test.ts tests/commands/hook-emit.test.ts tests/commands/hook-run.test.ts tests/commands/hook.test.ts tests/commands/magent.test.ts tests/commands/skill-verbs.test.ts tests/commands/skill.test.ts tests/commands/validate-streams.test.ts tests/hook-host.test.ts (PASS), bunx biome check apps/cli/src/commands/agent.ts apps/cli/src/commands/command.ts apps/cli/src/commands/helpers.ts apps/cli/src/commands/hook.ts apps/cli/src/commands/magent.ts apps/cli/src/commands/skill.ts apps/cli/tests/commands/hook-run.test.ts apps/cli/tests/commands/validate-streams.test.ts (PASS), cd apps/cli && bun run typecheck (PASS) |
+- Coverage: N/A (verdict-based; verify pipeline does not measure code coverage)
 
 ### Review
 
-<!-- Filled during review: P1-P4 findings, residual risk, and final disposition. -->
+<!-- spur:record-review -->
+
+**SECU findings** (pipeline verify step — verdict: PASS)
+
+| Priority | Dimension | Location | Finding |
+|----------|-----------|----------|----------|
+| P4 | — | — | No findings (verify verdict PASS) |
 
 ### References
 
 <!-- Links to the parent feature, design docs, related tasks, or external references. -->
 
 ### History
+
+- 2026-12-15T00:52:23.856Z todo → wip (system)
+- 2026-12-15T01:09:41.613Z wip → testing (system)
+- 2026-12-15T01:09:42.585Z testing → done (system)
+

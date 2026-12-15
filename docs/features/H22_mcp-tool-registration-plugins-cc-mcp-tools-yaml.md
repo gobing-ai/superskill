@@ -2,11 +2,11 @@
 schema_version: 1
 id: "H22"
 name: "MCP tool registration (plugins/cc/mcp-tools.yaml)"
-status: backlog
+status: active
 priority: P2
 tags: []
 created_at: "2026-11-24T05:37:31.760Z"
-updated_at: "2026-12-14T23:43:15.368Z"
+updated_at: "2026-12-15T01:09:42.239Z"
 confidence: MEDIUM
 ---
 
@@ -106,7 +106,7 @@ Feature: MCP tool registration (plugins/cc/mcp-tools.yaml)
 | --- | ---- | ------ |
 | 0165 | Register cc_* CLI MCP tools via plugins/cc/mcp-tools.yaml | cancelled |
 | 0167 | Register the 12 read-only cc_* MCP tools in plugins/cc/mcp-tools.yaml with a drift test and live gateway E2E | todo |
-| 0166 | Route valid validate --json results to stdout for all five nouns | todo |
+| 0166 | Route valid validate --json results to stdout for all five nouns | testing |
 <!-- END AUTO-GENERATED -->
 
 ## Notes
@@ -116,4 +116,5 @@ Feature: MCP tool registration (plugins/cc/mcp-tools.yaml)
 ## History
 
 - 2026-11-24T05:49:24.943Z moved J → H22 (system)
+- 2026-12-15T01:09:42.239Z backlog → active (system)
 
