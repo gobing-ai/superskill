@@ -49,7 +49,7 @@
         ├── [done] **H21**: Quiet anti-hallucination Stop guard and hook-feedback protocol ([H21_quiet-anti-hallucination-guard-and-plugin-owned-multi-persona-magents.md](./H21_quiet-anti-hallucination-guard-and-plugin-owned-multi-persona-magents.md))
         ├── [done] **H22**: MCP tool registration (plugins/cc/mcp-tools.yaml) ([H22_mcp-tool-registration-plugins-cc-mcp-tools-yaml.md](./H22_mcp-tool-registration-plugins-cc-mcp-tools-yaml.md))
         ├── [done] **H23**: MCP second-wave analysis tools (evolve analyze, rubric envelope) ([H23_mcp-second-wave-analysis-tools-evolve-analyze-rubric-envelope.md](./H23_mcp-second-wave-analysis-tools-evolve-analyze-rubric-envelope.md))
-        └── [backlog] **H24**: MCP tools for non-zero-exit reports (update check, doctor) ([H24_mcp-tools-for-non-zero-exit-reports-update-check-doctor.md](./H24_mcp-tools-for-non-zero-exit-reports-update-check-doctor.md))
+        └── [active] **H24**: MCP tools for non-zero-exit reports (update check, doctor) ([H24_mcp-tools-for-non-zero-exit-reports-update-check-doctor.md](./H24_mcp-tools-for-non-zero-exit-reports-update-check-doctor.md))
     ├── [done] **H3**: Namespace migration (rd3 → cc) + companion configs ([H3_namespace-migration-rd3-cc-companion-configs.md](./H3_namespace-migration-rd3-cc-companion-configs.md))
     ├── [done] **H4**: Skill + expert-subagent rewrite → superskill ([H4_skill-expert-subagent-rewrite-superskill.md](./H4_skill-expert-subagent-rewrite-superskill.md))
     ├── [done] **H5**: Slash-command disposition + hooks.json fix ([H5_slash-command-disposition-hooks-json-fix.md](./H5_slash-command-disposition-hooks-json-fix.md))

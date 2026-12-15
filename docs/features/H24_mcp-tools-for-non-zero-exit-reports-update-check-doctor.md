@@ -2,11 +2,11 @@
 schema_version: 1
 id: "H24"
 name: "MCP tools for non-zero-exit reports (update check, doctor)"
-status: backlog
+status: active
 priority: P2
 tags: []
 created_at: "2026-12-14T23:42:29.178Z"
-updated_at: "2026-12-15T06:19:50.205Z"
+updated_at: "2026-12-15T21:34:51.751Z"
 ---
 
 # H24: MCP tools for non-zero-exit reports (update check, doctor)
@@ -56,7 +56,7 @@ Feature: Structured update check and Grok Bot doctor reports over MCP
 | WBS | Task | Status |
 | --- | ---- | ------ |
 | 0172 | Deliver Grok Bot doctor reports over MCP | todo |
-| 0171 | Deliver global update check reports over MCP | todo |
+| 0171 | Deliver global update check reports over MCP | testing |
 | 0173 | Verify the MCP report error boundary | todo |
 <!-- END AUTO-GENERATED -->
 
@@ -65,3 +65,6 @@ Feature: Structured update check and Grok Bot doctor reports over MCP
 Proposed report semantics and gateway verification are specified in [the H24 design](../design/mcp-read-only-follow-ups.md#h24-update-check-and-grok-bot-doctor). The first increment is global update check.
 
 ## History
+
+- 2026-12-15T21:34:51.751Z backlog → active (system)
+

@@ -895,7 +895,7 @@ an entry at all.
 
 ## ADR-044: Explicit report mode for read-only MCP checks
 
-**Status:** Proposed (H24) · **Date:** 2026-12-14
+**Status:** Accepted (2026-12-15, feature H24, task 0171) · **Date:** 2026-12-14
 
 **Decision.** Amend ADR-042's deferral for update check and Grok Bot doctor. An explicit JSON report mode returns process success for a complete domain report and carries the check outcome in the report.
 

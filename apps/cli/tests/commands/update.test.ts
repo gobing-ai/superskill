@@ -1726,3 +1726,138 @@ describe('executeUpdate - apply progress lines and JSON envelope (F8 task 0137)'
         expect(textCode).toBe(code);
     });
 });
+
+describe('update --report-only (H24 / ADR-044)', () => {
+    const drain = (stdout: { mock: { calls: unknown[][] } }): string =>
+        stdout.mock.calls.map((c) => String(c[0])).join('');
+
+    it('registers --report-only and documents its requirements', () => {
+        const program = new Command();
+        registerUpdate(program);
+        const cmd = program.commands.find((c) => c.name() === 'update');
+        expect(cmd?.options.map((o) => o.long)).toContain('--report-only');
+        expect(cmd?.helpInformation().replace(/\s+/g, ' ')).toContain('requires --check --json and global scope');
+    });
+
+    it('rejects --report-only without --check, --json and global scope', async () => {
+        const root = workspace();
+        await expect(
+            executeUpdate(undefined, ['codex'], {
+                check: true,
+                global: false,
+                json: true,
+                reportOnly: true,
+                outputRoot: root,
+            }),
+        ).rejects.toThrow('requires --check --json and global scope');
+        await expect(
+            executeUpdate(undefined, ['codex'], { check: true, global: true, reportOnly: true, outputRoot: root }),
+        ).rejects.toThrow('requires --check --json and global scope');
+        await expect(
+            executeUpdate(undefined, ['codex'], {
+                check: false,
+                global: true,
+                json: true,
+                reportOnly: true,
+                outputRoot: root,
+            }),
+        ).rejects.toThrow('requires --check --json and global scope');
+    });
+
+    it('returns process success with every domain outcome in the report and never dispatches apply', async () => {
+        const root = workspace();
+        setEnvVar('HOME_DIR', root);
+        const pluginRoot = writePlugin(root, 'demo', '1.0.0', '# old\n');
+        const market = writeMarket(root, 'demo', '2.0.0');
+        writeManifest(root, 'demo', pluginRoot, { version: '1.0.0', locator: market });
+        let installed = 0;
+        let skillsApplied = 0;
+        const stdout = spyOn(process.stdout, 'write').mockImplementation(() => true);
+        const staleCode = await executeUpdate(
+            undefined,
+            ['codex'],
+            { check: true, global: true, json: true, reportOnly: true },
+            {
+                listBundledPlugins: () => [],
+                executeInstall: async () => {
+                    installed += 1;
+                },
+                updateSkills: async () => {
+                    skillsApplied += 1;
+                    return { success: true, updated: [] };
+                },
+            },
+        );
+        const staleEnvelope = JSON.parse(drain(stdout)) as UpdateJsonEnvelope;
+        expect(staleCode).toBe(0);
+        expect(staleEnvelope.exitCode).toBe(1);
+        expect(staleEnvelope.scope).toBe('global');
+        expect(staleEnvelope.check).toBe(true);
+        expect(staleEnvelope.rows.some((row) => row.name === 'demo' && row.status === 'stale')).toBe(true);
+        expect(installed).toBe(0);
+        expect(skillsApplied).toBe(0);
+
+        writeManifest(root, 'demo', pluginRoot, { version: '2.0.0', locator: market });
+        stdout.mockClear();
+        const currentCode = await executeUpdate(
+            undefined,
+            ['codex'],
+            { check: true, global: true, json: true, reportOnly: true },
+            { listBundledPlugins: () => [] },
+        );
+        const currentEnvelope = JSON.parse(drain(stdout)) as UpdateJsonEnvelope;
+        expect(currentCode).toBe(0);
+        expect(currentEnvelope.exitCode).toBe(0);
+
+        const missingMarket = join(root, 'missing-marketplace');
+        writeManifest(root, 'demo', pluginRoot, { version: '1.0.0', locator: missingMarket });
+        stdout.mockClear();
+        const unavailableCode = await executeUpdate(
+            undefined,
+            ['codex'],
+            { check: true, global: true, json: true, reportOnly: true },
+            { listBundledPlugins: () => [] },
+        );
+        const unavailableEnvelope = JSON.parse(drain(stdout)) as UpdateJsonEnvelope;
+        expect(unavailableCode).toBe(0);
+        expect(unavailableEnvelope.exitCode).toBe(2);
+        expect(unavailableEnvelope.rows.some((row) => row.status === 'unavailable')).toBe(true);
+
+        const bad = workspace();
+        setEnvVar('HOME_DIR', bad);
+        mkdirSync(join(bad, '.agents'), { recursive: true });
+        writeFileSync(join(bad, '.agents', '.skill-lock.json'), JSON.stringify({ version: 99, skills: {} }));
+        stdout.mockClear();
+        const diagCode = await executeUpdate(
+            undefined,
+            ['codex'],
+            { check: true, global: true, json: true, reportOnly: true },
+            { listBundledPlugins: () => [] },
+        );
+        const diagEnvelope = JSON.parse(drain(stdout)) as UpdateJsonEnvelope & { diagnostics?: string[] };
+        expect(diagCode).toBe(0);
+        expect(diagEnvelope.exitCode).toBe(2);
+        expect(diagEnvelope.diagnostics?.join(' ')).toContain('.skill-lock.json');
+        stdout.mockRestore();
+    });
+
+    it('keeps the ordinary CLI exit contract unchanged without --report-only', async () => {
+        const root = workspace();
+        setEnvVar('HOME_DIR', root);
+        const pluginRoot = writePlugin(root, 'demo', '1.0.0', '# old\n');
+        const market = writeMarket(root, 'demo', '2.0.0');
+        writeManifest(root, 'demo', pluginRoot, { version: '1.0.0', locator: market });
+        const stdout = spyOn(process.stdout, 'write').mockImplementation(() => true);
+        const code = await executeUpdate(
+            undefined,
+            ['codex'],
+            { check: true, global: true, json: true },
+            { listBundledPlugins: () => [] },
+        );
+        const envelope = JSON.parse(drain(stdout)) as UpdateJsonEnvelope & { diagnostics?: string[] };
+        stdout.mockRestore();
+        expect(code).toBe(1);
+        expect(envelope.exitCode).toBe(1);
+        expect(envelope.diagnostics).toBeUndefined();
+    });
+});

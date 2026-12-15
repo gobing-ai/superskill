@@ -320,3 +320,13 @@ tools:
       target: ["--target", "{value}"]
     output: json
     timeoutMs: 30000
+
+  - name: update_check
+    description: Report global plugin and skill update status as one JSON envelope. Process success marks a complete report whose domain exitCode is 0, 1 or 2; an unavailable scope inventory is reported in diagnostics.
+    annotations:
+      readOnlyHint: true
+      destructiveHint: false
+      idempotentHint: true
+    command: [superskill, update, --check, --json, --report-only]
+    output: json
+    timeoutMs: 30000

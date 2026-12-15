@@ -60,6 +60,8 @@ export interface UpdateOptions {
     outputRoot?: string;
     /** With `--check`, emit one JSON envelope instead of grouped text rows (R4). */
     json?: boolean;
+    /** Read-only MCP report mode: one complete global JSON report with process success (ADR-044). */
+    reportOnly?: boolean;
 }
 
 /** Injectable seams for tests. */
@@ -84,6 +86,8 @@ export interface UpdateJsonEnvelope {
     rows: UpdateRow[];
     summary: UpdateSummaryCounts;
     exitCode: 0 | 1 | 2;
+    /** Report-only scope-level diagnostics (e.g. an unavailable skills inventory). */
+    diagnostics?: string[];
 }
 
 /**
@@ -98,6 +102,11 @@ export function registerUpdate(program: Command): void {
         .argument('[name]', 'Plugin or skill name to check or update (default: all known candidates)')
         .option('--check', 'Report stale plugins and skills without writing files', false)
         .option('--json', 'Emit one JSON result envelope instead of text rows (requires --check)', false)
+        .option(
+            '--report-only',
+            'Emit one complete JSON report and exit 0 (requires --check --json and global scope)',
+            false,
+        )
         .option('--targets <list>', 'Comma-separated target agents; plugins only (default: all configured)')
         .option(
             '--marketplace <locator>',
@@ -126,10 +135,13 @@ export function registerUpdate(program: Command): void {
                     global: options.global !== false,
                     marketplacePath: options.marketplace as string | undefined,
                     json: options.json === true,
+                    reportOnly: options.reportOnly === true,
                 });
                 process.exit(code);
             } catch (err) {
-                echo(`Error: ${err instanceof Error ? err.message : String(err)}`);
+                const message = `Error: ${err instanceof Error ? err.message : String(err)}`;
+                if (options.reportOnly === true) echoError(message);
+                else echo(message);
                 process.exit(1);
             }
         });
@@ -148,6 +160,9 @@ export async function executeUpdate(
     options: UpdateOptions,
     dependencies: UpdateDependencies = {},
 ): Promise<number> {
+    if (options.reportOnly && (!options.check || !options.json || !options.global)) {
+        throw new Error('superskill update --report-only requires --check --json and global scope');
+    }
     // R4: the apply path writes progress to stdout, so --json is only valid with --check.
     if (options.json && !options.check) {
         throw new Error('superskill update --json requires --check (the apply path writes progress to stdout)');
@@ -340,8 +355,14 @@ export async function executeUpdate(
     // R5: one 0/1/2 contract across kinds — unavailable anywhere → 2, --check stale → 1.
     const exitCode = skillLockError !== undefined ? 2 : aggregateUpdateExit(allRows, options.check);
 
+    const diagnostics: string[] = [];
+    if (skillLockError !== undefined) {
+        const lockPath = options.global ? getGlobalLockPath(getEnvVars(), homeDir) : getLocalLockPath(skillCwd);
+        diagnostics.push(`Scope inventory unavailable (${lockPath}): ${skillLockError}`);
+    }
+
     if (options.json) {
-        echo(JSON.stringify(buildUpdateEnvelope(options, allRows, exitCode), null, 2));
+        echo(JSON.stringify(buildUpdateEnvelope(options, allRows, exitCode, diagnostics), null, 2));
     } else {
         printGroupedRows(allRows);
         // R8: check output ends with per-status counts and the one next command; an empty
@@ -349,6 +370,7 @@ export async function executeUpdate(
         if (options.check && allRows.length > 0) echo(formatUpdateSummary(allRows));
     }
 
+    if (options.reportOnly) return 0;
     if (skillLockError !== undefined) {
         echoError(skillLockError);
         return 2;
@@ -510,6 +532,7 @@ function buildUpdateEnvelope(
     options: UpdateOptions,
     rows: readonly UpdateRow[],
     exitCode: 0 | 1 | 2,
+    diagnostics: readonly string[] = [],
 ): UpdateJsonEnvelope {
     return {
         scope: options.global ? 'global' : 'project',
@@ -517,6 +540,7 @@ function buildUpdateEnvelope(
         rows: [...rows],
         summary: summarizeUpdateRows(rows),
         exitCode,
+        ...(options.reportOnly && diagnostics.length > 0 ? { diagnostics: [...diagnostics] } : {}),
     };
 }
 

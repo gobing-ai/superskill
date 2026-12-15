@@ -27,6 +27,7 @@ const EXPECTED_TOOLS = [
     'script_verify',
     'skill_rubric_work_order',
     'skill_analyze',
+    'update_check',
     ...NOUNS.flatMap((n) => [`${n}_validate`, `${n}_evaluate`]),
 ].sort();
 
@@ -86,7 +87,7 @@ afterAll(() => {
 });
 
 describe('plugins/cc/mcp-tools.yaml — 1447 manifest contract', () => {
-    it('declares schema_version 1 and exactly the 14 scoped tools', () => {
+    it('declares schema_version 1 and exactly the 15 scoped tools', () => {
         expect(manifest.schema_version).toBe(1);
         expect(manifest.tools.map((tool) => tool.name).sort()).toEqual(EXPECTED_TOOLS);
         expect(byName.has('install_preview')).toBe(false);
@@ -94,15 +95,19 @@ describe('plugins/cc/mcp-tools.yaml — 1447 manifest contract', () => {
 
     it('every tool is read-only, idempotent, starts with the installed binary and reaches only read verbs', () => {
         const readVerbs = ['list', 'verify', 'validate', 'evaluate'];
-        const fixedAnalyzeCommand = ['superskill', 'skill', 'evolve', '--analyze', '--json', '--mcp-project-history'];
+        const fixedToolCommands: Record<string, string[]> = {
+            skill_analyze: ['superskill', 'skill', 'evolve', '--analyze', '--json', '--mcp-project-history'],
+            update_check: ['superskill', 'update', '--check', '--json', '--report-only'],
+        };
         for (const tool of manifest.tools) {
             expect(tool.annotations).toEqual({ readOnlyHint: true, destructiveHint: false, idempotentHint: true });
             expect(tool.description.length).toBeGreaterThan(0);
             expect(tool.output).toBe('json');
             expect(tool.timeoutMs).toBe(30000);
             expect(tool.command[0]).toBe('superskill');
-            if (tool.command.join(' ') === fixedAnalyzeCommand.join(' ')) {
-                expect(tool.name).toBe('skill_analyze');
+            const fixed = fixedToolCommands[tool.name];
+            if (fixed !== undefined) {
+                expect(tool.command).toEqual(fixed);
             } else {
                 expect(readVerbs).toContain(tool.command[2]);
             }
@@ -141,6 +146,13 @@ describe('plugins/cc/mcp-tools.yaml — 1447 manifest contract', () => {
         expect(Object.keys(verify?.params ?? {})).toEqual(['plugin']);
         expect(verify?.params?.plugin?.required).toBe(true);
         expect(verify?.args?.plugin).toEqual(['{value}']);
+    });
+
+    it('update_check pins the argument-free global report-only command', () => {
+        const tool = byName.get('update_check');
+        expect(tool?.command).toEqual(['superskill', 'update', '--check', '--json', '--report-only']);
+        expect(tool?.params).toBeUndefined();
+        expect(tool?.args).toBeUndefined();
     });
 
     it('skill_rubric_work_order pins the fixed read-only evaluate argv and scope params', () => {
@@ -409,4 +421,22 @@ describe('plugins/cc/mcp-tools.yaml — skill_analyze project-scoped history', (
             true,
         );
     }, 60_000);
+
+    it('update_check exits 0 with a complete global JSON report', () => {
+        const home = mkdtempSync(join(workdir, 'home-update-'));
+        const result = runTool('update_check', {}, { env: { HOME_DIR: home } });
+        expect(result.status).toBe(0);
+        const report = JSON.parse(result.stdout) as {
+            scope: string;
+            check: boolean;
+            exitCode: number;
+            rows: unknown[];
+            summary: Record<string, number>;
+        };
+        expect(report.scope).toBe('global');
+        expect(report.check).toBe(true);
+        expect(typeof report.exitCode).toBe('number');
+        expect(Array.isArray(report.rows)).toBe(true);
+        expect(typeof report.summary.stale).toBe('number');
+    }, 30_000);
 });
