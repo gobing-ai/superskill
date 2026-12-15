@@ -4,7 +4,7 @@ name: Register the 12 read-only cc_* MCP tools in plugins/cc/mcp-tools.yaml with
 status: done
 template: feature-impl
 created_at: 2026-12-14T23:47:18.540Z
-updated_at: "2026-12-15T02:00:43.647Z"
+updated_at: "2026-12-15T03:43:50.136Z"
 feature_id: H22
 priority: P2
 tags:
@@ -80,12 +80,12 @@ Avoid: `inputSchema` or `shell` keys (the schema is strict), relative-path examp
 
 ### Plan
 
-- [ ] Confirm 0166 is done; the validate spawn checks depend on it
-- [ ] Write `plugins/cc/tests/mcp-tools.test.ts` first (static contract plus argv spawn) and confirm it fails while there is no manifest
-- [ ] Author `plugins/cc/mcp-tools.yaml` until the test passes
-- [ ] Reinstall `superskill` from this tree, then run the live E2E through the project serve and the gateway and save the transcripts under `.spur/run/`
-- [ ] Update the docs: ADR-042 Accepted, the 04 section done, the 05 row
-- [ ] Run `bun run check` and `bun run spur-check`
+- [x] Confirm 0166 is done; the validate spawn checks depend on it
+- [x] Write `plugins/cc/tests/mcp-tools.test.ts` first (static contract plus argv spawn) and confirm it fails while there is no manifest
+- [x] Author `plugins/cc/mcp-tools.yaml` until the test passes
+- [x] Reinstall `superskill` from this tree, then run the live E2E through the project serve and the gateway and save the transcripts under `.spur/run/` (2026-12-14 verify: reinstalled from a `bun pm pack` tarball of this tree; the installed binary routes a passing validate to stdout)
+- [x] Update the docs: ADR-042 Accepted, the 04 section done, the 05 row
+- [x] Run `bun run check` and `bun run spur-check`
 
 ### Solution
 
