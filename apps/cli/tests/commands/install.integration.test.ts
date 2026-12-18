@@ -1769,7 +1769,7 @@ describe('executeInstall', () => {
             writeFileSync(join(pluginDir, 'plugin.json'), JSON.stringify({ name: 'pstack', version: '0.15.51' }));
             writeFileSync(
                 join(potetoDir, 'SKILL.md'),
-                '---\nname: poteto-mode\ndescription: Rigorous workflow\ndisable-model-invocation: true\nrequires:\n  - subagents\n---\n\n' +
+                '---\nname: poteto-mode\ndescription: Rigorous workflow\ndisable-model-invocation: true\nrequires:\n  - subagents\n  - cli:bun\n  - cli:missing-cli-probe\n---\n\n' +
                     'Read [Worker](worker.md) and [Eval](playbooks/eval.md).\n',
             );
             writeFileSync(join(potetoDir, 'worker.md'), 'Worker rules.\n');
@@ -1807,6 +1807,9 @@ describe('executeInstall', () => {
             expect(output).toContain('disable-model-invocation');
             expect(output).toContain('pstack-poteto-mode → opencode');
             expect(output).toContain('subagents');
+            expect(output).not.toContain('cli:bun');
+            expect(output).toContain('cli:missing-cli-probe');
+            expect(output).toContain('not found on PATH');
 
             // Two supported targets receive full resource closure + rewritten sibling links
             for (const base of [join(outRoot, '.agents', 'skills'), join(outRoot, '.opencode', 'skills')]) {

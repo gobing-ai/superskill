@@ -6,6 +6,7 @@ import type { ValidationResult } from '../../src/operations/validate';
 import {
     _validateContent,
     checkPluginSkillLayout,
+    checkTargetCapabilities,
     formatValidationResult,
     isPluginSkillPath,
     validate,
@@ -946,5 +947,17 @@ describe('validate — layoutPolicy, containment, literal pstack probes, and tar
         const codexRes = _validateContent('skill', content, { target: 'codex' });
         expect(codexRes.findings.some((f) => f.field === 'disable-model-invocation')).toBe(true);
         expect(codexRes.findings.some((f) => f.field === 'requires' && f.message.includes('subagents'))).toBe(false);
+
+        const resolvedFindings = checkTargetCapabilities(
+            'skill',
+            { requires: ['cli:git', 'cli:missing-cli'] },
+            'claude',
+            {
+                resolveCli: (name) => name === 'git',
+            },
+        );
+        expect(resolvedFindings).toHaveLength(1);
+        expect(resolvedFindings[0]?.message).toContain('cli:missing-cli');
+        expect(resolvedFindings[0]?.message).toContain('not found on PATH');
     });
 });

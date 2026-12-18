@@ -3292,6 +3292,15 @@ function reportUnsupportedSkillCapabilities(pluginRoot: string, plugin: string, 
     const skillsDir = join(pluginRoot, 'skills');
     if (!existsSync(skillsDir) || targets.length === 0) return;
 
+    const cliCache = new Map<string, boolean>();
+    const resolveCli = (cliName: string): boolean => {
+        const cached = cliCache.get(cliName);
+        if (cached !== undefined) return cached;
+        const found = Bun.which(cliName) !== null;
+        cliCache.set(cliName, found);
+        return found;
+    };
+
     for (const entry of readdirSync(skillsDir).sort()) {
         const entryPath = join(skillsDir, entry);
         let st: ReturnType<typeof lstatSync>;
@@ -3324,7 +3333,7 @@ function reportUnsupportedSkillCapabilities(pluginRoot: string, plugin: string, 
         }
 
         for (const target of targets) {
-            for (const finding of checkTargetCapabilities('skill', data, target)) {
+            for (const finding of checkTargetCapabilities('skill', data, target, { resolveCli })) {
                 echo(`Warning (${skillName} → ${target}): ${finding.message}`);
             }
         }

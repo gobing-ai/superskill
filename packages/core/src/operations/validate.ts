@@ -523,8 +523,19 @@ export const TARGETS_WITHOUT_NATIVE_SUBAGENTS: ReadonlySet<Target> = new Set<Tar
     'hermes',
 ]);
 
+/** Options for {@link checkTargetCapabilities}. */
+export interface CheckTargetCapabilitiesOptions {
+    /** Optional host CLI resolver (e.g. `Bun.which`) to verify `cli:<name>` requirements at install time. */
+    resolveCli?: (cliName: string) => boolean;
+}
+
 /** Check target-specific capability and invocation-metadata preservation for an artifact. */
-export function checkTargetCapabilities(type: ContentType, data: Record<string, unknown>, target: Target): Finding[] {
+export function checkTargetCapabilities(
+    type: ContentType,
+    data: Record<string, unknown>,
+    target: Target,
+    options?: CheckTargetCapabilitiesOptions,
+): Finding[] {
     const findings: Finding[] = [];
     if (
         type === 'skill' &&
@@ -551,11 +562,22 @@ export function checkTargetCapabilities(type: ContentType, data: Record<string, 
                         'required subagent capability is unsupported.',
                 });
             } else if (req.startsWith('cli:')) {
-                findings.push({
-                    severity: 'warning',
-                    field: RUNTIME_REQUIRES_KEY,
-                    message: `Target '${target}' cannot statically verify host CLI dependency '${req}'; runtime availability is unverified.`,
-                });
+                const cliName = req.slice('cli:'.length).trim();
+                if (options?.resolveCli) {
+                    if (!cliName || !options.resolveCli(cliName)) {
+                        findings.push({
+                            severity: 'warning',
+                            field: RUNTIME_REQUIRES_KEY,
+                            message: `Target '${target}' requires host CLI dependency '${req}', which was not found on PATH.`,
+                        });
+                    }
+                } else {
+                    findings.push({
+                        severity: 'warning',
+                        field: RUNTIME_REQUIRES_KEY,
+                        message: `Target '${target}' cannot statically verify host CLI dependency '${req}'; runtime availability is unverified.`,
+                    });
+                }
             }
         }
     }
