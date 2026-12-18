@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { chdir, cwd } from 'node:process';
-import type { QualityReport } from '@gobing-ai/superskill-core';
+import { hashBytes, type QualityReport } from '@gobing-ai/superskill-core';
 import { createDbAdapter, type DbAdapter } from '@gobing-ai/ts-db';
 import type { ProposedChange, TrendEntry } from '../../src/operations/evolve';
 import {
@@ -13,8 +13,10 @@ import {
     finalizeApply,
     generateChanges,
     generateProposalId,
+    getCommitRecordPath,
     interactiveReview,
     isHookApplyCapableOpt,
+    reconcileEvolveCommit,
 } from '../../src/operations/evolve';
 import type { JudgeBackend, PairwiseVerdict } from '../../src/operations/pairwise-judge';
 import type { ReplayBackend } from '../../src/operations/replay-runner';
@@ -2102,5 +2104,589 @@ describe('finalizeApply', () => {
         expect(result.rejectionReason).toBe('Δ-margin gate failed');
         expect(result.changesApplied).toBe(0);
         expect(existsSync(`${resolvedPath}.version-prop-002`)).toBe(false);
+    });
+});
+
+// ── Staged verification, concurrent drift & commit recovery (task 0176) ──────
+
+describe('evolve — staged verification & concurrent drift (task 0176)', () => {
+    let dir: string;
+    let prevCwd: string;
+    let adapter: DbAdapter;
+    let skillPath: string;
+
+    const INITIAL_SKILL = [
+        '---',
+        'name: widget',
+        'description: A widget skill that does widget things well',
+        '---',
+        '',
+        '# Widget',
+        '',
+        'See [reference guide](ref.md) for details.',
+        '',
+        'Baseline body instructions.',
+        '',
+    ].join('\n');
+
+    async function seedSkillHistory(a: DbAdapter, scores: number[]): Promise<void> {
+        const dao = new EvaluationDao(a);
+        for (let i = 0; i < scores.length; i++) {
+            const score = scores[i];
+            if (score === undefined) continue;
+            const id = await dao.insertEvaluation({
+                content_type: 'skill',
+                content_name: 'widget',
+                target_agent: 'claude',
+                operation: 'evaluate',
+                aggregate: score,
+                dimensions: { clarity: { score, note: 'needs work' } },
+                file_hash: 'abc',
+            });
+            await a.exec(`UPDATE evaluations SET created_at = ${Date.UTC(2026, 5, 1, 0, 0, i)} WHERE id = ${id}`);
+        }
+    }
+
+    beforeEach(async () => {
+        prevCwd = cwd();
+        dir = mkdtempSync(join(tmpdir(), 'superskill-evolve-0176-'));
+        mkdirSync(join(dir, 'skills', 'widget', 'eval'), { recursive: true });
+        skillPath = join(dir, 'skills', 'widget', 'SKILL.md');
+        writeFileSync(skillPath, INITIAL_SKILL);
+        writeFileSync(join(dir, 'skills', 'widget', 'ref.md'), '# Reference\nDetails.\n');
+        writeFileSync(
+            join(dir, 'skills', 'widget', 'eval', 'cases.yaml'),
+            `version: 1
+cases:
+  - id: holdout-1
+    split: holdout
+    prompt: "Return marker"
+    reference_kind: exact
+    reference: "PASS"
+`,
+        );
+        chdir(dir);
+
+        adapter = await createDbAdapter({ driver: 'bun-sqlite', url: ':memory:' });
+        await adapter.exec(evaluations.createTableSql);
+        await adapter.exec(proposals.createTableSql);
+        await seedSkillHistory(adapter, [0.9, 0.5]);
+
+        spyOn(process.stdout, 'write').mockImplementation(() => true);
+        spyOn(process.stderr, 'write').mockImplementation(() => true);
+    });
+
+    afterEach(() => {
+        chdir(prevCwd);
+        adapter.close();
+        rmSync(dir, { recursive: true, force: true });
+    });
+
+    it('stages candidate away from live path and preserves concurrent edit on gate rejection (AC1)', async () => {
+        const proposalId = 'skill-evolve-concurrent-reject-001';
+        const baseHash = hashBytes(INITIAL_SKILL);
+        const proposal = await new ProposalDao(adapter).insertProposal({
+            content_type: 'skill',
+            content_name: 'widget',
+            baseline_id: 1,
+            proposal_json: {
+                proposal_id: proposalId,
+                base_hash: baseHash,
+                changes: [
+                    {
+                        dimension: 'clarity',
+                        location: 'body',
+                        current: 'Baseline body instructions.',
+                        proposed: 'REGRESSED candidate instructions.',
+                        reason: 'Test staged rejection with concurrent edit.',
+                    },
+                ],
+            },
+        });
+
+        let liveContentDuringReplay = '';
+        let injectedConcurrentEdit = false;
+        const concurrentContent = `${INITIAL_SKILL}\n<!-- concurrent operator edit -->\n`;
+
+        const replayBackend: ReplayBackend = {
+            async run(skillText: string): Promise<string> {
+                // Live file must NEVER expose unaccepted candidate bytes during evaluation.
+                liveContentDuringReplay = readFileSync(skillPath, 'utf-8');
+                if (skillText.includes('REGRESSED candidate instructions.') && !injectedConcurrentEdit) {
+                    writeFileSync(skillPath, concurrentContent);
+                    injectedConcurrentEdit = true;
+                    return 'FAIL';
+                }
+                return 'PASS';
+            },
+        };
+
+        const result = await applyProposalTransaction({
+            db: adapter,
+            type: 'skill',
+            name: 'widget',
+            resolvedPath: skillPath,
+            baselineScore: 0.5,
+            proposalDbId: proposal.id,
+            proposalId,
+            baseHash,
+            changes: [
+                {
+                    dimension: 'clarity',
+                    location: 'body',
+                    current: 'Baseline body instructions.',
+                    proposed: 'REGRESSED candidate instructions.',
+                    reason: 'Test staged rejection with concurrent edit.',
+                },
+            ],
+            proposalPath: '',
+            enforceGate: true,
+            opts: { evalGate: true, skipDeltaGate: true, replayBackend },
+        });
+
+        expect(liveContentDuringReplay).toBe(INITIAL_SKILL);
+        expect(result.rejected).toBe(true);
+        expect(result.changesApplied).toBe(0);
+        // Concurrent edit survived gate rejection untouched!
+        expect(readFileSync(skillPath, 'utf-8')).toBe(concurrentContent);
+        expect(existsSync(`${skillPath}.bak`)).toBe(false);
+        expect(existsSync(`${skillPath}.version-${proposalId}`)).toBe(false);
+
+        const stored = (await new ProposalDao(adapter).getProposals('skill', 'widget'))[0];
+        expect(stored?.status).toBe('draft');
+        expect(stored?.verify_id).toBeNull();
+        // No evaluation row persisted for rejected candidate.
+        expect(await new EvaluationDao(adapter).getEvaluations('skill', 'widget')).toHaveLength(2);
+    });
+
+    it('rejects commit with conflict when a concurrent edit lands while candidate passes gates (R2/AC1)', async () => {
+        const proposalId = 'skill-evolve-concurrent-pass-001';
+        const baseHash = hashBytes(INITIAL_SKILL);
+        const proposal = await new ProposalDao(adapter).insertProposal({
+            content_type: 'skill',
+            content_name: 'widget',
+            baseline_id: 1,
+            proposal_json: {
+                proposal_id: proposalId,
+                base_hash: baseHash,
+                changes: [
+                    {
+                        dimension: 'clarity',
+                        location: 'body',
+                        current: 'Baseline body instructions.',
+                        proposed: 'IMPROVED candidate instructions.',
+                        reason: 'Test drift detection at commit.',
+                    },
+                ],
+            },
+        });
+
+        const concurrentContent = `${INITIAL_SKILL}\n<!-- concurrent edit during passing replay -->\n`;
+        let injected = false;
+        const replayBackend: ReplayBackend = {
+            async run(skillText: string): Promise<string> {
+                if (skillText.includes('IMPROVED candidate instructions.')) {
+                    if (!injected) {
+                        writeFileSync(skillPath, concurrentContent);
+                        injected = true;
+                    }
+                    return 'PASS';
+                }
+                return 'FAIL';
+            },
+        };
+
+        const result = await applyProposalTransaction({
+            db: adapter,
+            type: 'skill',
+            name: 'widget',
+            resolvedPath: skillPath,
+            baselineScore: 0.5,
+            proposalDbId: proposal.id,
+            proposalId,
+            baseHash,
+            changes: [
+                {
+                    dimension: 'clarity',
+                    location: 'body',
+                    current: 'Baseline body instructions.',
+                    proposed: 'IMPROVED candidate instructions.',
+                    reason: 'Test drift detection at commit.',
+                },
+            ],
+            proposalPath: '',
+            enforceGate: true,
+            opts: { evalGate: true, skipDeltaGate: true, replayBackend },
+        });
+
+        expect(result.rejected).toBe(true);
+        expect(result.rejectionReason).toMatch(/Conflict: source file .* changed during verification/);
+        expect(result.changesApplied).toBe(0);
+        // Concurrent edit preserved; proposal stays reviewable ('draft').
+        expect(readFileSync(skillPath, 'utf-8')).toBe(concurrentContent);
+        const stored = (await new ProposalDao(adapter).getProposals('skill', 'widget'))[0];
+        expect(stored?.status).toBe('draft');
+        expect(stored?.verify_id).toBeNull();
+    });
+
+    it('rejects second proposal based on same original bytes after first commits (R2)', async () => {
+        const baseHash = hashBytes(INITIAL_SKILL);
+        const p1Path = join(dir, 'p1.json');
+        const p2Path = join(dir, 'p2.json');
+        writeFileSync(
+            p1Path,
+            JSON.stringify({
+                proposal_id: 'skill-evolve-race-001',
+                base_hash: baseHash,
+                changes: [
+                    {
+                        dimension: 'clarity',
+                        location: 'body',
+                        current: 'Baseline body instructions.',
+                        proposed: 'Winner body instructions.',
+                        reason: 'First writer wins.',
+                    },
+                ],
+            }),
+        );
+        writeFileSync(
+            p2Path,
+            JSON.stringify({
+                proposal_id: 'skill-evolve-race-002',
+                base_hash: baseHash,
+                changes: [
+                    {
+                        dimension: 'clarity',
+                        location: 'body',
+                        current: 'Baseline body instructions.',
+                        proposed: 'Stale second writer instructions.',
+                        reason: 'Second writer should be rejected.',
+                    },
+                ],
+            }),
+        );
+
+        await evolve('skill', 'skills/widget/SKILL.md', { adapter, ingest: p1Path });
+        await evolve('skill', 'skills/widget/SKILL.md', { adapter, ingest: p2Path });
+
+        const r1 = await evolve('skill', 'skills/widget/SKILL.md', {
+            adapter,
+            acceptId: 'skill-evolve-race-001',
+            skipDeltaGate: true,
+        });
+        expect(r1.changesApplied).toBe(1);
+        expect(readFileSync(skillPath, 'utf-8')).toContain('Winner body instructions.');
+
+        const r2 = await evolve('skill', 'skills/widget/SKILL.md', {
+            adapter,
+            acceptId: 'skill-evolve-race-002',
+            skipDeltaGate: true,
+        });
+        expect(r2.rejected).toBe(true);
+        expect(r2.changesApplied).toBe(0);
+        expect(r2.rejectionReason).toMatch(/Conflict: source file .* drifted/);
+        expect(readFileSync(skillPath, 'utf-8')).toContain('Winner body instructions.');
+        expect(readFileSync(skillPath, 'utf-8')).not.toContain('Stale second writer instructions.');
+
+        const all = await new ProposalDao(adapter).getProposals('skill', 'widget');
+        const p2Row = all.find(
+            (p) => (p.proposal_json as Record<string, unknown>).proposal_id === 'skill-evolve-race-002',
+        );
+        expect(p2Row?.status).toBe('draft');
+    });
+
+    it('rejects ambiguous legacy draft without base_hash and requires rebase', async () => {
+        const dupSkill = `${INITIAL_SKILL}\nRepeated snippet.\n\nRepeated snippet.\n`;
+        writeFileSync(skillPath, dupSkill);
+        const proposalId = 'skill-evolve-legacy-ambig-001';
+        const proposal = await new ProposalDao(adapter).insertProposal({
+            content_type: 'skill',
+            content_name: 'widget',
+            baseline_id: 1,
+            proposal_json: {
+                proposal_id: proposalId,
+                changes: [
+                    {
+                        dimension: 'clarity',
+                        location: 'body',
+                        current: 'Repeated snippet.',
+                        proposed: 'Unique replacement.',
+                        reason: 'Ambiguous legacy target.',
+                    },
+                ],
+            },
+        });
+
+        const result = await applyProposalTransaction({
+            db: adapter,
+            type: 'skill',
+            name: 'widget',
+            resolvedPath: skillPath,
+            baselineScore: 0.5,
+            proposalDbId: proposal.id,
+            proposalId,
+            changes: [
+                {
+                    dimension: 'clarity',
+                    location: 'body',
+                    current: 'Repeated snippet.',
+                    proposed: 'Unique replacement.',
+                    reason: 'Ambiguous legacy target.',
+                },
+            ],
+            proposalPath: '',
+            enforceGate: true,
+            opts: { skipDeltaGate: true },
+        });
+
+        expect(result.rejected).toBe(true);
+        expect(result.changesApplied).toBe(0);
+        expect(result.rejectionReason).toMatch(/no base_hash.*ambiguous.*rebase/i);
+        expect(readFileSync(skillPath, 'utf-8')).toBe(dupSkill);
+    });
+
+    it('reconciles pending and committed crash records and preserves external edits on divergence (R3)', async () => {
+        const proposalId = 'skill-evolve-recover-001';
+        const proposal = await new ProposalDao(adapter).insertProposal({
+            content_type: 'skill',
+            content_name: 'widget',
+            baseline_id: 1,
+            proposal_json: { proposal_id: proposalId, changes: [] },
+        });
+        const snapshotPath = `${skillPath}.version-${proposalId}`;
+        const recordPath = getCommitRecordPath(skillPath);
+        mkdirSync(dirname(recordPath), { recursive: true });
+
+        // 1. Pending state: live file still at baseline -> cleans up snapshot + record.
+        writeFileSync(snapshotPath, INITIAL_SKILL);
+        writeFileSync(
+            recordPath,
+            JSON.stringify({
+                proposal_id: proposalId,
+                proposal_db_id: proposal.id,
+                content_type: 'skill',
+                content_name: 'widget',
+                resolved_path: skillPath,
+                snapshot_path: snapshotPath,
+                base_hash: hashBytes(INITIAL_SKILL),
+                candidate_hash: hashBytes('CANDIDATE'),
+                state: 'pending',
+                created_at: new Date().toISOString(),
+                updated_at: new Date().toISOString(),
+            }),
+        );
+        const pendingRes = await reconcileEvolveCommit(adapter, skillPath);
+        expect(pendingRes.recovered).toBe(true);
+        expect(pendingRes.state).toBe('pending');
+        expect(existsSync(snapshotPath)).toBe(false);
+        expect(existsSync(recordPath)).toBe(false);
+        expect(readFileSync(skillPath, 'utf-8')).toBe(INITIAL_SKILL);
+
+        // 2. Committed state with live file matching candidate -> rolls back cleanly to snapshot.
+        const candidateText = INITIAL_SKILL.replace('Baseline body instructions.', 'Committed candidate.');
+        writeFileSync(snapshotPath, INITIAL_SKILL);
+        writeFileSync(skillPath, candidateText);
+        writeFileSync(
+            recordPath,
+            JSON.stringify({
+                proposal_id: proposalId,
+                proposal_db_id: proposal.id,
+                content_type: 'skill',
+                content_name: 'widget',
+                resolved_path: skillPath,
+                snapshot_path: snapshotPath,
+                base_hash: hashBytes(INITIAL_SKILL),
+                candidate_hash: hashBytes(candidateText),
+                state: 'committed',
+                created_at: new Date().toISOString(),
+                updated_at: new Date().toISOString(),
+            }),
+        );
+        const committedRes = await reconcileEvolveCommit(adapter, skillPath);
+        expect(committedRes.recovered).toBe(true);
+        expect(committedRes.state).toBe('committed');
+        expect(readFileSync(skillPath, 'utf-8')).toBe(INITIAL_SKILL);
+        expect(existsSync(snapshotPath)).toBe(false);
+
+        // 3. Committed state with external edit on live file -> preserves external edit & reports recoveryRequired.
+        const externalText = `${INITIAL_SKILL}\n<!-- external edit after crash -->\n`;
+        writeFileSync(snapshotPath, INITIAL_SKILL);
+        writeFileSync(skillPath, externalText);
+        writeFileSync(
+            recordPath,
+            JSON.stringify({
+                proposal_id: proposalId,
+                proposal_db_id: proposal.id,
+                content_type: 'skill',
+                content_name: 'widget',
+                resolved_path: skillPath,
+                snapshot_path: snapshotPath,
+                base_hash: hashBytes(INITIAL_SKILL),
+                candidate_hash: hashBytes(candidateText),
+                state: 'committed',
+                created_at: new Date().toISOString(),
+                updated_at: new Date().toISOString(),
+            }),
+        );
+        const divergedRes = await reconcileEvolveCommit(adapter, skillPath);
+        expect(divergedRes.recovered).toBe(false);
+        expect(divergedRes.recoveryRequired).toBe(true);
+        expect(readFileSync(skillPath, 'utf-8')).toBe(externalText);
+        expect(existsSync(snapshotPath)).toBe(true);
+    });
+
+    it('preserves external edits and reports recovery-required if DB batch fails after external write', async () => {
+        const proposalId = 'skill-evolve-batch-ext-001';
+        const baseHash = hashBytes(INITIAL_SKILL);
+        const proposal = await new ProposalDao(adapter).insertProposal({
+            content_type: 'skill',
+            content_name: 'widget',
+            baseline_id: 1,
+            proposal_json: { proposal_id: proposalId, base_hash: baseHash, changes: [] },
+        });
+        const externalAfterRename = `${INITIAL_SKILL}\n<!-- external write during DB commit -->\n`;
+        const batchSpy = spyOn(adapter, 'batch').mockImplementation(async () => {
+            writeFileSync(skillPath, externalAfterRename);
+            throw new Error('injected batch failure');
+        });
+
+        try {
+            await expect(
+                applyProposalTransaction({
+                    db: adapter,
+                    type: 'skill',
+                    name: 'widget',
+                    resolvedPath: skillPath,
+                    baselineScore: 0.5,
+                    proposalDbId: proposal.id,
+                    proposalId,
+                    baseHash,
+                    changes: [
+                        {
+                            dimension: 'clarity',
+                            location: 'body',
+                            current: 'Baseline body instructions.',
+                            proposed: 'Updated body instructions.',
+                            reason: 'Exercise recovery-required on external write.',
+                        },
+                    ],
+                    proposalPath: '',
+                    enforceGate: true,
+                    opts: { skipDeltaGate: true },
+                }),
+            ).rejects.toThrow(/Recovery required: external edit detected/);
+        } finally {
+            batchSpy.mockRestore();
+        }
+
+        expect(readFileSync(skillPath, 'utf-8')).toBe(externalAfterRename);
+        expect(existsSync(`${skillPath}.version-${proposalId}`)).toBe(true);
+    });
+
+    it('serializes concurrent applyProposalTransaction calls without clobbering in-flight commit records (P2 fix)', async () => {
+        const baseHash = hashBytes(INITIAL_SKILL);
+        const p1Id = 'skill-evolve-inflight-001';
+        const p2Id = 'skill-evolve-inflight-002';
+        const p1 = await new ProposalDao(adapter).insertProposal({
+            content_type: 'skill',
+            content_name: 'widget',
+            baseline_id: 1,
+            proposal_json: { proposal_id: p1Id, base_hash: baseHash, changes: [] },
+        });
+        const p2 = await new ProposalDao(adapter).insertProposal({
+            content_type: 'skill',
+            content_name: 'widget',
+            baseline_id: 1,
+            proposal_json: { proposal_id: p2Id, base_hash: baseHash, changes: [] },
+        });
+
+        let signalMidCommit!: () => void;
+        const midCommitReached = new Promise<void>((resolve) => {
+            signalMidCommit = resolve;
+        });
+        let releaseFirstWriter!: () => void;
+        const allowFirstWriterToFinish = new Promise<void>((resolve) => {
+            releaseFirstWriter = resolve;
+        });
+
+        try {
+            const p1Promise = applyProposalTransaction({
+                db: adapter,
+                type: 'skill',
+                name: 'widget',
+                resolvedPath: skillPath,
+                baselineScore: 0.5,
+                proposalDbId: p1.id,
+                proposalId: p1Id,
+                baseHash,
+                changes: [
+                    {
+                        dimension: 'clarity',
+                        location: 'body',
+                        current: 'Baseline body instructions.',
+                        proposed: 'In-flight winner instructions.',
+                        reason: 'First writer.',
+                    },
+                ],
+                proposalPath: '',
+                enforceGate: true,
+                opts: { skipDeltaGate: true },
+                persistSnapshotFn: async (backupPath, resolvedPath, proposalId) => {
+                    const versionPath = `${resolvedPath}.version-${proposalId}`;
+                    writeFileSync(versionPath, readFileSync(backupPath, 'utf-8'));
+                    // First writer holds withSkillMutationGuard with snapshot written before rename/DB batch.
+                    signalMidCommit();
+                    await allowFirstWriterToFinish;
+                    return versionPath;
+                },
+            });
+
+            await midCommitReached;
+
+            // Start second writer while first writer holds the guard mid-commit.
+            const p2Promise = applyProposalTransaction({
+                db: adapter,
+                type: 'skill',
+                name: 'widget',
+                resolvedPath: skillPath,
+                baselineScore: 0.5,
+                proposalDbId: p2.id,
+                proposalId: p2Id,
+                baseHash,
+                changes: [
+                    {
+                        dimension: 'clarity',
+                        location: 'body',
+                        current: 'Baseline body instructions.',
+                        proposed: 'Second writer instructions.',
+                        reason: 'Second writer.',
+                    },
+                ],
+                proposalPath: '',
+                enforceGate: true,
+                opts: { skipDeltaGate: true },
+            });
+
+            // Give p2 time to stage/evaluate and block on withSkillMutationGuard before releasing p1.
+            await new Promise((r) => setTimeout(r, 40));
+            expect(existsSync(`${skillPath}.version-${p1Id}`)).toBe(true);
+
+            releaseFirstWriter();
+            const [r1, r2] = await Promise.all([p1Promise, p2Promise]);
+
+            expect(r1.changesApplied).toBe(1);
+            expect(r1.rejected).toBeUndefined();
+            expect(r2.rejected).toBe(true);
+            expect(r2.changesApplied).toBe(0);
+            expect(r2.rejectionReason).toMatch(/Conflict: source file .* changed during verification/);
+            expect(readFileSync(skillPath, 'utf-8')).toContain('In-flight winner instructions.');
+            expect(existsSync(`${skillPath}.version-${p1Id}`)).toBe(true);
+
+            const rows = await new ProposalDao(adapter).getProposals('skill', 'widget');
+            expect(rows.find((r) => r.id === p1.id)?.status).toBe('accepted');
+            expect(rows.find((r) => r.id === p2.id)?.status).toBe('draft');
+        } finally {
+            releaseFirstWriter();
+        }
     });
 });

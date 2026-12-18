@@ -412,7 +412,10 @@ read-only MCP project-history mode (see [H23 design](design/mcp-read-only-follow
 and the project-history section below).
 `--margin` must be a finite number in `[0, 1]`; invalid `--from` dates and unsafe proposal IDs are
 rejected. A saved evaluation result carries its exact `evaluationId`, which the evolve transaction
-uses as the proposal's `verify_id`.
+uses as the proposal's `verify_id`. Proposal documents and `--propose-only --json` envelopes carry
+an optional `base_hash` (64-char SHA-256 hex digest of source bytes); drafts without `base_hash`
+are accepted only after establishing the current base and verifying all stored snippets are unique
+and present (rejecting absent or ambiguous legacy snippets with a rebase requirement).
 When `--eval-gate` is set and `skills/<name>/eval/cases.yaml` exists, the evolve accept path runs
 the empirical behavior gate after the form Δ-margin gate and before anchor/skeptic checks.
 `--prune` switches the accept path to ablation (non-inferiority) mode: the candidate must be strictly

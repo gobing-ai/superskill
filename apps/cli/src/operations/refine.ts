@@ -12,11 +12,13 @@ import {
     resolveContentPath,
     restoreFromBackup,
     type Target,
+    withSkillMutationGuard,
 } from '@gobing-ai/superskill-core';
 import { echo, echoError } from '@gobing-ai/ts-utils';
 import { openStore } from '../store/db';
 import { EvaluationDao } from '../store/evaluations';
 import { evaluate } from './evaluate';
+import { getSkillMutationGuardPath } from './evolve';
 import type { Finding } from './validate';
 import { validate } from './validate';
 
@@ -486,111 +488,115 @@ export async function refine(type: ContentType, nameOrPath: string, opts?: Refin
     // Step 6: Backup + apply fixes (auto or interactive). The apply phase runs
     // BEFORE any validation-error early-return, so structural auto-apply fixes
     // (missing required fields) are reachable — the "fix in one step" promise.
-    const backupPath = await backupFile(filePath);
-    let fixesApplied: FixRecord[] = [];
-    let fixesSkipped: FixRecord[] = [];
+    const runApplyVerify = async (): Promise<RefineResult> => {
+        const backupPath = await backupFile(filePath);
+        let fixesApplied: FixRecord[] = [];
+        let fixesSkipped: FixRecord[] = [];
 
-    try {
-        if (opts?.auto) {
-            const result = applyAutoFixes(findings, content);
-            fixesApplied = result.fixesApplied;
-            fixesSkipped = result.fixesSkipped;
-            if (fixesApplied.length > 0) {
-                await Bun.write(filePath, result.content);
+        try {
+            if (opts?.auto) {
+                const result = applyAutoFixes(findings, content);
+                fixesApplied = result.fixesApplied;
+                fixesSkipped = result.fixesSkipped;
+                if (fixesApplied.length > 0) {
+                    await Bun.write(filePath, result.content);
+                }
+            } else {
+                const result = await runInteractive(findings, content, filePath, backupPath);
+                fixesApplied = result.fixesApplied;
+                fixesSkipped = result.fixesSkipped;
             }
-        } else {
-            const result = await runInteractive(findings, content, filePath, backupPath);
-            fixesApplied = result.fixesApplied;
-            fixesSkipped = result.fixesSkipped;
+        } catch (err) {
+            if (err instanceof RefineAbortedError) {
+                return { preScore, postScore: preScore, delta: 0, fixesApplied, fixesSkipped };
+            }
+            throw err;
         }
-    } catch (err) {
-        if (err instanceof RefineAbortedError) {
-            return { preScore, postScore: preScore, delta: 0, fixesApplied, fixesSkipped };
-        }
-        throw err;
-    }
 
-    // Step 7: If the file was invalid, re-validate. Only bail when errors REMAIN
-    // after the structural fixes — never before (R1).
-    if (!validation.valid) {
-        const revalidation = await validate(type, filePath, {
-            target: resolvedTarget,
-            strict: opts?.auto === true,
-        });
-        if (!revalidation.valid) {
+        // Step 7: If the file was invalid, re-validate. Only bail when errors REMAIN
+        // after the structural fixes — never before (R1).
+        if (!validation.valid) {
+            const revalidation = await validate(type, filePath, {
+                target: resolvedTarget,
+                strict: opts?.auto === true,
+            });
+            if (!revalidation.valid) {
+                await restoreFromBackup(backupPath, filePath);
+                for (const f of revalidation.findings) {
+                    if (f.severity === 'error') echoError(`[ERROR] ${f.field}: ${f.message}`);
+                }
+                echoError('Validation errors remain after structural fixes; refine aborted.');
+                for (const f of fixesApplied) fixesSkipped.push({ ...f, applied: false });
+                fixesApplied = [];
+                return { preScore, postScore: preScore, delta: 0, fixesApplied, fixesSkipped };
+            }
+        }
+
+        // Step 8: Re-evaluate and enforce the monotonic-or-neutral guarantee.
+        let postScore: number;
+        let postReport: import('@gobing-ai/superskill-core').QualityReport | null = null;
+        try {
+            postReport = await evaluateFn(type, filePath, { target: resolvedTarget });
+            if (!postReport) throw new Error('evaluate returned null in heuristic mode');
+            postScore = postReport.aggregate;
+        } catch {
             await restoreFromBackup(backupPath, filePath);
-            for (const f of revalidation.findings) {
-                if (f.severity === 'error') echoError(`[ERROR] ${f.field}: ${f.message}`);
-            }
-            echoError('Validation errors remain after structural fixes; refine aborted.');
             for (const f of fixesApplied) fixesSkipped.push({ ...f, applied: false });
             fixesApplied = [];
+            echoError('Cannot re-evaluate after fixes.');
             return { preScore, postScore: preScore, delta: 0, fixesApplied, fixesSkipped };
         }
-    }
 
-    // Step 8: Re-evaluate and enforce the monotonic-or-neutral guarantee.
-    let postScore: number;
-    let postReport: import('@gobing-ai/superskill-core').QualityReport | null = null;
-    try {
-        postReport = await evaluateFn(type, filePath, { target: resolvedTarget });
-        if (!postReport) throw new Error('evaluate returned null in heuristic mode');
-        postScore = postReport.aggregate;
-    } catch {
-        await restoreFromBackup(backupPath, filePath);
-        for (const f of fixesApplied) fixesSkipped.push({ ...f, applied: false });
-        fixesApplied = [];
-        echoError('Cannot re-evaluate after fixes.');
-        return { preScore, postScore: preScore, delta: 0, fixesApplied, fixesSkipped };
-    }
-
-    // Monotonic guard: refine must NEVER lower the score. With schema-aware
-    // defaults (never TODO/placeholder) this branch is unreachable, but restore
-    // the backup defensively if a fix somehow regressed the score.
-    if (postScore < preScore) {
-        await restoreFromBackup(backupPath, filePath);
-        echo('Refine skipped: changes would have lowered the score; original restored.');
-        // The applied fixes were rolled back — record them honestly as skipped
-        // so the result never claims success for a change that was reverted.
-        for (const f of fixesApplied) fixesSkipped.push({ ...f, applied: false });
-        fixesApplied = [];
-        postScore = preScore;
-    }
-
-    const delta = postScore - preScore;
-
-    // Step 9: Display delta
-    if (delta === 0 && preScore === postScore) {
-        echo(`Score: ${preScore.toFixed(2)} (no change)`);
-    } else {
-        const pctStr = preScore > 0 ? `, +${((delta / preScore) * 100).toFixed(1)}%` : '';
-        echo(
-            `Score: ${preScore.toFixed(2)} → ${postScore.toFixed(2)} (${delta >= 0 ? '+' : ''}${delta.toFixed(2)}${pctStr})`,
-        );
-    }
-
-    // Step 10: Optionally save — persist the already-computed report (F5 fix)
-    if (opts?.save && postReport) {
-        try {
-            const fileHash = hashContent(filePath);
-            const adapter = await openStore();
-            const dao = new EvaluationDao(adapter);
-            await dao.insertEvaluation({
-                content_type: type,
-                content_name: resolveContentName(filePath),
-                target_agent: resolvedTarget,
-                operation: 'refine',
-                aggregate: postReport.aggregate,
-                dimensions: postReport.dimensions as Record<string, { score: number; note: string }>,
-                file_hash: fileHash,
-                scorer: 'heuristic',
-            });
-        } catch {
-            echoError('Warning: failed to save evaluation results.');
+        // Monotonic guard: refine must NEVER lower the score. With schema-aware
+        // defaults (never TODO/placeholder) this branch is unreachable, but restore
+        // the backup defensively if a fix somehow regressed the score.
+        if (postScore < preScore) {
+            await restoreFromBackup(backupPath, filePath);
+            echo('Refine skipped: changes would have lowered the score; original restored.');
+            // The applied fixes were rolled back — record them honestly as skipped
+            // so the result never claims success for a change that was reverted.
+            for (const f of fixesApplied) fixesSkipped.push({ ...f, applied: false });
+            fixesApplied = [];
+            postScore = preScore;
         }
-    }
 
-    return { preScore, postScore, delta, fixesApplied, fixesSkipped };
+        const delta = postScore - preScore;
+
+        // Step 9: Display delta
+        if (delta === 0 && preScore === postScore) {
+            echo(`Score: ${preScore.toFixed(2)} (no change)`);
+        } else {
+            const pctStr = preScore > 0 ? `, +${((delta / preScore) * 100).toFixed(1)}%` : '';
+            echo(
+                `Score: ${preScore.toFixed(2)} → ${postScore.toFixed(2)} (${delta >= 0 ? '+' : ''}${delta.toFixed(2)}${pctStr})`,
+            );
+        }
+
+        // Step 10: Optionally save — persist the already-computed report (F5 fix)
+        if (opts?.save && postReport) {
+            try {
+                const fileHash = hashContent(filePath);
+                const adapter = await openStore();
+                const dao = new EvaluationDao(adapter);
+                await dao.insertEvaluation({
+                    content_type: type,
+                    content_name: resolveContentName(filePath),
+                    target_agent: resolvedTarget,
+                    operation: 'refine',
+                    aggregate: postReport.aggregate,
+                    dimensions: postReport.dimensions as Record<string, { score: number; note: string }>,
+                    file_hash: fileHash,
+                    scorer: 'heuristic',
+                });
+            } catch {
+                echoError('Warning: failed to save evaluation results.');
+            }
+        }
+
+        return { preScore, postScore, delta, fixesApplied, fixesSkipped };
+    };
+
+    return opts?.auto ? withSkillMutationGuard(getSkillMutationGuardPath(filePath), runApplyVerify) : runApplyVerify();
 }
 
 /**

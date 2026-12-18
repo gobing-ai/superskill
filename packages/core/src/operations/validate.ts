@@ -20,6 +20,8 @@ export interface ValidateOptions {
     /** Optional disk-resolver for reference links (skill:, agent:, command:).
      *  Takes a reference content type and name; returns true when the file exists on disk. */
     referenceChecker?: (refType: ContentType, refName: string) => boolean;
+    /** Internal seam: validate staged text against the logical file's directory/layout without writing to disk. */
+    contentOverride?: string;
 }
 
 /** A single validation finding with severity, affected field, and human-readable message. */
@@ -259,18 +261,27 @@ export async function validate(
     if (stat.isDirectory()) {
         return sentinelResult(`Path is a directory, not a file: ${resolvedPath}`);
     }
-    if (stat.size === 0) {
-        return {
-            valid: false,
-            findings: [{ severity: 'error', field: 'frontmatter', message: 'File is empty; no frontmatter found' }],
-        };
-    }
-
     let content: string;
-    try {
-        content = await Bun.file(resolvedPath).text();
-    } catch {
-        return sentinelResult(`Cannot read file: ${resolvedPath}`);
+    if (opts?.contentOverride !== undefined) {
+        content = opts.contentOverride;
+        if (content.length === 0) {
+            return {
+                valid: false,
+                findings: [{ severity: 'error', field: 'frontmatter', message: 'File is empty; no frontmatter found' }],
+            };
+        }
+    } else {
+        if (stat.size === 0) {
+            return {
+                valid: false,
+                findings: [{ severity: 'error', field: 'frontmatter', message: 'File is empty; no frontmatter found' }],
+            };
+        }
+        try {
+            content = await Bun.file(resolvedPath).text();
+        } catch {
+            return sentinelResult(`Cannot read file: ${resolvedPath}`);
+        }
     }
 
     const baseDir = dirname(resolvedPath);

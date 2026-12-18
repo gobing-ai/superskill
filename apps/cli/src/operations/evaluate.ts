@@ -7,6 +7,7 @@ import {
     type DimensionScore,
     evaluate as evaluateContent,
     getDataRoot,
+    hashBytes,
     hashContent,
     loadPackagedRubric,
     loadRubric,
@@ -59,6 +60,8 @@ export interface EvaluateOptions {
      * is authored to live somewhere else — a scaffold template scored as if already at a project root.
      */
     basePath?: string;
+    /** Internal seam: score staged text against the logical file's basePath and identity without writing to disk. */
+    contentOverride?: string;
 }
 
 /** Show prior evaluation rows from the SQLite store for a given content type and name. */
@@ -146,10 +149,14 @@ export async function evaluate(
 
     // 2. Read content
     let content: string;
-    try {
-        content = await Bun.file(resolvedPath).text();
-    } catch {
-        throw Object.assign(new Error(`Cannot read file: ${resolvedPath}`), { code: 2 });
+    if (opts?.contentOverride !== undefined) {
+        content = opts.contentOverride;
+    } else {
+        try {
+            content = await Bun.file(resolvedPath).text();
+        } catch {
+            throw Object.assign(new Error(`Cannot read file: ${resolvedPath}`), { code: 2 });
+        }
     }
 
     // 3. Resolve target + link base
@@ -184,7 +191,8 @@ export async function evaluate(
                 operation: (opts.operation as 'evaluate' | 'refine' | 'evolve') ?? 'evaluate',
                 aggregate: report.aggregate,
                 dimensions: report.dimensions as Record<string, { score: number; note: string }>,
-                file_hash: hashContent(resolvedPath),
+                file_hash:
+                    opts.contentOverride !== undefined ? hashBytes(opts.contentOverride) : hashContent(resolvedPath),
                 scorer: 'heuristic',
                 ...(sourcePath !== undefined ? { source_path: sourcePath } : {}),
             });
@@ -523,7 +531,8 @@ async function ingestScores(
                 operation: (opts.operation as 'evaluate' | 'refine' | 'evolve') ?? 'evaluate',
                 aggregate: report.aggregate,
                 dimensions: report.dimensions as Record<string, { score: number; note: string }>,
-                file_hash: hashContent(resolvedPath),
+                file_hash:
+                    opts.contentOverride !== undefined ? hashBytes(opts.contentOverride) : hashContent(resolvedPath),
                 scorer: 'rubric',
                 rubric_version: rubric.version,
             });

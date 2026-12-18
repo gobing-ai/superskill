@@ -1,13 +1,13 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import {
     applyChange,
     assertSafePathSegment,
-    backupFile,
     type Change,
     type ContentType,
     getProposalsDir,
+    hashBytes,
     hashContent,
     loadEvalCases,
     loadRubric,
@@ -16,8 +16,8 @@ import {
     type RubricRef,
     resolveContentName,
     resolveContentPath,
-    restoreFromBackup,
     type Target,
+    withSkillMutationGuard,
 } from '@gobing-ai/superskill-core';
 import { echo, echoError } from '@gobing-ai/ts-utils';
 import { z } from 'zod';
@@ -408,6 +408,8 @@ function computeBaselineAnchorHash(content: string): string {
 interface GateInput {
     type: ContentType;
     resolvedPath: string;
+    /** Staged candidate content validated in memory against `resolvedPath`'s directory/layout. */
+    candidateContent: string;
     postScore: number;
     baselineScore: number;
     margin: number;
@@ -454,8 +456,10 @@ interface GateResult {
  * Evaluated in order; the first failure wins and names the gate. No I/O beyond `validate`.
  */
 async function runGate(input: GateInput): Promise<GateResult> {
-    // 1. Deterministic gate (R1): the rewritten file must validate with zero errors.
-    const validation = await validate(input.type, input.resolvedPath);
+    // 1. Deterministic gate (R1): validate staged content against the logical file's directory/layout.
+    const validation = await validate(input.type, input.resolvedPath, {
+        contentOverride: input.candidateContent,
+    });
     const errorCount = validation.findings.filter((f) => f.severity === 'error').length;
     if (errorCount > 0) {
         return {
@@ -706,6 +710,7 @@ function emitGenerationEnvelope(
     const envelope = {
         type,
         content_name: contentName,
+        base_hash: hashBytes(content),
         trends,
         baseline,
         rubric: { version: rubric.version, type: rubric.type, dimensions: rubric.dimensions },
@@ -764,6 +769,10 @@ const proposalDocumentSchema = z.object({
         })
         .optional(),
     anchor_hash: z.string().min(1).optional(),
+    base_hash: z
+        .string()
+        .regex(/^[a-f0-9]{64}$/i, 'base_hash must be a 64-char SHA-256 hex digest')
+        .optional(),
     skeptic: skepticVerdictSchema.optional(),
     changes: z.array(proposedChangeSchema).min(1),
 });
@@ -819,8 +828,10 @@ async function ingestProposal(
         });
     }
 
+    const capturedBaseHash = parsed.base_hash ?? hashContent(resolvedPath);
     const proposalJson = {
         proposal_id: proposalId,
+        base_hash: capturedBaseHash,
         changes: parsed.changes,
         ...(parsed.anchor_hash !== undefined ? { anchor_hash: parsed.anchor_hash } : {}),
         ...(parsed.skeptic !== undefined ? { skeptic: parsed.skeptic } : {}),
@@ -856,6 +867,7 @@ async function ingestProposal(
             opts,
             enforceGate: true,
             ingestedAnchorHash: parsed.anchor_hash,
+            baseHash: capturedBaseHash,
             skeptic: parsed.skeptic,
         });
     }
@@ -926,6 +938,7 @@ async function stepPropose(
     proposalPath: string;
     changes: ProposedChange[];
     proposalRecord: Proposal;
+    baseHash?: string;
 }> {
     const changes = generateChanges(report, trends, content);
     const proposalDao = new ProposalDao(db);
@@ -934,9 +947,11 @@ async function stepPropose(
     const proposalId = generateProposalId(type, name, existingProposals);
 
     const baselineId = evaluations[0]?.id ?? 0;
+    const baseHash = content !== undefined ? hashBytes(content) : undefined;
 
     const proposalJson = {
         proposal_id: proposalId,
+        ...(baseHash !== undefined ? { base_hash: baseHash } : {}),
         changes,
         trends,
         baselineScore,
@@ -969,7 +984,7 @@ async function stepPropose(
         proposalId,
     });
 
-    return { proposalId, proposalDbId: id, proposalPath, changes, proposalRecord };
+    return { proposalId, proposalDbId: id, proposalPath, changes, proposalRecord, baseHash };
 }
 
 function writeProposalFile(
@@ -1086,33 +1101,222 @@ export async function interactiveReview(
     return { accepted, rejected };
 }
 
-async function stepApply(acceptedChanges: ProposedChange[], filePath: string): Promise<number> {
-    let content: string;
+/**
+ * Derive the canonical-path cooperative guard key for a content file so all cooperating
+ * evolve/refine writers targeting the same underlying file serialize via `withSkillMutationGuard`.
+ *
+ * @param resolvedPath  Path to the content file.
+ * @returns             Lock path under the proposals directory (never inside `skills/`).
+ */
+export function getSkillMutationGuardPath(resolvedPath: string): string {
+    let canonical = resolve(resolvedPath);
     try {
-        content = await Bun.file(filePath).text();
+        canonical = realpathSync(resolvedPath);
     } catch {
-        echoError(`Cannot read file: ${filePath}`);
-        return 0;
+        // File may not exist yet in edge cases; fall back to resolved path.
+    }
+    return join(getProposalsDir(), '.locks', hashBytes(canonical));
+}
+
+/**
+ * Derive the path to the recoverable commit record for a content file.
+ *
+ * @param resolvedPath  Path to the content file.
+ * @returns             Absolute path to the commit record JSON file.
+ */
+export function getCommitRecordPath(resolvedPath: string): string {
+    let canonical = resolve(resolvedPath);
+    try {
+        canonical = realpathSync(resolvedPath);
+    } catch {
+        // Fall back to resolved path if canonicalization fails.
+    }
+    return join(getProposalsDir(), '.commits', `${hashBytes(canonical)}.json`);
+}
+
+/**
+ * Recoverable commit record persisted across atomic source replacement and DB linkage.
+ * Allows restart/reconciliation to distinguish pending, committed, and accepted states.
+ */
+export interface EvolveCommitRecord {
+    /** Proposal identifier (e.g. `skill-evolve-...`). */
+    proposal_id: string;
+    /** Database primary key of the proposal row. */
+    proposal_db_id: number;
+    /** Content type (`skill`, `agent`, `command`, `magent`, `hook`). */
+    content_type: ContentType;
+    /** Logical content name. */
+    content_name: string;
+    /** Canonical/resolved path of the target file. */
+    resolved_path: string;
+    /** Path to the `.version-<proposalId>` base snapshot. */
+    snapshot_path: string;
+    /** SHA-256 hex digest of the original baseline bytes. */
+    base_hash: string;
+    /** SHA-256 hex digest of the staged candidate bytes. */
+    candidate_hash: string;
+    /** Commit phase: `pending` (before rename), `committed` (after rename), `accepted` (DB linked). */
+    state: 'pending' | 'committed' | 'accepted';
+    /** ISO-8601 creation timestamp. */
+    created_at: string;
+    /** ISO-8601 last-update timestamp. */
+    updated_at: string;
+}
+
+/** Write `content` to `targetPath` atomically via a same-parent temporary file and `renameSync`. */
+function atomicWriteFile(targetPath: string, content: string): void {
+    mkdirSync(dirname(targetPath), { recursive: true });
+    const tmpPath = join(
+        dirname(targetPath),
+        `.${basename(targetPath)}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    );
+    try {
+        writeFileSync(tmpPath, content, 'utf-8');
+        renameSync(tmpPath, targetPath);
+    } catch (err) {
+        rmSync(tmpPath, { force: true });
+        throw err;
+    }
+}
+
+function writeCommitRecord(recordPath: string, record: EvolveCommitRecord): void {
+    atomicWriteFile(recordPath, JSON.stringify(record, null, 2));
+}
+
+function readCommitRecord(recordPath: string): EvolveCommitRecord | null {
+    if (!existsSync(recordPath)) return null;
+    try {
+        return JSON.parse(readFileSync(recordPath, 'utf-8')) as EvolveCommitRecord;
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * Reconcile an interrupted evolve commit record for `resolvedPath`.
+ * Distinguishes `pending`, `committed`, and `accepted` states, rolls back uncommitted
+ * candidates only when live bytes still match `candidate_hash`, and preserves independent
+ * external edits when the live file has diverged.
+ *
+ * @param db            Open database adapter.
+ * @param resolvedPath  Target content file path.
+ * @returns             Reconciliation outcome, including `recoveryRequired` on external divergence.
+ */
+export async function reconcileEvolveCommit(
+    db: DbAdapter,
+    resolvedPath: string,
+): Promise<{ recovered: boolean; state?: EvolveCommitRecord['state']; recoveryRequired?: boolean; message?: string }> {
+    const recordPath = getCommitRecordPath(resolvedPath);
+    const record = readCommitRecord(recordPath);
+    if (!record) return { recovered: false };
+    if (record.state === 'accepted') return { recovered: false, state: 'accepted' };
+
+    const proposalDao = new ProposalDao(db);
+    const proposals = await proposalDao.getProposals(record.content_type, record.content_name);
+    const proposal = proposals.find((p) => p.id === record.proposal_db_id);
+
+    if (record.state === 'pending') {
+        const liveHash = existsSync(resolvedPath) ? hashContent(resolvedPath) : '';
+        if (liveHash === record.candidate_hash) {
+            // Crash occurred right after atomic rename before state transitioned to 'committed'.
+            record.state = 'committed';
+        } else {
+            if (existsSync(record.snapshot_path)) {
+                rmSync(record.snapshot_path, { force: true });
+            }
+            if (proposal && proposal.status !== 'draft') {
+                await proposalDao.updateProposalStatus(proposal.id, 'draft', {
+                    applied_at: null,
+                    verify_id: null,
+                });
+            }
+            rmSync(recordPath, { force: true });
+            return {
+                recovered: true,
+                state: 'pending',
+                message: `Cleaned up pending commit record for ${record.proposal_id}; live file preserved.`,
+            };
+        }
     }
 
-    let applied = 0;
-    for (const change of acceptedChanges) {
+    // record.state === 'committed'
+    if (proposal && proposal.status === 'accepted' && proposal.verify_id !== null) {
+        writeCommitRecord(recordPath, {
+            ...record,
+            state: 'accepted',
+            updated_at: new Date().toISOString(),
+        });
+        return { recovered: true, state: 'accepted' };
+    }
+
+    const liveHash = existsSync(resolvedPath) ? hashContent(resolvedPath) : '';
+    if (liveHash === record.candidate_hash && existsSync(record.snapshot_path)) {
+        const snapshotContent = readFileSync(record.snapshot_path, 'utf-8');
+        atomicWriteFile(resolvedPath, snapshotContent);
+        rmSync(record.snapshot_path, { force: true });
+        if (proposal) {
+            await proposalDao.updateProposalStatus(proposal.id, 'draft', {
+                applied_at: null,
+                verify_id: null,
+            });
+        }
+        rmSync(recordPath, { force: true });
+        return {
+            recovered: true,
+            state: 'committed',
+            message: `Rolled back uncommitted candidate for ${record.proposal_id} to ${record.snapshot_path}.`,
+        };
+    }
+
+    return {
+        recovered: false,
+        state: 'committed',
+        recoveryRequired: true,
+        message: `Recovery required for ${record.proposal_id}: live file ${resolvedPath} diverged from committed candidate ${record.candidate_hash.slice(0, 12)}; snapshot preserved at ${record.snapshot_path}.`,
+    };
+}
+
+/**
+ * Render `changes` against `baselineContent` in memory without touching disk.
+ * Rejects empty, partly unmatched, or (for legacy drafts without `base_hash`) ambiguous snippets.
+ */
+function renderStagedChanges(
+    baselineContent: string,
+    changes: ProposedChange[],
+    isLegacy: boolean,
+    proposalId: string,
+): { ok: true; content: string; appliedCount: number } | { ok: false; reason: string } {
+    if (changes.length === 0) {
+        return { ok: false, reason: `Proposal ${proposalId} has no changes to apply.` };
+    }
+
+    let content = baselineContent;
+    let appliedCount = 0;
+
+    for (const change of changes) {
         let c: Change;
         if (change.location.startsWith('frontmatter.')) {
             const key = change.location.replace(/^frontmatter\./, '');
             let value: unknown = change.proposed;
             if (key === 'description') {
-                // Prepend the evolve suggestion to the existing description instead of replacing it.
-                // Guard against frontmatter-less magents: parseFrontmatter throws on missing/empty
-                // frontmatter, so degrade gracefully like the text branch's not-found path.
                 let existingDescription: unknown;
                 try {
                     existingDescription = parseFrontmatter(content).data?.description;
                 } catch {
-                    echoError(
-                        `Warning: cannot parse frontmatter for "${change.location}" — skipping change for ${change.dimension}`,
-                    );
-                    continue;
+                    return {
+                        ok: false,
+                        reason: isLegacy
+                            ? `Legacy proposal ${proposalId} has no base_hash and cannot parse frontmatter for "${change.location}"; rebase or regenerate the proposal against the current file.`
+                            : `Cannot parse frontmatter for "${change.location}" (${change.dimension}).`,
+                    };
+                }
+                if (isLegacy && change.current.trim().length > 0) {
+                    if (typeof existingDescription !== 'string' || !existingDescription.includes(change.current)) {
+                        return {
+                            ok: false,
+                            reason: `Legacy proposal ${proposalId} has no base_hash and frontmatter description does not match stored current text; rebase or regenerate the proposal.`,
+                        };
+                    }
                 }
                 if (existingDescription && typeof existingDescription === 'string' && existingDescription.trim()) {
                     value = `${change.proposed}\n\n${existingDescription}`;
@@ -1120,21 +1324,43 @@ async function stepApply(acceptedChanges: ProposedChange[], filePath: string): P
             }
             c = { kind: 'frontmatter', key, value };
         } else {
-            if (!content.includes(change.current)) {
-                echoError(
-                    `Warning: could not find "${change.current.slice(0, 60)}" in content — skipping change for ${change.dimension}`,
-                );
-                continue;
+            let bodyStart = 0;
+            try {
+                const { body } = parseFrontmatter(content);
+                bodyStart = content.length - body.length;
+            } catch {
+                bodyStart = 0;
+            }
+            const searchRegion = content.slice(bodyStart);
+            if (change.current.length === 0 || !searchRegion.includes(change.current)) {
+                return {
+                    ok: false,
+                    reason: isLegacy
+                        ? `Legacy proposal ${proposalId} has no base_hash and snippet "${change.current.slice(0, 60)}" was not found in the current file; rebase or regenerate the proposal.`
+                        : `Change for ${change.dimension} could not be applied: target "${change.current.slice(0, 60)}" not found in content.`,
+                };
+            }
+            if (isLegacy) {
+                const firstIdx = searchRegion.indexOf(change.current);
+                const lastIdx = searchRegion.lastIndexOf(change.current);
+                if (firstIdx !== lastIdx) {
+                    return {
+                        ok: false,
+                        reason: `Legacy proposal ${proposalId} has no base_hash and snippet "${change.current.slice(0, 60)}" matches multiple locations (ambiguous); rebase or regenerate the proposal.`,
+                    };
+                }
             }
             c = { kind: 'text', current: change.current, proposed: change.proposed };
         }
         content = applyChange(content, c);
-        applied++;
+        appliedCount++;
     }
 
-    await Bun.write(filePath, content);
+    if (appliedCount === 0 || content.trim().length === 0) {
+        return { ok: false, reason: `Proposal ${proposalId} produced an empty or unmatched candidate.` };
+    }
 
-    return applied;
+    return { ok: true, content, appliedCount };
 }
 
 /** Empirical behavior gate context (F024). Absent ⇒ gate skipped. */
@@ -1150,10 +1376,10 @@ export interface EvalGateContext {
     judgeBudget?: { maxModelCalls?: number };
 }
 
-/** Gate inputs threaded into stepVerify when an apply must pass the double-loop gate (F024). */
+/** Gate inputs threaded into staged candidate evaluation when an apply must pass the double-loop gate (F024). */
 interface GateContext {
-    /** Pre-apply backup path; the file is restored from this when a gate fails. */
-    backupPath: string;
+    /** Original baseline content frozen before staged evaluation. */
+    baselineContent: string;
     /** anchor_hash carried on the ingested proposal (optional). */
     ingestedAnchorHash?: string;
     /** Skeptic persona verdict (optional). */
@@ -1165,19 +1391,18 @@ interface GateContext {
 /**
  * Build the empirical eval-gate context shared by the three apply paths.
  * Returns undefined when the gate is disabled (`opts.evalGate` falsy).
- * Reads candidate (post-apply) and baseline (backup) file contents.
  */
-async function buildEvalGateContext(
+function buildEvalGateContext(
     name: string,
-    candidatePath: string,
-    backupPath: string,
+    candidateSkillText: string,
+    baselineSkillText: string,
     opts: EvolveOptions | undefined,
-): Promise<EvalGateContext | undefined> {
+): EvalGateContext | undefined {
     if (!opts?.evalGate) return undefined;
     return {
         name,
-        candidateSkillText: await Bun.file(candidatePath).text(),
-        baselineSkillText: readFileSync(backupPath, 'utf-8'),
+        candidateSkillText,
+        baselineSkillText,
         margin: opts.margin ?? 0.05,
         target: opts.target ?? 'claude',
         replayBackend: opts.replayBackend,
@@ -1187,29 +1412,37 @@ async function buildEvalGateContext(
     };
 }
 
-async function stepVerify(
+interface StagedEvaluationOutcome {
+    postScore: number;
+    delta: number;
+    rejected?: boolean;
+    reason?: string;
+    captured?: QualityReport;
+    empirical?: GateResult['empirical'];
+}
+
+/**
+ * Evaluate and gate a staged candidate in memory without writing the live file or persisting DB rows.
+ */
+async function evaluateStagedCandidate(
     type: ContentType,
-    name: string,
-    filePath: string,
+    resolvedPath: string,
+    stagedContent: string,
     baselineScore: number,
-    proposalDbId: number,
     opts: EvolveOptions | undefined,
     db: DbAdapter,
     gate?: GateContext,
-): Promise<{ postScore: number; delta: number; rejected?: boolean; reason?: string; backupPath?: string }> {
+): Promise<StagedEvaluationOutcome> {
     let postScore = baselineScore;
     let postReport: QualityReport | undefined;
-    // F1 (task 0127 R1): score the candidate WITHOUT persisting. The evaluations table is
-    // append-only with no rejected-attempt state, so a row written before the gates would make
-    // a rejected candidate the newest stepAnalyze baseline even though the file was restored.
-    // Order is evaluate → gate → persist → link; rejected attempts leave no evaluation history.
     let captured: QualityReport | undefined;
     try {
-        const report = await (opts?.evaluateFn ?? evaluate)(type, filePath, {
+        const report = await (opts?.evaluateFn ?? evaluate)(type, resolvedPath, {
             target: opts?.target,
             adapter: db,
             save: false,
             operation: 'evolve',
+            contentOverride: stagedContent,
         });
         if (!report) throw new Error('evaluate returned null in heuristic mode');
         postScore = report.aggregate;
@@ -1222,17 +1455,14 @@ async function stepVerify(
 
     const delta = postScore - baselineScore;
 
-    // F024: when a gate context is supplied, the proposal is accepted only if it passes ALL gates.
     if (gate) {
         const margin = opts?.margin ?? 0.05;
-        // The backup holds the pre-apply (baseline) content — recompute the baseline anchor from it.
         const baselineAnchorHash =
-            gate.ingestedAnchorHash !== undefined
-                ? computeBaselineAnchorHash(readFileSync(gate.backupPath, 'utf-8'))
-                : undefined;
+            gate.ingestedAnchorHash !== undefined ? computeBaselineAnchorHash(gate.baselineContent) : undefined;
         const gateResult = await runGate({
             type,
-            resolvedPath: filePath,
+            resolvedPath,
+            candidateContent: stagedContent,
             postScore: postReport ? postScore : baselineScore,
             baselineScore,
             margin,
@@ -1245,96 +1475,51 @@ async function stepVerify(
         });
 
         if (!gateResult.ok) {
-            // R5: restore from backup, keep the proposal 'draft' (NOT accepted), surface the reason.
-            await restoreFromBackup(gate.backupPath, filePath);
-            await new ProposalDao(db).updateProposalStatus(proposalDbId, 'draft');
-            echoError(`Gate rejected proposal — ${gateResult.reason} File restored; proposal stays draft.`);
             return { postScore: baselineScore, delta: 0, rejected: true, reason: gateResult.reason };
         }
 
-        // R4: persist empirical behavior score alongside the form evaluation.
-        if (gateResult.empirical) {
-            try {
-                await new EvaluationDao(db).insertEvaluation({
-                    content_type: type,
-                    content_name: name,
-                    target_agent: opts?.target ?? 'claude',
-                    operation: 'evolve',
-                    aggregate: gateResult.empirical.hard,
-                    dimensions: {
-                        empirical: {
-                            score: gateResult.empirical.hard,
-                            hard: gateResult.empirical.hard,
-                            holdout_n: gateResult.empirical.holdout_n,
-                            train_n: gateResult.empirical.train_n,
-                            ...(gateResult.empirical.noise_floor !== undefined
-                                ? { noise_floor: gateResult.empirical.noise_floor }
-                                : {}),
-                            ...(gateResult.empirical.rubric_delta !== undefined
-                                ? { rubric_delta: gateResult.empirical.rubric_delta }
-                                : {}),
-                            note: `Behavior gate: holdout_n=${gateResult.empirical.holdout_n}, train_n=${gateResult.empirical.train_n}${gateResult.empirical.noise_floor !== undefined ? `, noise_floor=${gateResult.empirical.noise_floor.toFixed(2)}` : ''}${gateResult.empirical.rubric_delta !== undefined ? `, rubric_delta=${gateResult.empirical.rubric_delta.toFixed(2)}` : ''}`,
-                        },
-                    },
-                });
-                echo(
-                    `Empirical behavior: holdout ${gateResult.empirical.hard.toFixed(2)} (holdout_n=${gateResult.empirical.holdout_n}, train_n=${gateResult.empirical.train_n}${gateResult.empirical.noise_floor !== undefined ? `, noise_floor=${gateResult.empirical.noise_floor.toFixed(2)}` : ''})`,
-                );
-            } catch {
-                echoError('Cannot persist empirical behavior score.');
-            }
-        }
+        return {
+            postScore,
+            delta,
+            captured,
+            ...(gateResult.empirical ? { empirical: gateResult.empirical } : {}),
+        };
     }
 
-    // All enabled gates passed (or none configured) — persist the captured form report once.
-    // Any insert/link failure throws into applyProposalTransaction, which rolls the file back and
-    // resets the proposal to draft; the append-only DAO gains no delete API for this.
-    if (!captured) {
-        throw Object.assign(new Error('Cannot persist verification: candidate evaluation was not captured.'), {
-            code: 1,
-        });
-    }
-    let verifyId: number;
+    return { postScore, delta, captured };
+}
+
+/**
+ * Persist empirical (if any) + heuristic verification evaluation rows and link the proposal as `accepted`
+ * in a single atomic `DbAdapter.batch` transaction.
+ */
+async function persistCommitBatch(
+    db: DbAdapter,
+    params: {
+        type: ContentType;
+        name: string;
+        target: Target;
+        proposalDbId: number;
+        captured: QualityReport;
+        candidateHash: string;
+        empirical?: GateResult['empirical'];
+    },
+): Promise<void> {
     try {
-        verifyId = await new EvaluationDao(db).insertEvaluation({
-            content_type: type,
-            content_name: name,
-            target_agent: opts?.target ?? 'claude',
-            operation: 'evolve',
-            aggregate: captured.aggregate,
-            dimensions: captured.dimensions as Record<string, { score: number; note: string }>,
-            file_hash: hashContent(filePath),
-            scorer: 'heuristic',
+        await new ProposalDao(db).acceptWithEvaluationsBatch({
+            content_type: params.type,
+            content_name: params.name,
+            target_agent: params.target,
+            proposal_db_id: params.proposalDbId,
+            aggregate: params.captured.aggregate,
+            dimensions: params.captured.dimensions as Record<string, { score: number; note: string }>,
+            file_hash: params.candidateHash,
+            empirical: params.empirical,
         });
     } catch (err) {
-        const detail = err instanceof Error ? ` ${err.message}` : String(err);
-        throw Object.assign(new Error(`Cannot persist verification evaluation.${detail ? ` ${detail}` : ''}`), {
-            code: 1,
-        });
+        const detail = err instanceof Error ? err.message : String(err);
+        throw Object.assign(new Error(`Cannot persist verification evaluation. ${detail}`), { code: 1 });
     }
-    const acceptedProposal = await new ProposalDao(db).updateProposalStatus(proposalDbId, 'accepted', {
-        applied_at: new Date().toISOString(),
-        verify_id: verifyId,
-    });
-    if (!acceptedProposal) {
-        throw Object.assign(
-            new Error(`Cannot link verify evaluation ${verifyId}: proposal ${proposalDbId} not found.`),
-            {
-                code: 1,
-            },
-        );
-    }
-
-    // R6: on a clean pass, keep the backup as a version snapshot for --rollback.
-    // The caller renames it to a versioned path after linking the verify evaluation.
-    const survivingBackupPath = gate?.backupPath;
-
-    const pctStr = baselineScore > 0 ? `, ${delta >= 0 ? '+' : ''}${((delta / baselineScore) * 100).toFixed(1)}%` : '';
-    echo(
-        `Score: ${baselineScore.toFixed(2)} → ${postScore.toFixed(2)} (${delta >= 0 ? '+' : ''}${delta.toFixed(2)}${pctStr})`,
-    );
-
-    return { postScore, delta, ...(survivingBackupPath ? { backupPath: survivingBackupPath } : {}) };
 }
 
 // ── Analyze / History / Rollback (G2/G3) ─────────────────────────────────────
@@ -1386,10 +1571,11 @@ function formatAnalyze(name: string, analysis: AnalyzeResult): string {
     return lines.join('\n');
 }
 
-/** Rename a transient backup to a versioned snapshot for --rollback. */
+/** Persist a baseline snapshot to `<resolvedPath>.version-<proposalId>` atomically. */
 async function persistVersionSnapshot(backupPath: string, resolvedPath: string, proposalId: string): Promise<string> {
     const versionPath = `${resolvedPath}.version-${proposalId}`;
-    await Bun.write(versionPath, Bun.file(backupPath));
+    const content = readFileSync(backupPath, 'utf-8');
+    atomicWriteFile(versionPath, content);
     rmSync(backupPath, { force: true });
     return versionPath;
 }
@@ -1441,18 +1627,26 @@ export interface ProposalTransactionInput {
     /** Ingest and stored-accept paths always enforce the deterministic/delta/persona gates. */
     enforceGate?: boolean;
     ingestedAnchorHash?: string;
+    /** Expected SHA-256 hex digest of the baseline source file (absent for legacy drafts). */
+    baseHash?: string;
     skeptic?: SkepticVerdict;
     /** Internal test seam for deterministic snapshot-persistence failures. */
     persistSnapshotFn?: typeof persistVersionSnapshot;
 }
 
 /**
- * Apply a proposal atomically from the caller's perspective.
- * Any thrown apply, persistence, verification, linkage, or snapshot failure restores
- * the original file and leaves the proposal in draft state.
+ * Apply a proposal atomically via staged evaluation and guarded commit.
+ *
+ * 1. Renders and evaluates the candidate in memory against the logical `resolvedPath` without
+ *    exposing unaccepted bytes on the live path.
+ * 2. Acquires the canonical-path cooperative guard (`withSkillMutationGuard`) at commit,
+ *    rechecks base hash and candidate identity, writes snapshot + recovery record, and
+ *    atomically replaces the live file via same-parent rename.
+ * 3. Persists verification rows + proposal linkage in one `DbAdapter.batch` transaction.
  */
 export async function applyProposalTransaction(input: ProposalTransactionInput): Promise<EvolveResult> {
     assertSafePathSegment(input.proposalId, 'proposal_id');
+
     const proposalDao = new ProposalDao(input.db);
     const proposal = (await proposalDao.getProposals(input.type, input.name)).find(
         (candidate) => candidate.id === input.proposalDbId,
@@ -1479,80 +1673,297 @@ export async function applyProposalTransaction(input: ProposalTransactionInput):
         );
     }
 
-    const backupPath = await backupFile(input.resolvedPath);
-    try {
-        const appliedCount = await stepApply(input.changes, input.resolvedPath);
-        const evalGate = await buildEvalGateContext(input.name, input.resolvedPath, backupPath, input.opts);
-        const shouldGate = Boolean(input.enforceGate || evalGate);
-        const verdict = await stepVerify(
-            input.type,
-            input.name,
-            input.resolvedPath,
-            input.baselineScore,
-            input.proposalDbId,
-            input.opts,
-            input.db,
-            shouldGate
-                ? {
-                      backupPath,
-                      ...(input.ingestedAnchorHash !== undefined
-                          ? { ingestedAnchorHash: input.ingestedAnchorHash }
-                          : {}),
-                      ...(input.skeptic !== undefined ? { skeptic: input.skeptic } : {}),
-                      ...(evalGate ? { evalGate } : {}),
-                  }
-                : undefined,
-        );
-        return await finalizeApply(
-            verdict,
-            backupPath,
-            input.resolvedPath,
-            input.proposalId,
-            input.baselineScore,
-            appliedCount,
-            input.proposalPath,
-            input.persistSnapshotFn,
-        );
-    } catch (err) {
-        const rollbackErrors: string[] = [];
-        if (existsSync(backupPath)) {
-            try {
-                await restoreFromBackup(backupPath, input.resolvedPath);
-            } catch (rollbackErr) {
-                rollbackErrors.push(
-                    `file restore failed: ${rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr)}`,
-                );
-            }
+    const baselineContent = readFileSync(input.resolvedPath, 'utf-8');
+    const liveBaseHash = hashBytes(baselineContent);
+    if (input.baseHash !== undefined && liveBaseHash !== input.baseHash) {
+        const reason = `Conflict: source file ${input.resolvedPath} drifted since proposal ${input.proposalId} was authored (expected base ${input.baseHash.slice(0, 12)}, current ${liveBaseHash.slice(0, 12)}). Concurrent edits preserved; proposal remains draft.`;
+        echoError(reason);
+        return {
+            baselineScore: input.baselineScore,
+            postScore: input.baselineScore,
+            delta: 0,
+            changesApplied: 0,
+            proposalPath: input.proposalPath,
+            rejected: true,
+            rejectionReason: reason,
+        };
+    }
+    const expectedBaseHash = input.baseHash ?? liveBaseHash;
+
+    const rendered = renderStagedChanges(
+        baselineContent,
+        input.changes,
+        input.baseHash === undefined,
+        input.proposalId,
+    );
+    if (!rendered.ok) {
+        echoError(rendered.reason);
+        return {
+            baselineScore: input.baselineScore,
+            postScore: input.baselineScore,
+            delta: 0,
+            changesApplied: 0,
+            proposalPath: input.proposalPath,
+            rejected: true,
+            rejectionReason: rendered.reason,
+        };
+    }
+
+    const stagedContent = rendered.content;
+    const candidateHash = hashBytes(stagedContent);
+    const evalGate = buildEvalGateContext(input.name, stagedContent, baselineContent, input.opts);
+    const shouldGate = Boolean(input.enforceGate || evalGate);
+
+    const verdict = await evaluateStagedCandidate(
+        input.type,
+        input.resolvedPath,
+        stagedContent,
+        input.baselineScore,
+        input.opts,
+        input.db,
+        shouldGate
+            ? {
+                  baselineContent,
+                  ...(input.ingestedAnchorHash !== undefined ? { ingestedAnchorHash: input.ingestedAnchorHash } : {}),
+                  ...(input.skeptic !== undefined ? { skeptic: input.skeptic } : {}),
+                  ...(evalGate ? { evalGate } : {}),
+              }
+            : undefined,
+    );
+
+    if (verdict.rejected) {
+        echoError(`Gate rejected proposal — ${verdict.reason} Live file untouched; proposal stays draft.`);
+        return {
+            baselineScore: input.baselineScore,
+            postScore: input.baselineScore,
+            delta: 0,
+            changesApplied: 0,
+            proposalPath: input.proposalPath,
+            rejected: true,
+            rejectionReason: verdict.reason,
+        };
+    }
+
+    if (!verdict.captured) {
+        throw Object.assign(new Error('Cannot persist verification: candidate evaluation was not captured.'), {
+            code: 1,
+        });
+    }
+    const capturedReport = verdict.captured;
+    const empirical = verdict.empirical;
+
+    return withSkillMutationGuard(getSkillMutationGuardPath(input.resolvedPath), async () => {
+        const lockReconcile = await reconcileEvolveCommit(input.db, input.resolvedPath);
+        if (lockReconcile.recoveryRequired) {
+            throw Object.assign(new Error(lockReconcile.message ?? 'Recovery required before commit.'), { code: 1 });
         }
-        if (existsSync(versionPath)) {
-            try {
-                rmSync(versionPath, { force: true });
-            } catch (rollbackErr) {
-                rollbackErrors.push(
-                    `snapshot cleanup failed: ${rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr)}`,
-                );
-            }
-        }
-        try {
-            const reset = await proposalDao.updateProposalStatus(input.proposalDbId, 'draft', {
-                applied_at: null,
-                verify_id: null,
-            });
-            if (!reset) rollbackErrors.push(`proposal ${input.proposalId} disappeared during rollback`);
-        } catch (rollbackErr) {
-            rollbackErrors.push(
-                `proposal reset failed: ${rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr)}`,
+
+        const freshProposal = (await proposalDao.getProposals(input.type, input.name)).find(
+            (candidate) => candidate.id === input.proposalDbId,
+        );
+        if (freshProposal?.status !== 'draft') {
+            throw Object.assign(
+                new Error(
+                    `Proposal ${input.proposalId} is ${freshProposal?.status ?? 'missing'}; only draft proposals can be accepted.`,
+                ),
+                { code: 1 },
             );
         }
-        if (rollbackErrors.length > 0) {
-            const original = err instanceof Error ? err.message : String(err);
-            throw Object.assign(new Error(`${original} Rollback incomplete: ${rollbackErrors.join('; ')}`), {
-                code: 1,
-                cause: err,
-            });
+        if (existsSync(versionPath)) {
+            throw Object.assign(
+                new Error(
+                    `Version snapshot already exists for draft proposal ${input.proposalId}; refusing to overwrite it.`,
+                ),
+                { code: 1 },
+            );
         }
-        throw err;
-    }
+        if (hashBytes(stagedContent) !== candidateHash) {
+            throw Object.assign(new Error(`Staged candidate identity mismatch for ${input.proposalId}.`), { code: 1 });
+        }
+
+        const currentLiveHash = hashContent(input.resolvedPath);
+        if (currentLiveHash !== expectedBaseHash) {
+            const reason = `Conflict: source file ${input.resolvedPath} changed during verification (expected base ${expectedBaseHash.slice(0, 12)}, current ${currentLiveHash.slice(0, 12)}). Concurrent edits preserved; proposal ${input.proposalId} remains draft.`;
+            echoError(reason);
+            return {
+                baselineScore: input.baselineScore,
+                postScore: input.baselineScore,
+                delta: 0,
+                changesApplied: 0,
+                proposalPath: input.proposalPath,
+                rejected: true,
+                rejectionReason: reason,
+            };
+        }
+
+        const recordPath = getCommitRecordPath(input.resolvedPath);
+        const nowIso = new Date().toISOString();
+        const commitRecord: EvolveCommitRecord = {
+            proposal_id: input.proposalId,
+            proposal_db_id: input.proposalDbId,
+            content_type: input.type,
+            content_name: input.name,
+            resolved_path: input.resolvedPath,
+            snapshot_path: versionPath,
+            base_hash: expectedBaseHash,
+            candidate_hash: candidateHash,
+            state: 'pending',
+            created_at: nowIso,
+            updated_at: nowIso,
+        };
+
+        const tempBackupPath = join(
+            dirname(input.resolvedPath),
+            `.${basename(input.resolvedPath)}.bak-tmp-${process.pid}-${Date.now()}`,
+        );
+        const tempCandidatePath = join(
+            dirname(input.resolvedPath),
+            `.${basename(input.resolvedPath)}.cand-tmp-${process.pid}-${Date.now()}`,
+        );
+
+        try {
+            if (input.persistSnapshotFn) {
+                writeFileSync(tempBackupPath, baselineContent, 'utf-8');
+                await input.persistSnapshotFn(tempBackupPath, input.resolvedPath, input.proposalId);
+            } else {
+                atomicWriteFile(versionPath, baselineContent);
+            }
+            writeCommitRecord(recordPath, commitRecord);
+            writeFileSync(tempCandidatePath, stagedContent, 'utf-8');
+
+            // Immediate pre-rename recheck against arbitrary external writers.
+            const preRenameHash = hashContent(input.resolvedPath);
+            if (preRenameHash !== expectedBaseHash) {
+                rmSync(tempCandidatePath, { force: true });
+                rmSync(versionPath, { force: true });
+                rmSync(recordPath, { force: true });
+                const reason = `Conflict: source file ${input.resolvedPath} modified immediately before commit (expected base ${expectedBaseHash.slice(0, 12)}, current ${preRenameHash.slice(0, 12)}). Concurrent edits preserved; proposal ${input.proposalId} remains draft.`;
+                echoError(reason);
+                return {
+                    baselineScore: input.baselineScore,
+                    postScore: input.baselineScore,
+                    delta: 0,
+                    changesApplied: 0,
+                    proposalPath: input.proposalPath,
+                    rejected: true,
+                    rejectionReason: reason,
+                };
+            }
+
+            renameSync(tempCandidatePath, input.resolvedPath);
+            writeCommitRecord(recordPath, {
+                ...commitRecord,
+                state: 'committed',
+                updated_at: new Date().toISOString(),
+            });
+
+            await persistCommitBatch(input.db, {
+                type: input.type,
+                name: input.name,
+                target: input.opts?.target ?? 'claude',
+                proposalDbId: input.proposalDbId,
+                captured: capturedReport,
+                candidateHash,
+                empirical,
+            });
+
+            writeCommitRecord(recordPath, {
+                ...commitRecord,
+                state: 'accepted',
+                updated_at: new Date().toISOString(),
+            });
+        } catch (err) {
+            rmSync(tempCandidatePath, { force: true });
+            const liveAfterFail = existsSync(input.resolvedPath) ? hashContent(input.resolvedPath) : '';
+            const rollbackErrors: string[] = [];
+
+            if (liveAfterFail === candidateHash) {
+                // Safe to restore baseline because no external edit overwrote our committed candidate.
+                try {
+                    atomicWriteFile(input.resolvedPath, baselineContent);
+                } catch (rollbackErr) {
+                    rollbackErrors.push(
+                        `file restore failed: ${rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr)}`,
+                    );
+                }
+                if (existsSync(versionPath)) {
+                    try {
+                        rmSync(versionPath, { force: true });
+                    } catch (rollbackErr) {
+                        rollbackErrors.push(
+                            `snapshot cleanup failed: ${rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr)}`,
+                        );
+                    }
+                }
+                rmSync(recordPath, { force: true });
+            } else if (liveAfterFail !== expectedBaseHash) {
+                // External edit occurred after atomic rename: preserve independent bytes and retain recovery evidence.
+                const original = err instanceof Error ? err.message : String(err);
+                throw Object.assign(
+                    new Error(
+                        `${original} Recovery required: external edit detected on ${input.resolvedPath}; independent bytes preserved and snapshot retained at ${versionPath}.`,
+                    ),
+                    { code: 1, cause: err },
+                );
+            } else {
+                // Failure happened before live file was replaced: clean up snapshot + pending commit record.
+                if (existsSync(versionPath)) {
+                    try {
+                        rmSync(versionPath, { force: true });
+                    } catch (rollbackErr) {
+                        rollbackErrors.push(
+                            `snapshot cleanup failed: ${rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr)}`,
+                        );
+                    }
+                }
+                rmSync(recordPath, { force: true });
+            }
+
+            try {
+                const reset = await proposalDao.updateProposalStatus(input.proposalDbId, 'draft', {
+                    applied_at: null,
+                    verify_id: null,
+                });
+                if (!reset) rollbackErrors.push(`proposal ${input.proposalId} disappeared during rollback`);
+            } catch (rollbackErr) {
+                rollbackErrors.push(
+                    `proposal reset failed: ${rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr)}`,
+                );
+            }
+
+            if (rollbackErrors.length > 0) {
+                const original = err instanceof Error ? err.message : String(err);
+                throw Object.assign(new Error(`${original} Rollback incomplete: ${rollbackErrors.join('; ')}`), {
+                    code: 1,
+                    cause: err,
+                });
+            }
+            throw err;
+        } finally {
+            rmSync(tempBackupPath, { force: true });
+        }
+
+        if (empirical) {
+            echo(
+                `Empirical behavior: holdout ${empirical.hard.toFixed(2)} (holdout_n=${empirical.holdout_n}, train_n=${empirical.train_n}${empirical.noise_floor !== undefined ? `, noise_floor=${empirical.noise_floor.toFixed(2)}` : ''})`,
+            );
+        }
+        const pctStr =
+            input.baselineScore > 0
+                ? `, ${verdict.delta >= 0 ? '+' : ''}${((verdict.delta / input.baselineScore) * 100).toFixed(1)}%`
+                : '';
+        echo(
+            `Score: ${input.baselineScore.toFixed(2)} → ${verdict.postScore.toFixed(2)} (${verdict.delta >= 0 ? '+' : ''}${verdict.delta.toFixed(2)}${pctStr})`,
+        );
+
+        return {
+            baselineScore: input.baselineScore,
+            postScore: verdict.postScore,
+            delta: verdict.delta,
+            changesApplied: rendered.appliedCount,
+            proposalPath: input.proposalPath,
+        };
+    });
 }
 
 // ── Core ─────────────────────────────────────────────────────────────────────
@@ -1704,14 +2115,17 @@ export async function evolve(type: ContentType, name: string, opts?: EvolveOptio
             echoError('--rollback requires --confirm to proceed.');
             return { baselineScore: 0, postScore: 0, delta: 0, changesApplied: 0, proposalPath: '' };
         }
-        const versionPath = `${resolvedPath}.version-${opts.rollback}`;
-        if (!existsSync(versionPath)) {
-            echoError(`Version snapshot not found: ${opts.rollback}`);
+        return withSkillMutationGuard(getSkillMutationGuardPath(resolvedPath), async () => {
+            const versionPath = `${resolvedPath}.version-${opts.rollback}`;
+            if (!existsSync(versionPath)) {
+                echoError(`Version snapshot not found: ${opts.rollback}`);
+                return { baselineScore: 0, postScore: 0, delta: 0, changesApplied: 0, proposalPath: '' };
+            }
+            const snapshotContent = readFileSync(versionPath, 'utf-8');
+            atomicWriteFile(resolvedPath, snapshotContent);
+            echo(`Rolled back ${contentName} to version ${opts.rollback}.`);
             return { baselineScore: 0, postScore: 0, delta: 0, changesApplied: 0, proposalPath: '' };
-        }
-        await Bun.write(resolvedPath, Bun.file(versionPath));
-        echo(`Rolled back ${contentName} to version ${opts.rollback}.`);
-        return { baselineScore: 0, postScore: 0, delta: 0, changesApplied: 0, proposalPath: '' };
+        });
     }
 
     // Step 1: ANALYZE
@@ -1792,12 +2206,14 @@ export async function evolve(type: ContentType, name: string, opts?: EvolveOptio
         }
         let acceptedFromStore: ProposedChange[] = [];
         let storedAnchorHash: string | undefined;
+        let storedBaseHash: string | undefined;
         let storedSkeptic: SkepticVerdict | undefined;
         try {
             const json =
                 typeof target.proposal_json === 'string' ? JSON.parse(target.proposal_json) : target.proposal_json;
             acceptedFromStore = (json?.changes as ProposedChange[]) ?? [];
             storedAnchorHash = json?.anchor_hash as string | undefined;
+            storedBaseHash = typeof json?.base_hash === 'string' ? json.base_hash : undefined;
             storedSkeptic = json?.skeptic as SkepticVerdict | undefined;
         } catch {
             acceptedFromStore = [];
@@ -1815,13 +2231,14 @@ export async function evolve(type: ContentType, name: string, opts?: EvolveOptio
             opts,
             enforceGate: true,
             ingestedAnchorHash: storedAnchorHash,
+            baseHash: storedBaseHash,
             skeptic: storedSkeptic,
         });
     }
 
     // Step 2: PROPOSE (interactive and --propose-only paths create a fresh draft).
     const proposeContent = await Bun.file(resolvedPath).text();
-    const { proposalId, proposalDbId, proposalPath, changes } = await stepPropose(
+    const { proposalId, proposalDbId, proposalPath, changes, baseHash } = await stepPropose(
         db,
         type,
         contentName,
@@ -1853,6 +2270,7 @@ export async function evolve(type: ContentType, name: string, opts?: EvolveOptio
         proposalId,
         changes: acceptedChanges,
         proposalPath,
+        baseHash,
         opts,
     });
 }

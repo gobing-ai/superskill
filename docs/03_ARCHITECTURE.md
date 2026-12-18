@@ -808,13 +808,18 @@ sequenceDiagram
     CLI-->>User: Output evolution summary & score delta
 ```
 
-All accept paths use the same proposal transaction. The transaction retains the original file and
-keeps the proposal `draft` until apply, build/form/behavior gates, persisted verification, and exact
-`verify_id` linkage all succeed. Any thrown step restores the file, removes a partial version
-snapshot, and resets the proposal to an unlinked draft (`applied_at` and `verify_id` are cleared).
-Only draft proposals may enter the transaction, so re-acceptance cannot overwrite an existing
-rollback snapshot. Ingested proposal IDs and CLI proposal IDs are validated as safe path segments,
-and ingest acceptance must name the proposal contained in the payload.
+All accept paths use the same proposal transaction. Changes are rendered and evaluated/gated in
+memory against the original logical path (preserving link/layout/eval-case resolution without
+exposing unaccepted candidate bytes on the live path). At commit, cooperating writers serialize
+under `withSkillMutationGuard` on the canonical file path, recheck `base_hash` and candidate
+identity, write the `.version-<proposalId>` snapshot and `.commits/` recovery record, atomically
+replace the live file via same-parent rename after an immediate pre-rename hash check, and persist
+verification rows + `verify_id` linkage in a single `DbAdapter.batch` transaction. Drift or gate
+rejection preserves concurrent edits and keeps the proposal `draft`; interrupted commits reconcile
+on restart and preserve independent external edits when the live file diverges from the committed
+candidate. Only draft proposals may enter the transaction, so re-acceptance cannot overwrite an
+existing rollback snapshot. Ingested proposal IDs and CLI proposal IDs are validated as safe path
+segments, and ingest acceptance must name the proposal contained in the payload.
 
 ---
 

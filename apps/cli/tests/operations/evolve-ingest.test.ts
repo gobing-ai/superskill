@@ -348,16 +348,9 @@ describe('generation seam — ingest-in (F023)', () => {
         const proposalPath = join(dir, 'proposal.json');
         writeFileSync(proposalPath, JSON.stringify(AUTHORED_PROPOSAL));
 
-        // F1 (task 0127 R1): the form row is now persisted AFTER the gates pass, so the forced
-        // failure seam moves from the injected evaluateFn (save/requireSave) to the EvaluationDao
-        // insert itself. Only the heuristic verify insert is sabotaged; any empirical insert is
-        // left working so the rollback path is the thing under test.
-        const insertSpy = spyOn(EvaluationDao.prototype, 'insertEvaluation').mockImplementation(
-            async (record: { scorer?: string }) => {
-                if (record.scorer === 'heuristic') throw new Error('store unavailable');
-                return 4242;
-            },
-        );
+        // F1 (task 0127 R1) + task 0176: verification rows and proposal linkage persist in a
+        // single atomic `DbAdapter.batch` transaction after gates and atomic file replacement.
+        const batchSpy = spyOn(adapter, 'batch').mockRejectedValueOnce(new Error('store unavailable'));
 
         try {
             await expect(
@@ -369,7 +362,7 @@ describe('generation seam — ingest-in (F023)', () => {
                 }),
             ).rejects.toThrow(/Cannot persist verification evaluation/);
         } finally {
-            insertSpy.mockRestore();
+            batchSpy.mockRestore();
         }
 
         expect(readFileSync(join(dir, 'widget.md'), 'utf-8')).toBe(original);
