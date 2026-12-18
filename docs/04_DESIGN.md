@@ -420,9 +420,10 @@ When `--eval-gate` is set and `skills/<name>/eval/cases.yaml` exists, the evolve
 the empirical behavior gate after the form Δ-margin gate and before anchor/skeptic checks.
 `--prune` switches the accept path to ablation (non-inferiority) mode: the candidate must be strictly
 smaller in bytes than the baseline, the form Δ-margin gate is skipped (form heuristics reward length),
-and the empirical gate accepts when candidate behavior ≥ baseline − tolerance (the rubric noise floor,
-or 0 for exact/rule cases). Without `--eval-gate` or without holdout cases it fails closed with
-`Prune gate failed`.
+deterministic (`exact`/`rule`) holdout pass→fail regressions veto immediately before rubric calls, and
+the empirical gate accepts when candidate behavior ≥ baseline − `non_inferiority_margin` (`0`, never
+widened by judge noise) with no confirmed rubric loss or `inconclusive` rubric evidence (stable ties
+may pass). Without `--eval-gate` or without holdout cases it fails closed with `Prune gate failed`.
 
 `magent evaluate` reports each body line that restates a mechanically enforceable rule as a
 conciseness finding `L<n> enforceable_as=<lint|type|hook>: <line>` (fenced code ignored; the
@@ -442,7 +443,7 @@ cases:
 ```
 
 For `reference_kind: rule`, `reference` is `{ checks: [{ op: contains | regex | equals | not_contains | tool_called, arg: string }] }`.
-For `reference_kind: rubric`, `reference` is `{ criterion: string, excellent?: string, poor?: string }`; the gate replays candidate and baseline outputs, judges them pairwise through `@gobing-ai/ts-ai-runner`, estimates a signed-margin noise floor from N judge replays, rejects within-noise wins, and persists `empirical.{hard,holdout_n,train_n,noise_floor,rubric_delta}` in the evaluation dimensions JSON.
+For `reference_kind: rubric`, `reference` is `{ criterion: string, excellent?: string, poor?: string }`; the gate replays candidate and baseline outputs, judges them pairwise in both `candidate-first` and `baseline-first` orders through `@gobing-ai/ts-ai-runner` (both accounted in `judgeBudget.maxModelCalls` before dispatch), estimates a signed-margin noise floor from N judge replays (`>= 2` required to characterize disagreement), classifies order flips, tie/win disagreements, and within-noise preferences as `inconclusive`, and persists `empirical.{hard,holdout_n,train_n,noise_floor,rubric_delta,non_inferiority_margin,cases}` in the evaluation dimensions JSON (and returns per-case outcomes and rejected case IDs in `EvolveResult` even when rejected).
 The gate is opt-in and skip-when-absent: without the flag or without `cases.yaml`, no replay backend
 is constructed and evolve behavior remains unchanged. If the configured model-call budget is exceeded during replay/judging, the empirical gate fails loud and restores the candidate file.
 

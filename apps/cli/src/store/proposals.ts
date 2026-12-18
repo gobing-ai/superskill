@@ -1,6 +1,6 @@
 import { type DbAdapter, type DbBatchOp, EntityDao } from '@gobing-ai/ts-db';
 import { and, eq, sql } from 'drizzle-orm';
-import type { EvaluationDimension } from './evaluations';
+import type { EmpiricalCaseOutcome, EvaluationDimension } from './evaluations';
 import { evaluations, proposals } from './schema';
 
 /** Input shape for inserting a proposal record. */
@@ -44,6 +44,8 @@ export interface AcceptWithEvaluationsBatchInput {
         train_n: number;
         noise_floor?: number;
         rubric_delta?: number;
+        non_inferiority_margin?: number;
+        cases?: EmpiricalCaseOutcome[];
     };
 }
 
@@ -127,6 +129,10 @@ export class ProposalDao extends EntityDao<typeof proposals.table, typeof propos
                     ...(input.empirical.rubric_delta !== undefined
                         ? { rubric_delta: input.empirical.rubric_delta }
                         : {}),
+                    ...(input.empirical.non_inferiority_margin !== undefined
+                        ? { non_inferiority_margin: input.empirical.non_inferiority_margin }
+                        : {}),
+                    ...(input.empirical.cases !== undefined ? { cases: input.empirical.cases } : {}),
                     note: `Behavior gate: holdout_n=${input.empirical.holdout_n}, train_n=${input.empirical.train_n}${input.empirical.noise_floor !== undefined ? `, noise_floor=${input.empirical.noise_floor.toFixed(2)}` : ''}${input.empirical.rubric_delta !== undefined ? `, rubric_delta=${input.empirical.rubric_delta.toFixed(2)}` : ''}`,
                 },
             });

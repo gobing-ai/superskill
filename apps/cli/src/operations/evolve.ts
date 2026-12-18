@@ -23,13 +23,13 @@ import { echo, echoError } from '@gobing-ai/ts-utils';
 import { z } from 'zod';
 import { resolveMcpSkillScope } from '../commands/mcp-project-scope';
 import type { DbAdapter, Evaluation, Proposal } from '../store';
-import { EvaluationDao } from '../store/evaluations';
+import { type EmpiricalCaseOutcome, EvaluationDao } from '../store/evaluations';
 import { readProjectHistory } from '../store/project-history';
 import { ProposalDao } from '../store/proposals';
 import { evaluate } from './evaluate';
 import { estimateNoiseFloor, rejectsWithinNoise } from './noise-floor';
-import { createJudgeBackend, type JudgeBackend, pairwiseJudge, signedMargin } from './pairwise-judge';
-import { createReplayBackend, type ReplayBackend, replaySplit } from './replay-runner';
+import { classifyBalancedVerdicts, createJudgeBackend, type JudgeBackend, pairwiseJudge } from './pairwise-judge';
+import { alignReplaySplitCases, createReplayBackend, type ReplayBackend, replaySplit } from './replay-runner';
 import { validate } from './validate';
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -148,6 +148,24 @@ export interface ProposedChange {
     failure_mode?: FailureMode;
 }
 
+/** Summary of an empirical behavior gate run, including per-case outcomes. */
+export interface EmpiricalGateSummary {
+    /** Aggregate candidate holdout score (`0..1`). */
+    hard: number;
+    /** Number of holdout cases evaluated. */
+    holdout_n: number;
+    /** Number of train cases in the eval suite. */
+    train_n: number;
+    /** Maximum rubric signed-margin standard deviation across rubric cases. */
+    noise_floor?: number;
+    /** Mean signed rubric margin delta (`candidate - baseline`). */
+    rubric_delta?: number;
+    /** Pre-set non-inferiority margin used for prune comparisons (never widened by noise). */
+    non_inferiority_margin?: number;
+    /** Per-case baseline and candidate outcomes with reasons. */
+    cases?: EmpiricalCaseOutcome[];
+}
+
 /** Result of an evolve() call: baseline/post scores, delta, changes applied, and proposal path. */
 export interface EvolveResult {
     baselineScore: number;
@@ -159,6 +177,8 @@ export interface EvolveResult {
     rejected?: boolean;
     /** Human-readable reason the gate rejected the proposal (names the failed gate). */
     rejectionReason?: string;
+    /** Empirical behavior gate summary and per-case outcomes when `--eval-gate` ran. */
+    empirical?: EmpiricalGateSummary;
 }
 
 /** Skeptic persona verdict carried on an ingested proposal (F024 R4). Absent ⇒ treated as ok. */
@@ -442,8 +462,8 @@ interface GateResult {
     ok: boolean;
     failedGate?: 'deterministic' | 'delta-margin' | 'prune' | 'empirical' | 'anchor' | 'skeptic';
     reason?: string;
-    /** Empirical scores persisted when the empirical gate ran and passed. */
-    empirical?: { hard: number; holdout_n: number; train_n: number; noise_floor?: number; rubric_delta?: number };
+    /** Empirical scores and per-case outcomes captured when the empirical gate ran. */
+    empirical?: EmpiricalGateSummary;
 }
 
 /**
@@ -499,13 +519,12 @@ async function runGate(input: GateInput): Promise<GateResult> {
         };
     }
 
-    let empiricalScores:
-        | { hard: number; holdout_n: number; train_n: number; noise_floor?: number; rubric_delta?: number }
-        | undefined;
+    let empiricalScores: EmpiricalGateSummary | undefined;
     if (input.evalGate) {
         const cases = loadEvalCases(input.evalGate.name, { contentPath: input.resolvedPath });
         if (cases) {
             const holdout = cases.cases.filter((c) => c.split === 'holdout');
+            const trainCases = cases.cases.filter((c) => c.split === 'train');
             const rubricCases = holdout.filter((c) => c.reference_kind === 'rubric');
             const detCases = holdout.filter((c) => c.reference_kind !== 'rubric');
             const maxModelCalls = input.evalGate.judgeBudget?.maxModelCalls ?? Number.POSITIVE_INFINITY;
@@ -522,8 +541,11 @@ async function runGate(input: GateInput): Promise<GateResult> {
                 return null;
             };
             const replayBackend = createReplayBackend(input.evalGate.target, input.evalGate.replayBackend);
+            const caseOutcomes: EmpiricalCaseOutcome[] = [];
+            const detRegressions: string[] = [];
+            const nonInferiorityMargin = 0;
 
-            // Phase 1: score deterministic cases (exact/rule)
+            // Phase 1: score deterministic cases (exact/rule) and enforce independent non-regression veto
             let detBaseScore = 0;
             let detCandScore = 0;
             let detN = 0;
@@ -537,17 +559,80 @@ async function runGate(input: GateInput): Promise<GateResult> {
                     detCases,
                     'holdout',
                 );
+                const alignedDet = alignReplaySplitCases(baseDet, candDet);
+                const detKindById = new Map(
+                    detCases.map((c) => [c.id, c.reference_kind === 'exact' ? ('exact' as const) : ('rule' as const)]),
+                );
+                for (const pair of alignedDet) {
+                    const kind = detKindById.get(pair.id) ?? 'rule';
+                    if (pair.baseline.hard === 1 && pair.candidate.hard === 0) {
+                        detRegressions.push(pair.id);
+                        caseOutcomes.push({
+                            id: pair.id,
+                            kind,
+                            baseline: pair.baseline.hard,
+                            candidate: pair.candidate.hard,
+                            outcome: 'regression',
+                            reason: 'deterministic pass->fail regression (baseline=1, candidate=0)',
+                        });
+                    } else if (pair.baseline.hard === 0 && pair.candidate.hard === 1) {
+                        caseOutcomes.push({
+                            id: pair.id,
+                            kind,
+                            baseline: pair.baseline.hard,
+                            candidate: pair.candidate.hard,
+                            outcome: 'pass',
+                            reason: 'deterministic improvement (baseline=0, candidate=1)',
+                        });
+                    } else if (pair.candidate.hard === 1) {
+                        caseOutcomes.push({
+                            id: pair.id,
+                            kind,
+                            baseline: pair.baseline.hard,
+                            candidate: pair.candidate.hard,
+                            outcome: 'pass',
+                            reason: 'deterministic pass (baseline=1, candidate=1)',
+                        });
+                    } else {
+                        caseOutcomes.push({
+                            id: pair.id,
+                            kind,
+                            baseline: pair.baseline.hard,
+                            candidate: pair.candidate.hard,
+                            outcome: 'fail',
+                            reason: 'baseline and candidate both failed (baseline=0, candidate=0)',
+                        });
+                    }
+                }
                 detBaseScore = baseDet.hard;
                 detCandScore = candDet.hard;
                 detN = detCases.length;
+
+                // Veto immediately before consuming any rubric model calls
+                if (detRegressions.length > 0) {
+                    return {
+                        ok: false,
+                        failedGate: 'empirical',
+                        reason: `Empirical gate failed: deterministic holdout regression(s) in case(s) [${detRegressions.join(', ')}] (baseline=${detBaseScore.toFixed(2)}, candidate=${detCandScore.toFixed(2)}).`,
+                        empirical: {
+                            hard: detCandScore,
+                            holdout_n: detN,
+                            train_n: trainCases.length,
+                            ...(input.prune ? { non_inferiority_margin: nonInferiorityMargin } : {}),
+                            cases: caseOutcomes,
+                        },
+                    };
+                }
             }
 
-            // Phase 2: score rubric cases with pairwise judge
+            // Phase 2: score rubric cases with balanced counter-order pairwise judge
             let rubricBaseScore = 0;
             let rubricCandScore = 0;
             let maxNoiseFloor = 0;
             let signedDeltaTotal = 0;
             let rubricN = 0;
+            const inconclusiveRubricIds: string[] = [];
+            const rubricLossIds: string[] = [];
             if (rubricCases.length > 0) {
                 const judge = createJudgeBackend(input.evalGate.target, input.evalGate.judgeBackend);
                 const judgeReplays = input.evalGate.judgeReplays ?? 3;
@@ -560,35 +645,127 @@ async function runGate(input: GateInput): Promise<GateResult> {
                         replayBackend.run(input.evalGate.baselineSkillText, prompt),
                     ]);
                     const rubricRef = rc.reference as RubricRef;
-                    const judgeBudget = consumeModelCalls(1, `pairwise rubric judge for ${rc.id}`);
+                    // Both mandatory opposite-order calls must fit in budget before dispatch
+                    const judgeBudget = consumeModelCalls(2, `balanced pairwise rubric judge for ${rc.id}`);
                     if (judgeBudget) return judgeBudget;
-                    const verdict = await pairwiseJudge(judge, rubricRef, prompt, candOutput, baseOutput, {
+                    const candFirst = await pairwiseJudge(judge, rubricRef, prompt, candOutput, baseOutput, {
+                        order: 'candidate-first',
                         seed: 0,
                         temperature: 0,
                     });
-                    const noiseBudget = consumeModelCalls(judgeReplays, `noise-floor replay for ${rc.id}`);
-                    if (noiseBudget) return noiseBudget;
-                    const noiseFloor = await estimateNoiseFloor(
-                        judge,
-                        rubricRef,
-                        prompt,
-                        candOutput,
-                        baseOutput,
-                        judgeReplays,
-                    );
-                    const delta = signedMargin(verdict);
+                    const baseFirst = await pairwiseJudge(judge, rubricRef, prompt, candOutput, baseOutput, {
+                        order: 'baseline-first',
+                        seed: 1,
+                        temperature: 0,
+                    });
+                    if (judgeReplays > 0) {
+                        const noiseBudget = consumeModelCalls(judgeReplays, `noise-floor replay for ${rc.id}`);
+                        if (noiseBudget) return noiseBudget;
+                    }
+                    const noiseFloor =
+                        judgeReplays > 0
+                            ? await estimateNoiseFloor(judge, rubricRef, prompt, candOutput, baseOutput, judgeReplays)
+                            : 0;
+                    const balanced = classifyBalancedVerdicts(candFirst, baseFirst);
                     maxNoiseFloor = Math.max(maxNoiseFloor, noiseFloor);
-                    signedDeltaTotal += delta;
-                    if (rejectsWithinNoise(delta, noiseFloor)) {
+                    signedDeltaTotal += balanced.signedDelta;
+
+                    if (judgeReplays < 2) {
+                        inconclusiveRubricIds.push(rc.id);
                         rubricCandScore += 0.5;
                         rubricBaseScore += 0.5;
-                    } else if (verdict.winner === 'candidate') {
-                        rubricCandScore += 1;
-                    } else if (verdict.winner === 'baseline') {
-                        rubricBaseScore += 1;
+                        caseOutcomes.push({
+                            id: rc.id,
+                            kind: 'rubric',
+                            baseline: 0.5,
+                            candidate: 0.5,
+                            outcome: 'inconclusive',
+                            reason: `insufficient judge samples (${judgeReplays} < 2) to characterize disagreement`,
+                        });
+                    } else if (balanced.outcome === 'inconclusive') {
+                        inconclusiveRubricIds.push(rc.id);
+                        rubricCandScore += 0.5;
+                        rubricBaseScore += 0.5;
+                        caseOutcomes.push({
+                            id: rc.id,
+                            kind: 'rubric',
+                            baseline: 0.5,
+                            candidate: 0.5,
+                            outcome: 'inconclusive',
+                            reason: `order-dependent or tie/win disagreement (candidate-first=${candFirst.winner}, baseline-first=${baseFirst.winner})`,
+                        });
+                    } else if (balanced.outcome === 'tie') {
+                        if (noiseFloor > 0) {
+                            inconclusiveRubricIds.push(rc.id);
+                            rubricCandScore += 0.5;
+                            rubricBaseScore += 0.5;
+                            caseOutcomes.push({
+                                id: rc.id,
+                                kind: 'rubric',
+                                baseline: 0.5,
+                                candidate: 0.5,
+                                outcome: 'inconclusive',
+                                reason: `noisy tie across replays (noise_floor=${noiseFloor.toFixed(2)})`,
+                            });
+                        } else {
+                            rubricCandScore += 0.5;
+                            rubricBaseScore += 0.5;
+                            caseOutcomes.push({
+                                id: rc.id,
+                                kind: 'rubric',
+                                baseline: 0.5,
+                                candidate: 0.5,
+                                outcome: 'tie',
+                                reason: 'stable tie across both orders (noise_floor=0.00)',
+                            });
+                        }
+                    } else if (balanced.outcome === 'candidate') {
+                        if (rejectsWithinNoise(balanced.signedDelta, noiseFloor)) {
+                            inconclusiveRubricIds.push(rc.id);
+                            rubricCandScore += 0.5;
+                            rubricBaseScore += 0.5;
+                            caseOutcomes.push({
+                                id: rc.id,
+                                kind: 'rubric',
+                                baseline: 0.5,
+                                candidate: 0.5,
+                                outcome: 'inconclusive',
+                                reason: `candidate preference (+${balanced.signedDelta.toFixed(2)}) within judge noise floor (${noiseFloor.toFixed(2)})`,
+                            });
+                        } else {
+                            rubricCandScore += 1;
+                            caseOutcomes.push({
+                                id: rc.id,
+                                kind: 'rubric',
+                                baseline: 0,
+                                candidate: 1,
+                                outcome: 'candidate',
+                                reason: `concordant candidate win (delta=+${balanced.signedDelta.toFixed(2)}, noise_floor=${noiseFloor.toFixed(2)})`,
+                            });
+                        }
+                    } else if (rejectsWithinNoise(balanced.signedDelta, noiseFloor)) {
+                        inconclusiveRubricIds.push(rc.id);
+                        rubricCandScore += 0.5;
+                        rubricBaseScore += 0.5;
+                        caseOutcomes.push({
+                            id: rc.id,
+                            kind: 'rubric',
+                            baseline: 0.5,
+                            candidate: 0.5,
+                            outcome: 'inconclusive',
+                            reason: `baseline preference (${balanced.signedDelta.toFixed(2)}) within judge noise floor (${noiseFloor.toFixed(2)})`,
+                        });
                     } else {
-                        rubricCandScore += 0.5;
-                        rubricBaseScore += 0.5;
+                        rubricBaseScore += 1;
+                        rubricLossIds.push(rc.id);
+                        caseOutcomes.push({
+                            id: rc.id,
+                            kind: 'rubric',
+                            baseline: 1,
+                            candidate: 0,
+                            outcome: 'baseline',
+                            reason: `confirmed baseline win (delta=${balanced.signedDelta.toFixed(2)}, noise_floor=${noiseFloor.toFixed(2)})`,
+                        });
                     }
                     rubricN++;
                 }
@@ -602,26 +779,49 @@ async function runGate(input: GateInput): Promise<GateResult> {
                 totalN > 0 ? (detCandScore * detN + (rubricCandScore / Math.max(rubricN, 1)) * rubricN) / totalN : 0;
             const rubricDelta = rubricN > 0 ? signedDeltaTotal / rubricN : undefined;
 
-            // Prune mode is non-inferiority: tolerate only judge noise (0 for deterministic cases).
-            const tolerance = rubricN > 0 ? maxNoiseFloor : 0;
-            const passes = input.prune
-                ? candHard + tolerance >= baseHard
-                : candHard > baseHard && candHard - baseHard >= input.evalGate.margin;
-            if (!passes) {
-                return {
-                    ok: false,
-                    failedGate: 'empirical',
-                    reason: `Empirical gate failed: candidate behavior ${candHard.toFixed(2)} ${input.prune ? '<' : '≤'} baseline ${baseHard.toFixed(2)} (${input.prune ? `prune, tolerance ${tolerance.toFixed(2)}` : `margin ${input.evalGate.margin.toFixed(2)}`}${rubricDelta !== undefined ? `, rubric_delta=${rubricDelta.toFixed(2)}, noise_floor=${maxNoiseFloor.toFixed(2)}` : ''}).`,
-                };
-            }
-
-            const trainCases = cases.cases.filter((c) => c.split === 'train');
             empiricalScores = {
                 hard: candHard,
                 holdout_n: totalN,
                 train_n: trainCases.length,
                 ...(rubricN > 0 ? { noise_floor: maxNoiseFloor, rubric_delta: rubricDelta ?? 0 } : {}),
+                ...(input.prune ? { non_inferiority_margin: nonInferiorityMargin } : {}),
+                cases: caseOutcomes,
             };
+
+            const rubricStatsSuffix =
+                rubricDelta !== undefined
+                    ? `, rubric_delta=${rubricDelta.toFixed(2)}, noise_floor=${maxNoiseFloor.toFixed(2)}`
+                    : '';
+
+            if (inconclusiveRubricIds.length > 0) {
+                return {
+                    ok: false,
+                    failedGate: 'empirical',
+                    reason: `Empirical gate failed: inconclusive rubric evidence for case(s) [${inconclusiveRubricIds.join(', ')}] (candidate behavior ${candHard.toFixed(2)} vs baseline ${baseHard.toFixed(2)}${rubricStatsSuffix}).`,
+                    empirical: empiricalScores,
+                };
+            }
+
+            if (input.prune && rubricLossIds.length > 0) {
+                return {
+                    ok: false,
+                    failedGate: 'empirical',
+                    reason: `Empirical gate failed: confirmed rubric loss in case(s) [${rubricLossIds.join(', ')}] (prune, non_inferiority_margin=${nonInferiorityMargin.toFixed(2)}${rubricStatsSuffix}).`,
+                    empirical: empiricalScores,
+                };
+            }
+
+            const passes = input.prune
+                ? candHard + nonInferiorityMargin >= baseHard
+                : candHard > baseHard && candHard - baseHard >= input.evalGate.margin;
+            if (!passes) {
+                return {
+                    ok: false,
+                    failedGate: 'empirical',
+                    reason: `Empirical gate failed: candidate behavior ${candHard.toFixed(2)} ${input.prune ? '<' : '≤'} baseline ${baseHard.toFixed(2)} (${input.prune ? `prune, non_inferiority_margin=${nonInferiorityMargin.toFixed(2)}` : `margin ${input.evalGate.margin.toFixed(2)}`}${rubricStatsSuffix}).`,
+                    empirical: empiricalScores,
+                };
+            }
         }
     }
 
@@ -1475,7 +1675,13 @@ async function evaluateStagedCandidate(
         });
 
         if (!gateResult.ok) {
-            return { postScore: baselineScore, delta: 0, rejected: true, reason: gateResult.reason };
+            return {
+                postScore: baselineScore,
+                delta: 0,
+                rejected: true,
+                reason: gateResult.reason,
+                ...(gateResult.empirical ? { empirical: gateResult.empirical } : {}),
+            };
         }
 
         return {
@@ -1741,6 +1947,7 @@ export async function applyProposalTransaction(input: ProposalTransactionInput):
             proposalPath: input.proposalPath,
             rejected: true,
             rejectionReason: verdict.reason,
+            ...(verdict.empirical ? { empirical: verdict.empirical } : {}),
         };
     }
 
@@ -1962,6 +2169,7 @@ export async function applyProposalTransaction(input: ProposalTransactionInput):
             delta: verdict.delta,
             changesApplied: rendered.appliedCount,
             proposalPath: input.proposalPath,
+            ...(empirical ? { empirical } : {}),
         };
     });
 }

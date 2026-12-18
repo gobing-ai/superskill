@@ -117,12 +117,34 @@ export interface ReplayCaseResult {
     output: string;
 }
 
+/** Per-case outcome retained by `replaySplit`. */
+export interface ReplaySplitCaseResult {
+    /** Evaluation case identifier. */
+    id: string;
+    /** Binary score (0.0 or 1.0). */
+    hard: number;
+    /** The raw agent output. */
+    output: string;
+}
+
 /** Result of replaying a split of eval cases. */
 export interface ReplaySplitResult {
     /** Aggregate mean score over the split. */
     hard: number;
     /** Number of cases replayed. */
     n: number;
+    /** Per-case outcomes in split order. */
+    cases: ReplaySplitCaseResult[];
+}
+
+/** Baseline and candidate outcomes aligned by evaluation case ID. */
+export interface AlignedReplayCase {
+    /** Evaluation case identifier. */
+    id: string;
+    /** Baseline outcome for this case. */
+    baseline: ReplaySplitCaseResult;
+    /** Candidate outcome for this case. */
+    candidate: ReplaySplitCaseResult;
 }
 
 /**
@@ -172,10 +194,65 @@ export async function replaySplit(
     toolsCalled?: string[],
 ): Promise<ReplaySplitResult> {
     const splitCases = cases.filter((c) => c.split === split);
-    if (splitCases.length === 0) return { hard: 0.0, n: 0 };
+    if (splitCases.length === 0) return { hard: 0.0, n: 0, cases: [] };
 
-    const results = await Promise.all(splitCases.map((c) => replayCase(backend, skill, c, toolsCalled)));
-    const scores = results.map((r) => r.hard);
+    const seen = new Set<string>();
+    for (const c of splitCases) {
+        if (seen.has(c.id)) {
+            throw new Error(`Duplicate eval case id "${c.id}" in split "${split}".`);
+        }
+        seen.add(c.id);
+    }
 
-    return { hard: aggregateHard(scores), n: splitCases.length };
+    const caseResults: ReplaySplitCaseResult[] = await Promise.all(
+        splitCases.map(async (c) => {
+            const r = await replayCase(backend, skill, c, toolsCalled);
+            return { id: c.id, hard: r.hard, output: r.output };
+        }),
+    );
+    const scores = caseResults.map((r) => r.hard);
+
+    return { hard: aggregateHard(scores), n: splitCases.length, cases: caseResults };
+}
+
+/**
+ * Align baseline and candidate split results by case ID.
+ * Rejects duplicate IDs, missing cases, or mismatched case sets.
+ *
+ * @param baseline   Replayed baseline split result.
+ * @param candidate  Replayed candidate split result.
+ * @returns          Per-case pairs aligned in baseline order.
+ */
+export function alignReplaySplitCases(baseline: ReplaySplitResult, candidate: ReplaySplitResult): AlignedReplayCase[] {
+    const baseById = new Map<string, ReplaySplitCaseResult>();
+    for (const item of baseline.cases) {
+        if (baseById.has(item.id)) {
+            throw new Error(`Duplicate baseline outcome for eval case "${item.id}".`);
+        }
+        baseById.set(item.id, item);
+    }
+
+    const candById = new Map<string, ReplaySplitCaseResult>();
+    for (const item of candidate.cases) {
+        if (candById.has(item.id)) {
+            throw new Error(`Duplicate candidate outcome for eval case "${item.id}".`);
+        }
+        candById.set(item.id, item);
+    }
+
+    if (baseById.size !== candById.size) {
+        throw new Error(
+            `Ambiguous replay split alignment: baseline has ${baseById.size} case(s), candidate has ${candById.size}.`,
+        );
+    }
+
+    const aligned: AlignedReplayCase[] = [];
+    for (const [id, baseItem] of baseById) {
+        const candItem = candById.get(id);
+        if (!candItem) {
+            throw new Error(`Missing candidate outcome for eval case "${id}".`);
+        }
+        aligned.push({ id, baseline: baseItem, candidate: candItem });
+    }
+    return aligned;
 }

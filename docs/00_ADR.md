@@ -266,6 +266,8 @@ their exit behavior.
 
 **Amendment (2026-12-09, prune mode).** Strict improvement cannot accept a deletion: form heuristics reward length (removing one sentence from a fixture costs Δ−0.30), and behavior-equal pruning never "strictly outperforms". `--prune` adds a non-inferiority mode borrowed from pstack `no-prose` ablation: accept a strictly smaller candidate whose replayed holdout behavior is ≥ baseline − tolerance (rubric noise floor; 0 for exact/rule). The Δ-margin gate is skipped in this mode, and the mode fails closed without `--eval-gate` + holdout cases, because a deletion without behavior evidence is unproven. Deterministic, anchor and skeptic gates still apply.
 
+**Amendment (2026-12-18, deterministic veto & pre-set non-inferiority margin, task 0177).** Required deterministic holdout cases (`exact`/`rule`) act as independent pass→fail vetoes in both `--prune` and normal `evolve`, rejecting before any rubric model calls and never offset by rubric scores or judge noise. Prune non-inferiority uses a pre-set margin (`0`, never widened by `noise_floor`); inconclusive rubric evidence or confirmed rubric loss rejects pruning, while stable ties may pass.
+
 ---
 
 ## ADR-019: Pairwise rubric judge for behavior gate (Phase 2, LLM-as-judge for open-ended cases)
@@ -277,6 +279,8 @@ their exit behavior.
 **Why.** Phase 1's exact-match + rule judge cannot handle open-ended skills where no exact string or rule defines "the agent behaved well." Pairwise comparison is materially more stable than differencing two absolute scores (SkillOpt's contrastive-reflect insight). The noise floor is the credibility core: without it, a noisy judge accepts random variation as improvement — strictly worse than no gate.
 
 **Detail.** See task 0069. Components: `packages/core/src/quality/eval-cases.ts` (rubric reference_kind + RubricRef), `apps/cli/src/operations/pairwise-judge.ts` (pairwise judge + `TsAiRunnerJudgeBackend` + `ScriptedJudgeBackend`), `apps/cli/src/operations/noise-floor.ts` (signed-margin noise-floor estimation + reject-within-noise), `apps/cli/src/operations/evolve.ts` (rubric integration into empirical gate, budget fail-loud, empirical persistence of noise_floor/rubric_delta). Seed/temperature are passed through the local judge seam for runners that support them; noise-floor rejection remains the required protection when the underlying runner ignores those fields.
+
+**Amendment (2026-12-18, counterbalanced pairwise order & per-case outcomes, task 0177).** Each rubric case runs both `candidate-first` and `baseline-first` ordered judge calls (both accounted in `judgeBudget.maxModelCalls` before dispatch). `deBias` and `classifyBalancedVerdicts` require concordant direction for a decisive winner: order flips, tie/win disagreements, within-noise preferences, and insufficient noise-floor samples (`< 2`) classify as `inconclusive` (not a tie) and block promotion/prune. Per-case baseline/candidate outcomes and reasons persist in `empirical.cases` and are surfaced on `EvolveResult.empirical` and `rejectionReason`.
 
 ---
 

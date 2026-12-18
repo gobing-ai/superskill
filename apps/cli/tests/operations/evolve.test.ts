@@ -19,7 +19,7 @@ import {
     reconcileEvolveCommit,
 } from '../../src/operations/evolve';
 import type { JudgeBackend, PairwiseVerdict } from '../../src/operations/pairwise-judge';
-import type { ReplayBackend } from '../../src/operations/replay-runner';
+import { MockReplayBackend, type ReplayBackend } from '../../src/operations/replay-runner';
 import type { Evaluation, Proposal } from '../../src/store';
 import { EvaluationDao } from '../../src/store/evaluations';
 import { ProposalDao } from '../../src/store/proposals';
@@ -2688,5 +2688,468 @@ cases:
         } finally {
             releaseFirstWriter();
         }
+    });
+});
+
+describe('evolve — mixed prune & balanced rubric evaluation (task 0177)', () => {
+    let dir: string;
+    let prevCwd: string;
+    let adapter: DbAdapter;
+
+    const baselineBody = 'Body content here for the widget skill with extra prose.';
+    const shorterBody = 'Body content here.';
+
+    async function makeAdapter(): Promise<DbAdapter> {
+        const a = await createDbAdapter({ driver: 'bun-sqlite', url: ':memory:' });
+        await a.exec(evaluations.createTableSql);
+        await a.exec(proposals.createTableSql);
+        return a;
+    }
+
+    async function seedHistory(a: DbAdapter, scores: number[]): Promise<void> {
+        const dao = new EvaluationDao(a);
+        for (let i = 0; i < scores.length; i++) {
+            const score = scores[i];
+            if (score === undefined) continue;
+            const id = await dao.insertEvaluation({
+                content_type: 'skill',
+                content_name: 'widget',
+                target_agent: 'claude',
+                operation: 'evaluate',
+                aggregate: score,
+                dimensions: { clarity: { score, note: 'needs work' } },
+                file_hash: 'abc',
+            });
+            await a.exec(`UPDATE evaluations SET created_at = ${Date.UTC(2026, 5, 1, 0, 0, i)} WHERE id = ${id}`);
+        }
+    }
+
+    beforeEach(async () => {
+        prevCwd = cwd();
+        dir = mkdtempSync(join(tmpdir(), 'superskill-evolve-0177-'));
+        mkdirSync(join(dir, '.superskill'), { recursive: true });
+        writeFileSync(
+            join(dir, 'widget.md'),
+            `---\nname: widget\ndescription: A widget skill that does widget things well\n---\n\n${baselineBody}`,
+        );
+        chdir(dir);
+        adapter = await makeAdapter();
+        await seedHistory(adapter, [0.9, 0.5]);
+        spyOn(process.stdout, 'write').mockImplementation(() => true);
+        spyOn(process.stderr, 'write').mockImplementation(() => true);
+    });
+
+    afterEach(() => {
+        chdir(prevCwd);
+        rmSync(dir, { recursive: true, force: true });
+    });
+
+    async function insertProposal(pid: string, current: string, proposed: string): Promise<void> {
+        await new ProposalDao(adapter).insertProposal({
+            content_type: 'skill',
+            content_name: 'widget',
+            baseline_id: 1,
+            proposal_json: {
+                proposal_id: pid,
+                changes: [{ dimension: 'body', location: 'body', current, proposed, reason: 'task 0177 test' }],
+            },
+        });
+    }
+
+    function writeCasesYaml(yaml: string): void {
+        mkdirSync(join(dir, 'skills', 'widget', 'eval'), { recursive: true });
+        writeFileSync(join(dir, 'skills', 'widget', 'eval', 'cases.yaml'), yaml);
+    }
+
+    it('--prune rejects exact+noisy-rubric counterexample (0.75 vs 0.25 det, 0.75 noise) before rubric calls (AC1/R1/R3)', async () => {
+        writeCasesYaml(`version: 1
+cases:
+  - id: exact-1
+    split: holdout
+    prompt: "Check 1"
+    reference_kind: exact
+    reference: "OK-1"
+  - id: exact-2
+    split: holdout
+    prompt: "Check 2"
+    reference_kind: exact
+    reference: "OK-2"
+  - id: exact-3
+    split: holdout
+    prompt: "Check 3"
+    reference_kind: exact
+    reference: "OK-3"
+  - id: exact-4
+    split: holdout
+    prompt: "Check 4"
+    reference_kind: exact
+    reference: "OK-4"
+  - id: rubric-1
+    split: holdout
+    prompt: "Open ended"
+    reference_kind: rubric
+    reference:
+      criterion: "Clarity"
+`);
+        const replayBackend: ReplayBackend = {
+            async run(systemPrompt: string, userPrompt: string): Promise<string> {
+                const isBaseline = systemPrompt.includes('extra prose');
+                const id = userPrompt.match(/^\[case:([^\]]+)\]/)?.[1] ?? '';
+                if (isBaseline) {
+                    // 3 of 4 pass -> 0.75
+                    return id === 'exact-4' ? 'WRONG' : `OK-${id.split('-')[1]}`;
+                }
+                // Candidate: 1 of 4 passes -> 0.25 (exact-2 and exact-3 regress 1->0)
+                return id === 'exact-1' ? 'OK-1' : 'WRONG';
+            },
+        };
+        let judgeCalls = 0;
+        const noisyJudge: JudgeBackend = {
+            async judge(): Promise<PairwiseVerdict> {
+                judgeCalls++;
+                return judgeCalls % 2 === 0
+                    ? { winner: 'candidate', margin: 0.75 }
+                    : { winner: 'baseline', margin: 0.75 };
+            },
+        };
+
+        const pid = 'skill-evolve-0177-mixed-counterexample';
+        await insertProposal(pid, baselineBody, shorterBody);
+        const before = readFileSync(join(dir, 'widget.md'), 'utf-8');
+
+        const r = await evolve('skill', 'widget', {
+            adapter,
+            acceptId: pid,
+            prune: true,
+            evalGate: true,
+            replayBackend,
+            judgeBackend: noisyJudge,
+        });
+
+        expect(r.rejected).toBe(true);
+        expect(judgeCalls).toBe(0);
+        expect(r.rejectionReason).toContain('exact-2');
+        expect(r.rejectionReason).toContain('exact-3');
+        expect(r.empirical?.cases?.find((c) => c.id === 'exact-2')?.outcome).toBe('regression');
+        expect(r.empirical?.cases?.find((c) => c.id === 'exact-4')?.outcome).toBe('fail');
+        expect(readFileSync(join(dir, 'widget.md'), 'utf-8')).toBe(before);
+    });
+
+    it('rejects deterministic pass->fail regression in normal evolve despite other wins (R1)', async () => {
+        writeCasesYaml(`version: 1
+cases:
+  - id: det-keep
+    split: holdout
+    prompt: "Must not regress"
+    reference_kind: exact
+    reference: "PASS"
+  - id: det-gain
+    split: holdout
+    prompt: "Improves"
+    reference_kind: exact
+    reference: "PASS"
+  - id: rubric-gain
+    split: holdout
+    prompt: "Style"
+    reference_kind: rubric
+    reference:
+      criterion: "Style"
+`);
+        const replayBackend: ReplayBackend = {
+            async run(systemPrompt: string, userPrompt: string): Promise<string> {
+                const isBaseline = systemPrompt.includes('extra prose');
+                if (userPrompt.includes('det-keep')) return isBaseline ? 'PASS' : 'FAIL';
+                if (userPrompt.includes('det-gain')) return isBaseline ? 'FAIL' : 'PASS';
+                return isBaseline ? 'base' : 'cand';
+            },
+        };
+        let judgeCalls = 0;
+        const candWinJudge: JudgeBackend = {
+            async judge(): Promise<PairwiseVerdict> {
+                judgeCalls++;
+                return { winner: 'candidate', margin: 0.9 };
+            },
+        };
+
+        const pid = 'skill-evolve-0177-det-veto-normal';
+        await insertProposal(pid, baselineBody, shorterBody);
+
+        const r = await evolve('skill', 'widget', {
+            adapter,
+            acceptId: pid,
+            skipDeltaGate: true,
+            evalGate: true,
+            replayBackend,
+            judgeBackend: candWinJudge,
+        });
+
+        expect(r.rejected).toBe(true);
+        expect(judgeCalls).toBe(0);
+        expect(r.rejectionReason).toContain('det-keep');
+    });
+
+    it('does not conflate baseline deterministic failure (0->0) with a newly introduced regression', async () => {
+        writeCasesYaml(`version: 1
+cases:
+  - id: det-preexisting-fail
+    split: holdout
+    prompt: "Already failing"
+    reference_kind: exact
+    reference: "PASS"
+  - id: rubric-1
+    split: holdout
+    prompt: "Open"
+    reference_kind: rubric
+    reference:
+      criterion: "Clarity"
+`);
+        const replayBackend: ReplayBackend = {
+            async run(systemPrompt: string, userPrompt: string): Promise<string> {
+                if (userPrompt.includes('det-preexisting-fail')) return 'FAIL';
+                return systemPrompt.includes('extra prose') ? 'base' : 'cand';
+            },
+        };
+        const tieJudge: JudgeBackend = {
+            async judge(): Promise<PairwiseVerdict> {
+                return { winner: 'tie', margin: 0 };
+            },
+        };
+
+        const pid = 'skill-evolve-0177-baseline-fail-prune';
+        await insertProposal(pid, baselineBody, shorterBody);
+
+        const r = await evolve('skill', 'widget', {
+            adapter,
+            acceptId: pid,
+            prune: true,
+            evalGate: true,
+            replayBackend,
+            judgeBackend: tieJudge,
+        });
+
+        expect(r.rejected).toBeUndefined();
+        expect(r.empirical?.cases).toEqual([
+            {
+                id: 'det-preexisting-fail',
+                kind: 'exact',
+                baseline: 0,
+                candidate: 0,
+                outcome: 'fail',
+                reason: 'baseline and candidate both failed (baseline=0, candidate=0)',
+            },
+            {
+                id: 'rubric-1',
+                kind: 'rubric',
+                baseline: 0.5,
+                candidate: 0.5,
+                outcome: 'tie',
+                reason: 'stable tie across both orders (noise_floor=0.00)',
+            },
+        ]);
+    });
+
+    it('--prune accepts stable tie on rubric + deterministic pass and persists per-case outcomes (R2/R3)', async () => {
+        writeCasesYaml(`version: 1
+cases:
+  - id: det-ok
+    split: holdout
+    prompt: "Exact"
+    reference_kind: exact
+    reference: "PASS"
+  - id: rubric-tie
+    split: holdout
+    prompt: "Rubric"
+    reference_kind: rubric
+    reference:
+      criterion: "Clarity"
+`);
+        const replayBackend: ReplayBackend = {
+            async run(_systemPrompt: string, userPrompt: string): Promise<string> {
+                return userPrompt.includes('det-ok') ? 'PASS' : 'Same';
+            },
+        };
+        const tieJudge: JudgeBackend = {
+            async judge(): Promise<PairwiseVerdict> {
+                return { winner: 'tie', margin: 0 };
+            },
+        };
+
+        const pid = 'skill-evolve-0177-stable-prune';
+        await insertProposal(pid, baselineBody, shorterBody);
+
+        const r = await evolve('skill', 'widget', {
+            adapter,
+            acceptId: pid,
+            prune: true,
+            evalGate: true,
+            replayBackend,
+            judgeBackend: tieJudge,
+        });
+
+        expect(r.rejected).toBeUndefined();
+        const rows = await new EvaluationDao(adapter).getEvaluations('skill', 'widget');
+        const empirical = rows.find((row) => row.dimensions.empirical)?.dimensions.empirical;
+        expect(empirical?.non_inferiority_margin).toBe(0);
+        expect(empirical?.cases?.length).toBe(2);
+        expect(empirical?.cases?.find((c) => c.id === 'rubric-tie')?.outcome).toBe('tie');
+    });
+
+    it('rejects order-reversal in rubric judging as inconclusive in both prune and evolve (R2)', async () => {
+        writeCasesYaml(`version: 1
+cases:
+  - id: rubric-flip
+    split: holdout
+    prompt: "Order sensitive"
+    reference_kind: rubric
+    reference:
+      criterion: "Clarity"
+`);
+        const replayBackend = new MockReplayBackend({ 'rubric-flip': 'Output' });
+        const orderFlipJudge: JudgeBackend = {
+            async judge(_rubric, _prompt, _cand, _base, options): Promise<PairwiseVerdict> {
+                if (options?.order === 'baseline-first') {
+                    return { winner: 'baseline', margin: 0.2 };
+                }
+                return { winner: 'candidate', margin: 0.9 };
+            },
+        };
+
+        const pidPrune = 'skill-evolve-0177-flip-prune';
+        await insertProposal(pidPrune, baselineBody, shorterBody);
+        const rPrune = await evolve('skill', 'widget', {
+            adapter,
+            acceptId: pidPrune,
+            prune: true,
+            evalGate: true,
+            replayBackend,
+            judgeBackend: orderFlipJudge,
+        });
+        expect(rPrune.rejected).toBe(true);
+        expect(rPrune.rejectionReason).toContain('inconclusive');
+        expect(rPrune.rejectionReason).toContain('rubric-flip');
+        expect(rPrune.empirical?.cases?.[0]?.outcome).toBe('inconclusive');
+
+        const pidNormal = 'skill-evolve-0177-flip-normal';
+        await insertProposal(pidNormal, baselineBody, shorterBody);
+        const rNormal = await evolve('skill', 'widget', {
+            adapter,
+            acceptId: pidNormal,
+            skipDeltaGate: true,
+            evalGate: true,
+            replayBackend,
+            judgeBackend: orderFlipJudge,
+        });
+        expect(rNormal.rejected).toBe(true);
+        expect(rNormal.rejectionReason).toContain('inconclusive');
+        expect(rNormal.rejectionReason).toContain('rubric-flip');
+    });
+
+    it('rejects as inconclusive when too few judge samples are configured to characterize disagreement (R2)', async () => {
+        writeCasesYaml(`version: 1
+cases:
+  - id: rubric-few-samples
+    split: holdout
+    prompt: "Few samples"
+    reference_kind: rubric
+    reference:
+      criterion: "Clarity"
+`);
+        const replayBackend = new MockReplayBackend({ 'rubric-few-samples': 'Output' });
+        const candJudge: JudgeBackend = {
+            async judge(): Promise<PairwiseVerdict> {
+                return { winner: 'candidate', margin: 0.9 };
+            },
+        };
+
+        const pid = 'skill-evolve-0177-few-samples';
+        await insertProposal(pid, baselineBody, shorterBody);
+        const r = await evolve('skill', 'widget', {
+            adapter,
+            acceptId: pid,
+            prune: true,
+            evalGate: true,
+            judgeReplays: 1,
+            replayBackend,
+            judgeBackend: candJudge,
+        });
+
+        expect(r.rejected).toBe(true);
+        expect(r.rejectionReason).toContain('inconclusive');
+        expect(r.empirical?.cases?.[0]?.reason).toContain('insufficient judge samples');
+    });
+
+    it('enforces budget cap for both mandatory balanced judge calls before dispatch', async () => {
+        writeCasesYaml(`version: 1
+cases:
+  - id: rubric-cap
+    split: holdout
+    prompt: "Budget cap"
+    reference_kind: rubric
+    reference:
+      criterion: "Clarity"
+`);
+        const replayBackend = new MockReplayBackend({ 'rubric-cap': 'Output' });
+        let judgeCalls = 0;
+        const judge: JudgeBackend = {
+            async judge(): Promise<PairwiseVerdict> {
+                judgeCalls++;
+                return { winner: 'candidate', margin: 0.9 };
+            },
+        };
+
+        const pid = 'skill-evolve-0177-budget-cap';
+        await insertProposal(pid, baselineBody, shorterBody);
+        // 2 replay calls + 2 mandatory balanced judge calls = 4 > maxModelCalls(3)
+        const r = await evolve('skill', 'widget', {
+            adapter,
+            acceptId: pid,
+            skipDeltaGate: true,
+            evalGate: true,
+            replayBackend,
+            judgeBackend: judge,
+            judgeBudget: { maxModelCalls: 3 },
+        });
+
+        expect(r.rejected).toBe(true);
+        expect(r.rejectionReason).toContain('budget cap hit');
+        expect(judgeCalls).toBe(0);
+    });
+
+    it('--prune rejects confirmed rubric loss even when noise floor is non-zero (R2)', async () => {
+        writeCasesYaml(`version: 1
+cases:
+  - id: rubric-loss
+    split: holdout
+    prompt: "Loss"
+    reference_kind: rubric
+    reference:
+      criterion: "Clarity"
+`);
+        const replayBackend = new MockReplayBackend({ 'rubric-loss': 'Output' });
+        let call = 0;
+        const lossJudge: JudgeBackend = {
+            async judge(): Promise<PairwiseVerdict> {
+                call++;
+                // First two calls: concordant baseline win (margin 0.8); noise replays: 0.7..0.9 (sd ~0.08 < 0.8)
+                if (call <= 2) return { winner: 'baseline', margin: 0.8 };
+                return { winner: 'baseline', margin: call % 2 === 0 ? 0.7 : 0.9 };
+            },
+        };
+
+        const pid = 'skill-evolve-0177-rubric-loss';
+        await insertProposal(pid, baselineBody, shorterBody);
+        const r = await evolve('skill', 'widget', {
+            adapter,
+            acceptId: pid,
+            prune: true,
+            evalGate: true,
+            replayBackend,
+            judgeBackend: lossJudge,
+        });
+
+        expect(r.rejected).toBe(true);
+        expect(r.rejectionReason).toContain('confirmed rubric loss');
+        expect(r.rejectionReason).toContain('rubric-loss');
+        expect(r.empirical?.cases?.[0]?.outcome).toBe('baseline');
     });
 });

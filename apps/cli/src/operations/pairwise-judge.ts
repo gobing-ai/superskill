@@ -171,15 +171,55 @@ export function signedMargin(verdict: PairwiseVerdict): number {
     return 0;
 }
 
+/** Outcome classification for a counterbalanced (candidate-first + baseline-first) judge pair. */
+export type BalancedPairOutcome = 'candidate' | 'baseline' | 'tie' | 'inconclusive';
+
+/** Result of evaluating a counterbalanced pairwise comparison. */
+export interface BalancedPairResult {
+    /** Classified outcome: concordant winner, stable tie, or inconclusive disagreement. */
+    outcome: BalancedPairOutcome;
+    /** Averaged margin for concordant winners (0 for stable ties or inconclusive). */
+    margin: number;
+    /** Signed candidate-minus-baseline margin (0 for stable ties or inconclusive). */
+    signedDelta: number;
+    /** Verdict when candidate was presented first. */
+    candidateFirst: PairwiseVerdict;
+    /** Verdict when baseline was presented first. */
+    baselineFirst: PairwiseVerdict;
+}
+
+/**
+ * Classify two opposite-order verdicts: require concordant direction for a decisive
+ * winner, treat matching ties as `'tie'`, and treat any disagreement (order flip or
+ * tie/win mismatch) as `'inconclusive'`.
+ */
+export function classifyBalancedVerdicts(
+    candidateFirst: PairwiseVerdict,
+    baselineFirst: PairwiseVerdict,
+): BalancedPairResult {
+    if (candidateFirst.winner === 'tie' && baselineFirst.winner === 'tie') {
+        return { outcome: 'tie', margin: 0, signedDelta: 0, candidateFirst, baselineFirst };
+    }
+    if (candidateFirst.winner !== baselineFirst.winner) {
+        return { outcome: 'inconclusive', margin: 0, signedDelta: 0, candidateFirst, baselineFirst };
+    }
+    const margin = (candidateFirst.margin + baselineFirst.margin) / 2;
+    const signedDelta = candidateFirst.winner === 'candidate' ? margin : -margin;
+    return {
+        outcome: candidateFirst.winner,
+        margin,
+        signedDelta,
+        candidateFirst,
+        baselineFirst,
+    };
+}
+
 /** Combine two opposite-order verdicts conservatively for direct helper tests and callers. */
 export function deBias(a: PairwiseVerdict, b: PairwiseVerdict): PairwiseVerdict {
-    if (a.winner === 'tie' || b.winner === 'tie') {
+    if (a.winner === 'tie' || b.winner === 'tie' || a.winner !== b.winner) {
         return { winner: 'tie', margin: 0 };
     }
-    const avg = (signedMargin(a) + signedMargin(b)) / 2;
-    if (avg > 0) return { winner: 'candidate', margin: avg };
-    if (avg < 0) return { winner: 'baseline', margin: Math.abs(avg) };
-    return { winner: 'tie', margin: 0 };
+    return { winner: a.winner, margin: (a.margin + b.margin) / 2 };
 }
 
 function extractCaseId(prompt: string): string {

@@ -1,15 +1,17 @@
 ---
 schema_version: 1
 name: Prevent deterministic regressions in mixed prune evaluation
-status: todo
+status: done
 template: standard
 created_at: 2026-12-17T23:34:30.187Z
-updated_at: "2026-12-17T23:45:05.093Z"
+updated_at: "2026-12-18T04:26:35.177Z"
 feature_id: G5
 priority: P2
 estimate_hours: 3
 
 dependencies: ["0176"]
+done_forced: "false"
+done_reason: unforced close
 ---
 
 ## 0177. Prevent deterministic regressions in mixed prune evaluation
@@ -26,13 +28,13 @@ Review mixed-suite probe accepted a shorter candidate with exact failure, baseli
 
 ### Requirements
 
-- [ ] R1. Keep required deterministic holdout cases as independent vetoes in prune and behavior promotion, even when aggregate improves.
-- [ ] R2. Separate subjective uncertainty from product tolerances. Counterbalance pairwise order and make conflicting or insufficient measured evidence inconclusive.
-- [ ] R3. Expose per-case baseline/candidate outcome and reasons using existing result and evaluation persistence interfaces.
+- [x] R1. Keep required deterministic holdout cases as independent vetoes in prune and behavior promotion, even when aggregate improves.
+- [x] R2. Separate subjective uncertainty from product tolerances. Counterbalance pairwise order and make conflicting or insufficient measured evidence inconclusive.
+- [x] R3. Expose per-case baseline/candidate outcome and reasons using existing result and evaluation persistence interfaces.
 
 ### Acceptance Criteria
 
-- [ ] AC1 — Deterministic holdout failures cannot be offset by rubric noise (req: R1, R2, R3)
+- [x] AC1 — Deterministic holdout failures cannot be offset by rubric noise (req: R1, R2, R3)
 
 ### Q&A
 
@@ -52,25 +54,62 @@ For each rubric case obtain both candidate-first and baseline-first verdicts usi
 
 ### Plan
 
-- [ ] Write mixed exact/rubric failure, deterministic pass→fail despite other wins, stable prune, order-reversal and budget cap test before implementation.
-- [ ] Extend replaySplit with case identity and outcomes; detect loss and stop before subjective budget consumption.
-- [ ] Use balanced existing judge replay, separate rubric uncertainty from deterministic scoring; preserve strict improvement and stable tie pruning rules. Record reason and case data.
-- [ ] Run evolve regression fixtures through actual staged proposal path and existing judge tests; synchronize docs/04_DESIGN.md and ADR-018/019 amendment as appropriate.
+- [x] Write mixed exact/rubric failure, deterministic pass→fail despite other wins, stable prune, order-reversal and budget cap test before implementation.
+- [x] Extend replaySplit with case identity and outcomes; detect loss and stop before subjective budget consumption.
+- [x] Use balanced existing judge replay, separate rubric uncertainty from deterministic scoring; preserve strict improvement and stable tie pruning rules. Record reason and case data.
+- [x] Run evolve regression fixtures through actual staged proposal path and existing judge tests; synchronize docs/04_DESIGN.md and ADR-018/019 amendment as appropriate.
 
 ### Solution
 
-<!-- Filled during implementation: file:line change map and concise rationale. -->
+Goal: Prevent deterministic holdout regressions from being masked by noisy rubric variance in `--prune` and normal `evolve`, enforce counterbalanced pairwise judging with explicit `inconclusive` classification, and expose per-case baseline/candidate outcomes and reasons (R1, R2, R3, AC1).
+Non-goals: No new CLI flags, case kinds, or judge services; no changes to strict equality or trace capability semantics (owned by 0179).
+
+Change map:
+- `apps/cli/src/operations/replay-runner.ts:121-258` — Extend `ReplaySplitResult` with per-case `ReplaySplitCaseResult[]` (`id`, `hard`, `output`), reject duplicate case IDs in `replaySplit`, and export `alignReplaySplitCases` to reject ambiguous/missing baseline-to-candidate mappings.
+- `apps/cli/src/operations/pairwise-judge.ts:174-219` — Fix `deBias` so opposite-direction or tie/win disagreements return `tie` instead of averaging signed margins, and add `classifyBalancedVerdicts` returning `'candidate' | 'baseline' | 'tie' | 'inconclusive'`.
+- `apps/cli/src/store/evaluations.ts:4-30` — Add `EmpiricalCaseOutcome` interface and optional `non_inferiority_margin` and `cases` fields on `EvaluationDimension`.
+- `apps/cli/src/store/proposals.ts:41-49,129-135` — Persist `non_inferiority_margin` and `cases` on the empirical evaluation dimension in `acceptWithEvaluationsBatch`.
+- `apps/cli/src/operations/evolve.ts:156-175,527-799,1682-1691,1945-1956,2171-2178` — Enforce deterministic pass→fail holdout vetoes before any rubric model calls, dispatch both `candidate-first` and `baseline-first` judge calls (budget-checked before dispatch), classify order flips, tie/win mismatches, within-noise preferences, and `< 2` noise samples as `inconclusive`, fix `--prune` non-inferiority margin at `0` (never widened by `noise_floor`), and surface per-case outcomes + rejected case IDs on `EvolveResult` and `rejectionReason`.
+- `apps/cli/tests/operations/replay-runner.test.ts:141-193`, `apps/cli/tests/operations/pairwise-judge.test.ts:110-158`, `apps/cli/tests/operations/evolve.test.ts:2694-3150` — Tests for `replaySplit` case identity/duplicate rejection, `alignReplaySplitCases`, `deBias` asymmetric order flip, `classifyBalancedVerdicts`, exact+noisy-rubric counterexample (0.75 vs 0.25 det, 0.75 noise), deterministic veto in normal `evolve`, baseline failure non-conflation, stable-tie prune, order-reversal inconclusive, insufficient judge samples, mandatory 2-call budget cap, and confirmed rubric loss.
+- `docs/00_ADR.md:269,283` and `docs/04_DESIGN.md:421-426,447` — Record ADR-018/019 2026-12-18 amendments and sync empirical/prune design surface.
+
+CLI probe (`probe: not-applicable (no new CLI surface added)` — verified existing surface):
+`cd /Users/robin/xprojects/superskill-runall-g5-7f2b && bun run apps/cli/src/index.ts skill evolve --help` → exit 0, displays existing `--eval-gate` and `--prune` flags unchanged.
 
 ### Testing
 
-<!-- Filled during verification: commands run, outcomes, coverage claim or N/A. -->
+**Pipeline verify results**
+
+- Verdict: PASS (from verdict artifact)
+
+| Requirement | Status | Evidence |
+|-------------|--------|----------|
+| R1 | MET | cd apps/cli && bun test --coverage --coverage-reporter=text tests/operations/evolve-ingest.test.ts tests/operations/evolve.test.ts tests/operations/pairwise-judge.test.ts tests/operations/replay-runner.test.ts tests/store/evaluations.test.ts tests/store/proposals.test.ts (PASS), cd apps/cli && bun run typecheck (PASS) |
+| R2 | MET | cd apps/cli && bun test --coverage --coverage-reporter=text tests/operations/evolve-ingest.test.ts tests/operations/evolve.test.ts tests/operations/pairwise-judge.test.ts tests/operations/replay-runner.test.ts tests/store/evaluations.test.ts tests/store/proposals.test.ts (PASS), cd apps/cli && bun run typecheck (PASS) |
+| R3 | MET | cd apps/cli && bun test --coverage --coverage-reporter=text tests/operations/evolve-ingest.test.ts tests/operations/evolve.test.ts tests/operations/pairwise-judge.test.ts tests/operations/replay-runner.test.ts tests/store/evaluations.test.ts tests/store/proposals.test.ts (PASS), cd apps/cli && bun run typecheck (PASS) |
+
+| Acceptance Criteria | Status | Evidence Type | Evidence |
+|---------------------|--------|---------------|----------|
+| AC1 | MET | command | cd apps/cli && bun test --coverage --coverage-reporter=text tests/operations/evolve-ingest.test.ts tests/operations/evolve.test.ts tests/operations/pairwise-judge.test.ts tests/operations/replay-runner.test.ts tests/store/evaluations.test.ts tests/store/proposals.test.ts (PASS), cd apps/cli && bun run typecheck (PASS), bunx biome check apps/cli/src/operations/evolve.ts apps/cli/src/operations/pairwise-judge.ts apps/cli/src/operations/replay-runner.ts apps/cli/src/store/evaluations.ts apps/cli/src/store/proposals.ts apps/cli/tests/operations/evolve.test.ts apps/cli/tests/operations/pairwise-judge.test.ts apps/cli/tests/operations/replay-runner.test.ts (PASS), bun run test-pre-check (PASS) |
+- Coverage: N/A (verdict-based; verify pipeline does not measure code coverage)
 
 ### Review
 
-<!-- Filled during review: P1-P4 findings, residual risk, and final disposition. -->
+Verdict: PASS (no P1-P4 findings).
+
+- **R1 (MET):** `apps/cli/src/operations/replay-runner.ts:121-258` retains per-case outcomes in `ReplaySplitResult.cases`, rejects duplicate case IDs in `replaySplit`, and aligns baseline/candidate outcomes via `alignReplaySplitCases`. `apps/cli/src/operations/evolve.ts:548-626` enforces deterministic (`exact`/`rule`) holdout pass→fail vetoes in both `--prune` and normal `evolve` before any rubric model calls, while preserving `0->0` baseline failures as `fail` rather than new regressions.
+- **R2 (MET):** `apps/cli/src/operations/pairwise-judge.ts:174-223` adds `classifyBalancedVerdicts` and updates `deBias` so opposite-direction or tie/win mismatches classify as `inconclusive` / `tie`. `apps/cli/src/operations/evolve.ts:546,648-816` budgets both `candidate-first` and `baseline-first` judge calls before dispatch, treats `< 2` judge samples, noisy ties, order flips, and within-noise preferences as `inconclusive`, and fixes `--prune` `non_inferiority_margin` at `0` (never widened by `noise_floor`).
+- **R3 (MET):** `apps/cli/src/store/evaluations.ts:4-32` adds `EmpiricalCaseOutcome` and optional `non_inferiority_margin`/`cases` on `EvaluationDimension`; `apps/cli/src/store/proposals.ts:41-49,121-138` persists them in `acceptWithEvaluationsBatch`; `apps/cli/src/operations/evolve.ts:151-181,1678-1684,1950,2172` exposes `EvolveResult.empirical.cases` and rejected case IDs in `rejectionReason` on both rejected and accepted paths.
+- **AC1 (MET):** Verified by `apps/cli/tests/operations/evolve.test.ts:2694-3155`, `apps/cli/tests/operations/pairwise-judge.test.ts:110-158`, `apps/cli/tests/operations/replay-runner.test.ts:141-193`, and docs sync in `docs/00_ADR.md:269-283` and `docs/04_DESIGN.md:421-447`.
+- **Gates (PASS):** `gate:format-lint:changed`, `gate:rules:pre`, `gate:typecheck:apps/cli`, and `gate:test:apps/cli` all passed per `.spur/run/8bfff8f3-f0d1-498a-a6bd-2c7bba2cc09c-review-evidence.json`.
 
 ### References
 
 <!-- Links to features, docs, ADRs, related tasks, or external references. -->
 
 ### History
+
+- 2026-12-18T04:24:50.853Z todo → wip (system)
+- 2026-12-18T04:26:34.272Z wip → testing (system)
+- 2026-12-18T04:26:35.166Z testing → done (system)
+

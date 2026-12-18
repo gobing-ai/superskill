@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import type { EvalCase } from '@gobing-ai/superskill-core';
 import type { AiRunner } from '@gobing-ai/ts-ai-runner';
 import {
+    alignReplaySplitCases,
     createReplayBackend,
     MockReplayBackend,
     replayCase,
@@ -145,6 +146,57 @@ describe('replaySplit', () => {
         });
         const result = await replaySplit(backend, 'skill text', allCases, 'holdout');
         expect(result.hard).toBe(1.0);
+        expect(result.cases).toEqual([
+            { id: 'greet-es', hard: 1.0, output: 'Hola' },
+            { id: 'color-check', hard: 1.0, output: 'red blue green' },
+        ]);
+    });
+
+    it('rejects duplicate case ids in the same split', async () => {
+        const backend = new MockReplayBackend({ 'greet-es': 'Hola' });
+        const dupCases: EvalCase[] = [
+            { ...exactCase, id: 'greet-es', split: 'holdout', reference: 'Hola' },
+            { ...exactCase, id: 'greet-es', split: 'holdout', reference: 'Hola' },
+        ];
+        await expect(replaySplit(backend, 'skill text', dupCases, 'holdout')).rejects.toThrow(
+            'Duplicate eval case id "greet-es"',
+        );
+    });
+});
+
+describe('alignReplaySplitCases', () => {
+    it('aligns baseline and candidate outcomes by case id', () => {
+        const aligned = alignReplaySplitCases(
+            {
+                hard: 1,
+                n: 2,
+                cases: [
+                    { id: 'a', hard: 1, output: 'ok' },
+                    { id: 'b', hard: 1, output: 'ok' },
+                ],
+            },
+            {
+                hard: 0.5,
+                n: 2,
+                cases: [
+                    { id: 'b', hard: 0, output: 'bad' },
+                    { id: 'a', hard: 1, output: 'ok' },
+                ],
+            },
+        );
+        expect(aligned.map((c) => ({ id: c.id, base: c.baseline.hard, cand: c.candidate.hard }))).toEqual([
+            { id: 'a', base: 1, cand: 1 },
+            { id: 'b', base: 1, cand: 0 },
+        ]);
+    });
+
+    it('rejects ambiguous or mismatched case id mappings', () => {
+        expect(() =>
+            alignReplaySplitCases(
+                { hard: 1, n: 1, cases: [{ id: 'a', hard: 1, output: 'ok' }] },
+                { hard: 1, n: 1, cases: [{ id: 'b', hard: 1, output: 'ok' }] },
+            ),
+        ).toThrow('Missing candidate outcome for eval case "a"');
     });
 });
 

@@ -1,6 +1,22 @@
 import { type DbAdapter, EntityDao } from '@gobing-ai/ts-db';
 import { evaluations } from './schema';
 
+/** Per-case empirical gate outcome recorded on evaluation dimensions. */
+export interface EmpiricalCaseOutcome {
+    /** Eval case identifier. */
+    id: string;
+    /** Reference kind (`exact`, `rule`, or `rubric`). */
+    kind: 'exact' | 'rule' | 'rubric';
+    /** Baseline outcome score (`0` or `1` for deterministic; `0`, `0.5`, or `1` for rubric). */
+    baseline: number;
+    /** Candidate outcome score (`0` or `1` for deterministic; `0`, `0.5`, or `1` for rubric). */
+    candidate: number;
+    /** Classified per-case outcome. */
+    outcome: 'pass' | 'fail' | 'regression' | 'candidate' | 'baseline' | 'tie' | 'inconclusive';
+    /** Human-readable reason for the case outcome. */
+    reason: string;
+}
+
 /** Serialized score for one evaluation dimension. */
 export interface EvaluationDimension {
     score: number;
@@ -10,6 +26,8 @@ export interface EvaluationDimension {
     train_n?: number;
     noise_floor?: number;
     rubric_delta?: number;
+    non_inferiority_margin?: number;
+    cases?: EmpiricalCaseOutcome[];
     skipped?: boolean;
 }
 

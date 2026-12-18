@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import type { RubricRef } from '@gobing-ai/superskill-core';
 import {
+    classifyBalancedVerdicts,
     createJudgeBackend,
     deBias,
     type JudgeBackend,
@@ -110,6 +111,52 @@ describe('deBias', () => {
     it('returns tie when verdicts disagree on direction', () => {
         const result = deBias({ winner: 'candidate', margin: 0.8 }, { winner: 'baseline', margin: 0.8 });
         expect(result.winner).toBe('tie');
+    });
+
+    it('returns tie on asymmetric order flip instead of averaging signed margins', () => {
+        const result = deBias({ winner: 'candidate', margin: 0.9 }, { winner: 'baseline', margin: 0.2 });
+        expect(result.winner).toBe('tie');
+        expect(result.margin).toBe(0);
+    });
+});
+
+describe('classifyBalancedVerdicts', () => {
+    it('classifies concordant candidate and baseline winners', () => {
+        const candWin = classifyBalancedVerdicts(
+            { winner: 'candidate', margin: 0.8 },
+            { winner: 'candidate', margin: 0.6 },
+        );
+        expect(candWin.outcome).toBe('candidate');
+        expect(candWin.margin).toBeCloseTo(0.7, 10);
+        expect(candWin.signedDelta).toBeCloseTo(0.7, 10);
+
+        const baseWin = classifyBalancedVerdicts(
+            { winner: 'baseline', margin: 0.8 },
+            { winner: 'baseline', margin: 0.4 },
+        );
+        expect(baseWin.outcome).toBe('baseline');
+        expect(baseWin.margin).toBeCloseTo(0.6, 10);
+        expect(baseWin.signedDelta).toBeCloseTo(-0.6, 10);
+    });
+
+    it('classifies stable tie as tie', () => {
+        const res = classifyBalancedVerdicts({ winner: 'tie', margin: 0 }, { winner: 'tie', margin: 0 });
+        expect(res.outcome).toBe('tie');
+        expect(res.margin).toBe(0);
+        expect(res.signedDelta).toBe(0);
+    });
+
+    it('classifies order flips and tie/win disagreements as inconclusive', () => {
+        const flip = classifyBalancedVerdicts(
+            { winner: 'candidate', margin: 0.9 },
+            { winner: 'baseline', margin: 0.2 },
+        );
+        expect(flip.outcome).toBe('inconclusive');
+        expect(flip.margin).toBe(0);
+
+        const tieWin = classifyBalancedVerdicts({ winner: 'candidate', margin: 0.8 }, { winner: 'tie', margin: 0 });
+        expect(tieWin.outcome).toBe('inconclusive');
+        expect(tieWin.margin).toBe(0);
     });
 });
 
