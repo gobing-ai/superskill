@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
 import {
     existsSync,
     lstatSync,
@@ -54,9 +54,11 @@ function readPackages(): unknown[] {
 
 beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), 'hook-run-plugin-pi-pkg-'));
+    spyOn(process.stdout, 'write').mockImplementation(() => true);
 });
 
 afterEach(() => {
+    mock.restore();
     rmSync(root, { recursive: true, force: true });
 });
 
@@ -179,7 +181,6 @@ describe('reconcileOwnedPiPackage', () => {
             return true;
         });
         reconcileOwnedPiPackage(root, 'demo', [], { dryRun: false, verbose: true });
-        spy.mockRestore();
         expect(existsSync(join(dir, 'guard-extension.ts'))).toBe(true);
         expect(lstatSync(join(dir, 'guard-extension.ts')).isDirectory()).toBe(true);
         expect(readFileSync(settings, 'utf-8')).toBe('{ this is not json');
@@ -195,6 +196,7 @@ describe('reconcileOwnedPiPackage', () => {
         const link = join(root, '.pi', 'agent', 'plugins', 'linked');
         symlinkSync(real, link);
         reconcileOwnedPiPackage(root, 'linked', [], { dryRun: false, verbose: false });
+        spy.mockRestore();
         expect(existsSync(join(real, 'keep.ts'))).toBe(true);
         expect(existsSync(join(real, 'package.json'))).toBe(true);
     });

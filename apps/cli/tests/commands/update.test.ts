@@ -2618,6 +2618,7 @@ describe('executeInstall + executeUpdate integrity and profile replay (G5 / task
                 '---\nname: extra\ndescription: extra skill\n---\n# extra v1\n',
             );
             writeMarket(marketRoot, 'demo', '2.1.0');
+            spyOn(process.stdout, 'write').mockImplementation(() => true);
             await installNs.executeInstall('demo', ['codex'], {
                 marketplacePath: market,
                 prune: true,

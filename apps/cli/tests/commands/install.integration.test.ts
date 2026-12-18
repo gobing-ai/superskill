@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
 import {
     copyFileSync,
     existsSync,
@@ -51,6 +51,7 @@ describe('executeInstall', () => {
     });
 
     afterEach(() => {
+        mock.restore();
         if (tmpDir) rmSync(tmpDir, { recursive: true, force: true });
     });
 
@@ -1838,6 +1839,7 @@ describe('executeInstall', () => {
             const origHomeDir = getEnvVar('HOME_DIR');
             setEnvVar('HOME_DIR', claudeHome);
             try {
+                spyOn(process.stdout, 'write').mockImplementation(() => true);
                 let capturedPlugin = '';
                 let capturedMarketplace = '';
                 await executeInstall(
