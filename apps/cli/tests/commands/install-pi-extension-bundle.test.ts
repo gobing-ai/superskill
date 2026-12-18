@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import type { RulesyncOptions, Target } from '@gobing-ai/superskill-core';
 import { executeInstall } from '../../src/commands/install';
 
@@ -51,6 +51,29 @@ describe('executeInstall — pi extension bundling', () => {
         rmSync(tmpHome, { recursive: true, force: true });
         rmSync(tmpPlugin, { recursive: true, force: true });
     });
+
+    it('refuses a declared Pi extension outside the plugin root before emitting files', async () => {
+        const external = join(tmpHome, 'outside.ts');
+        writeFileSync(external, 'export default function () {}');
+        writeFileSync(
+            join(tmpPlugin, 'plugin.json'),
+            JSON.stringify({
+                name: 'demo',
+                version: '0.0.1',
+                extensions: { pi: [relative(tmpPlugin, external)] },
+            }),
+        );
+        await expect(
+            executeInstall('demo', ['pi'], {
+                pluginPath: tmpPlugin,
+                outputRoot: tmpHome,
+                global: false,
+                dryRun: false,
+                verbose: false,
+            }),
+        ).rejects.toThrow(/outside.*root/i);
+        expect(existsSync(join(tmpHome, '.pi', 'agent', 'plugins', 'demo', 'outside.ts'))).toBe(false);
+    }, 20_000);
 
     it('bundles the pi extension so the relative-import sibling is inlined (no dangling import)', async () => {
         const mockRunRulesync = async (

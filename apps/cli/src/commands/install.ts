@@ -118,6 +118,7 @@ import {
     nativeFileMapsEqual,
     type PreservedPathRecord,
     planInstallMutations,
+    readDeclaredPiExtensions,
     selectStagedMagents,
     snapshotObservableNativeFiles,
     withInstallMutationGuards,
@@ -1633,31 +1634,7 @@ export async function executeInstall(
                 }
 
                 if (target === 'pi') {
-                    const pluginManifestPath = join(pluginRoot, 'plugin.json');
-                    let piExtensions: string[] | undefined;
-                    if (existsSync(pluginManifestPath)) {
-                        try {
-                            const manifest = JSON.parse(readFileSync(pluginManifestPath, 'utf-8')) as Record<
-                                string,
-                                unknown
-                            >;
-                            const platformExtensions = manifest.extensions as Record<string, unknown> | undefined;
-                            if (platformExtensions?.pi && Array.isArray(platformExtensions.pi)) {
-                                piExtensions = platformExtensions.pi as string[];
-                            }
-                        } catch {
-                            // Unparseable plugin.json — ignore, fall through to emitPiNativeHooks
-                        }
-                    }
-
-                    const declared = (piExtensions ?? []).filter((ext): ext is string => typeof ext === 'string');
-                    const provided = declared.filter((ext) => {
-                        try {
-                            return lstatSync(join(pluginRoot, ext)).isFile();
-                        } catch {
-                            return false;
-                        }
-                    });
+                    const provided = readDeclaredPiExtensions(pluginRoot);
                     const desiredBasenames = provided.map((ext) => basename(ext));
 
                     if (provided.length > 0) {

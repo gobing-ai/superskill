@@ -48,6 +48,7 @@ import { applyHookTargetPolicy, emitHermesHooks, readCanonicalHooks, writeHooksF
 import {
     canonicalRoot,
     type PreservedPathRecord,
+    readDeclaredPiExtensions,
     resolveRootKindForDir,
     selectStagedMagents,
 } from './install-transaction';
@@ -173,27 +174,6 @@ function listRelativeRegularFiles(baseDir: string, currentDir: string, acc: stri
         if (st.isSymbolicLink()) continue;
         if (st.isDirectory()) listRelativeRegularFiles(baseDir, full, acc);
         else if (st.isFile()) acc.push(relative(baseDir, full).split(sep).join('/'));
-    }
-}
-
-function readDeclaredPiExtensions(pluginRoot: string): string[] {
-    const manifestPath = join(pluginRoot, 'plugin.json');
-    if (!existsSync(manifestPath)) return [];
-    try {
-        const parsed = JSON.parse(readFileSync(manifestPath, 'utf-8')) as Record<string, unknown>;
-        const extensions = parsed.extensions as Record<string, unknown> | undefined;
-        if (!Array.isArray(extensions?.pi)) return [];
-        return (extensions.pi as unknown[])
-            .filter((entry): entry is string => typeof entry === 'string')
-            .filter((ext) => {
-                try {
-                    return lstatSync(join(pluginRoot, ext)).isFile();
-                } catch {
-                    return false;
-                }
-            });
-    } catch {
-        return [];
     }
 }
 

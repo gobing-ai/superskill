@@ -467,6 +467,43 @@ describe('task 0146 regression coverage', () => {
         }
     });
 
+    it('refuses a committed journal referencing a backup outside its transaction directory', () => {
+        const scopeRoot = mkdtempSync(join(tmpdir(), 'durable-tx-untrusted-'));
+        const outside = mkdtempSync(join(tmpdir(), 'durable-tx-untrusted-outside-'));
+        try {
+            const target = join(scopeRoot, 'rule.md');
+            const foreignBackup = join(outside, 'keep.md');
+            writeFileSync(target, 'prior');
+            writeFileSync(foreignBackup, 'independent');
+            const source = { plugin: 'demo', channel: 'marketplace' as const, upstreamVersion: '1.0.0' };
+            const tx = new FilesystemTransaction({
+                transactionsDir: installTransactionsDir(scopeRoot),
+                runId: 'untrusted',
+                source,
+                targets: ['codex'],
+                scopeRoot,
+            });
+            tx.planPath({ path: target, rootKind: 'scope', targets: ['codex'], operation: 'write' });
+            tx.prepare();
+            const journalPath = transactionJournalPath(scopeRoot, 'untrusted');
+            const journal = readTransactionJournal(journalPath);
+            journal.phase = 'committed';
+            const entry = journal.plannedPaths[0];
+            if (!entry) throw new Error('Expected a planned path');
+            entry.backupPath = foreignBackup;
+            writeFileSync(journalPath, JSON.stringify(journal));
+
+            expect(() =>
+                recoverPendingTransactions({ scopeRoot, plugin: 'demo', targets: ['codex'], source }),
+            ).toThrow();
+            expect(readFileSync(foreignBackup, 'utf8')).toBe('independent');
+            expect(existsSync(journalPath)).toBe(true);
+        } finally {
+            rmSync(scopeRoot, { recursive: true, force: true });
+            rmSync(outside, { recursive: true, force: true });
+        }
+    });
+
     it('canonicalizes non-existent scopeRoot under a symlinked parent so markApplied and recordReceiptWritten match plannedIndex', () => {
         const realParent = mkdtempSync(join(tmpdir(), 'durable-tx-real-parent-'));
         const linkedParent = `${realParent}-link`;

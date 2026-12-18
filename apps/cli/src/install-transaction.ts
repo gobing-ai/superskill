@@ -221,25 +221,27 @@ export function selectStagedMagents(outputDir: string, plugin: string, requested
     return owned.length === 1 && owned[0] ? [owned[0]] : [];
 }
 
-function readDeclaredPiExtensions(pluginRoot: string): string[] {
+/** Read existing Pi extension entrypoints, rejecting paths that escape the plugin. */
+export function readDeclaredPiExtensions(pluginRoot: string): string[] {
     const manifestPath = join(pluginRoot, 'plugin.json');
     if (!existsSync(manifestPath)) return [];
+    let declared: unknown;
     try {
         const parsed = JSON.parse(readFileSync(manifestPath, 'utf-8')) as Record<string, unknown>;
         const extensions = parsed.extensions as Record<string, unknown> | undefined;
-        if (!Array.isArray(extensions?.pi)) return [];
-        return (extensions.pi as unknown[])
-            .filter((entry): entry is string => typeof entry === 'string')
-            .filter((ext) => {
-                try {
-                    return lstatSync(join(pluginRoot, ext)).isFile();
-                } catch {
-                    return false;
-                }
-            });
+        declared = extensions?.pi;
     } catch {
         return [];
     }
+    if (!Array.isArray(declared)) return [];
+    return declared
+        .filter((entry): entry is string => typeof entry === 'string')
+        .filter((ext) => {
+            if (isAbsolute(ext)) throw new Error(`Refusing absolute Pi extension path: ${ext}`);
+            const path = resolve(pluginRoot, ext);
+            assertSafeRootedPath(pluginRoot, path, 'scope');
+            return existsSync(path) && lstatSync(path).isFile();
+        });
 }
 
 function listRelativeFiles(baseDir: string, currentDir: string, acc: string[]): void {

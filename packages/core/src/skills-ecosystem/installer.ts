@@ -706,6 +706,7 @@ export function readTransactionJournal(journalPath: string): TransactionJournalV
 export function listTransactionJournals(scopeRoot: string): Array<{ path: string; journal: TransactionJournalV1 }> {
     const dir = installTransactionsDir(scopeRoot);
     if (!existsSync(dir)) return [];
+    assertSafeRootedPath(scopeRoot, dir, 'scope');
     const results: Array<{ path: string; journal: TransactionJournalV1 }> = [];
     for (const entry of readdirSync(dir).sort()) {
         if (!entry.endsWith('.json') || entry.startsWith('.')) continue;
@@ -959,6 +960,37 @@ export function recoverPendingTransactions(args: {
         if (!samePlugin && !overlappingPath) continue;
         if (samePlugin && !overlappingTarget && !overlappingPath && journal.phase !== 'committed') continue;
 
+        // A persisted journal is input, not authority to delete or restore arbitrary paths.
+        if (
+            canonicalizeRootDir(journal.roots.scopeRoot) !== canonicalizeRootDir(args.scopeRoot) ||
+            (journal.roots.homeRoot !== undefined &&
+                (args.homeRoot === undefined ||
+                    canonicalizeRootDir(journal.roots.homeRoot) !== canonicalizeRootDir(args.homeRoot))) ||
+            basename(transactionJournalPath(args.scopeRoot, journal.runId)) !== basename(journalPath)
+        ) {
+            throw new Error(`Transaction journal root or run identity mismatch: ${journalPath}`);
+        }
+        const effectiveRoots = {
+            scopeRoot: canonicalizeRootDir(args.scopeRoot),
+            homeRoot: args.homeRoot === undefined ? undefined : canonicalizeRootDir(args.homeRoot),
+        };
+        for (const entry of journal.plannedPaths) {
+            const root = resolveRootForKind(effectiveRoots, entry.rootKind);
+            const safe = assertSafeRootedPath(root, entry.path, entry.rootKind);
+            if (safe.relativePath !== entry.relativePath) {
+                throw new Error(`Transaction journal path identity mismatch: ${entry.path}`);
+            }
+            if (entry.backupPath !== null) {
+                const backup = assertSafeRootedPath(root, entry.backupPath, entry.rootKind);
+                const backupDir = join(installTransactionsDir(root), `${journal.runId}.backups`);
+                if (dirname(backup.normalizedPath) !== backupDir) {
+                    throw new Error(
+                        `Transaction journal backup outside its transaction directory: ${entry.backupPath}`,
+                    );
+                }
+            }
+        }
+
         if (journal.phase === 'committed') {
             for (const entry of journal.plannedPaths) {
                 if (entry.backupPath && existsSync(entry.backupPath)) {
@@ -972,10 +1004,6 @@ export function recoverPendingTransactions(args: {
             continue;
         }
 
-        const effectiveRoots = {
-            scopeRoot: journal.roots.scopeRoot,
-            homeRoot: journal.roots.homeRoot ?? args.homeRoot,
-        };
         const conflicts: TransactionRollbackFailure[] = [];
         for (const entry of [...journal.plannedPaths].reverse()) {
             const outcome = restoreSingleEntry(effectiveRoots, entry, false);
