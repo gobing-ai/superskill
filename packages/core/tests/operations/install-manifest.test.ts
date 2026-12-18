@@ -4,9 +4,12 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync,
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
+    ALL_MAP_FEATURES,
+    buildSnapshotFromEntries,
     type InstallManifestV1,
     installManifestPath,
     listRegularFilesUnder,
+    normalizeInstallProfile,
     readInstallManifest,
     snapshotFiles,
     writeInstallManifest,
@@ -396,5 +399,111 @@ describe('install-manifest', () => {
             writeFileSync(bad, `${JSON.stringify(body)}\n`);
             expect(() => readInstallManifest(bad)).toThrow(/Install (manifest|snapshot)/);
         }
+    });
+
+    it('round-trips installProfile with features, explicit magent or null, and prune while keeping legacy receipts valid (0175 R2)', () => {
+        const scope = tmp('profile-rt-');
+        const withMagent = writeInstallManifest(
+            scope,
+            'codex',
+            'cc',
+            sampleManifest({
+                plugin: 'cc',
+                target: 'codex',
+                installProfile: { features: ['skills', 'hooks'], magent: 'team-stark', prune: true },
+            }),
+        );
+        expect(readInstallManifest(withMagent).installProfile).toEqual({
+            features: ['skills', 'hooks'],
+            magent: 'team-stark',
+            prune: true,
+        });
+
+        const withNullMagent = writeInstallManifest(
+            scope,
+            'pi',
+            'cc',
+            sampleManifest({
+                plugin: 'cc',
+                target: 'pi',
+                installProfile: { features: [...ALL_MAP_FEATURES], magent: null, prune: false },
+            }),
+        );
+        expect(readInstallManifest(withNullMagent).installProfile).toEqual({
+            features: [...ALL_MAP_FEATURES],
+            magent: null,
+            prune: false,
+        });
+
+        const legacy = writeInstallManifest(
+            scope,
+            'opencode',
+            'cc',
+            sampleManifest({ plugin: 'cc', target: 'opencode' }),
+        );
+        expect(readInstallManifest(legacy).installProfile).toBeUndefined();
+    });
+
+    it('strictly validates installProfile fields and rejects malformed shapes (0175 R2)', () => {
+        const scope = tmp('profile-bad-');
+        const bad = join(scope, 'bad-profile.json');
+        const base = sampleManifest({ plugin: 'cc', target: 'codex' });
+        const invalidProfiles: unknown[] = [
+            null,
+            'skills',
+            [],
+            { features: 'skills', magent: null, prune: false },
+            { features: ['unknown'], magent: null, prune: false },
+            { features: ['skills', 'skills'], magent: null, prune: false },
+            { features: ['skills'], magent: '', prune: false },
+            { features: ['skills'], magent: '../escape', prune: false },
+            { features: ['skills'], magent: 42, prune: false },
+            { features: ['skills'], magent: undefined, prune: false },
+            { features: ['skills'], magent: null, prune: 'yes' },
+        ];
+        for (const installProfile of invalidProfiles) {
+            writeFileSync(bad, `${JSON.stringify({ ...base, installProfile })}\n`);
+            expect(() => readInstallManifest(bad)).toThrow(/installProfile/);
+        }
+    });
+
+    it('normalizes installProfile canonical feature order and builds byte-identical snapshots from entries', () => {
+        expect(normalizeInstallProfile({ features: ['mcp', 'skills', 'skills'], magent: null, prune: true })).toEqual({
+            features: ['skills', 'mcp'],
+            magent: null,
+            prune: true,
+        });
+        expect(normalizeInstallProfile({ magent: 'alpha' })).toEqual({
+            features: [...ALL_MAP_FEATURES],
+            magent: 'alpha',
+            prune: false,
+        });
+        expect(() => normalizeInstallProfile({ features: ['bogus' as 'skills'], magent: null })).toThrow(
+            /Invalid installProfile feature/,
+        );
+        expect(() => normalizeInstallProfile({ features: ['skills'], magent: '../bad' })).toThrow(
+            /single path segment/,
+        );
+
+        const root = tmp('entries-snap-');
+        mkdirSync(join(root, 'a'), { recursive: true });
+        writeFileSync(join(root, 'a', 'one.md'), 'one');
+        writeFileSync(join(root, 'two.md'), 'two');
+        const fromDisk = snapshotFiles(root, [join(root, 'a', 'one.md'), join(root, 'two.md')]);
+        const fromEntries = buildSnapshotFromEntries([
+            { path: 'two.md', contents: Buffer.from('two') },
+            { path: 'a/one.md', contents: Buffer.from('one') },
+        ]);
+        expect(fromEntries).toEqual(fromDisk);
+        const preservedHash = 'a'.repeat(64);
+        const withHash = buildSnapshotFromEntries([
+            { path: 'a/one.md', contents: Buffer.from('one') },
+            { path: '.codex/config.toml', hash: preservedHash },
+        ]);
+        expect(withHash.files['.codex/config.toml']).toBe(preservedHash);
+        expect(() => buildSnapshotFromEntries([{ path: 'bad.toml', hash: 'not-hex' }])).toThrow(/64 hex chars/);
+        expect(() => buildSnapshotFromEntries([{ path: '../escape.md', contents: Buffer.from('x') }])).toThrow(
+            /not slash-normalized/,
+        );
     });
 });

@@ -7,12 +7,14 @@ import {
     checkSkills,
     compareBundledVersion,
     compareMarketplaceManifest,
+    formatTargetConflictReason,
     type GrokBotMaterialize,
     type GrokBotUnmetPolicy,
     getEnvVar,
     getEnvVars,
     getGlobalLockPath,
     getLocalLockPath,
+    type InstallProfile,
     type InstallTarget,
     installManifestPath,
     listRegularFilesUnder,
@@ -38,6 +40,14 @@ import { NodeProcessExecutor, type ProcessExecutor } from '@gobing-ai/ts-runtime
 import { echo, echoError } from '@gobing-ai/ts-utils';
 import type { Command } from 'commander';
 import { loadConfig } from '../config';
+import { type InstallUpdateGuard, NATIVE_HOST_TARGETS, type PreservedPathRecord } from '../install-transaction';
+import {
+    evaluateTargetUpdate,
+    inspectLiveOwnedDrift,
+    resolveEffectiveManifestProfile,
+    type TargetUpdateEvaluation,
+} from '../update-plan';
+import { cliVersion } from '../version';
 import {
     executeInstall,
     isRemoteMarketplaceLocator,
@@ -226,15 +236,31 @@ export async function executeUpdate(
     }
     const rows: UpdateRow[] = [];
     const marketplaceWork = new Map<string, Promise<MarketplaceUpstream>>();
-    const marketplaceActions = new Map<string, MarketplaceInstallAction>();
+    const pendingTargetActions: PendingTargetAction[] = [];
+    const blockedSharedPaths = new Map<string, { plugin: string; target: string; displayPath: string }>();
+    const preservedOnlyByPlugin = new Map<string, Set<string>>();
     let bundledLatest: string | undefined;
     let bundledStale = false;
     const installImpl = dependencies.executeInstall ?? executeInstall;
     const npmLatest = dependencies.npmLatest ?? (() => fetchNpmLatest(dependencies.processExecutor));
 
+    const attachDrift = (
+        row: UpdateRow,
+        drift: { localChangedPaths: string[]; missingPaths: string[]; conflictingPaths?: string[] },
+    ): UpdateRow => ({
+        ...row,
+        ...(drift.localChangedPaths.length > 0 ? { localChangedPaths: drift.localChangedPaths } : {}),
+        ...(drift.missingPaths.length > 0 ? { missingPaths: drift.missingPaths } : {}),
+        ...(drift.conflictingPaths && drift.conflictingPaths.length > 0
+            ? { conflictingPaths: drift.conflictingPaths }
+            : {}),
+    });
+
     for (const candidate of candidates) {
         const manifests = [
-            ...readCandidateManifests(scopeRoot, candidate, execTargets),
+            ...(execTargets.length > 0 || !botRequested
+                ? readCandidateManifests(scopeRoot, candidate, execTargets)
+                : []),
             ...(botRoot !== null ? readCandidateManifests(botRoot.dataRoot, candidate, ['grok-bot']) : []),
         ];
         if (manifests.length === 0) {
@@ -242,36 +268,87 @@ export async function executeUpdate(
             continue;
         }
         for (const manifest of manifests) {
+            const manifestScopeRoot = manifest.target === 'grok-bot' && botRoot !== null ? botRoot.dataRoot : scopeRoot;
+            const manifestPath = installManifestPath(manifestScopeRoot, manifest.target, candidate);
             if (manifest.channel === 'bundled') {
+                const liveDrift = inspectLiveOwnedDrift(manifest, manifestScopeRoot, homeDir);
                 try {
                     bundledLatest ??= await npmLatest();
                     const comparison = compareBundledVersion(candidate, manifest.upstreamVersion, bundledLatest);
-                    rows.push({ ...comparison, target: manifest.target });
                     if (comparison.status === 'stale') bundledStale = true;
+                    if (liveDrift.unsafePaths.size > 0) {
+                        const unsafePaths = [...liveDrift.unsafePaths.keys()].sort(utf8Sort);
+                        rows.push(
+                            attachDrift(
+                                {
+                                    kind: 'plugin',
+                                    name: candidate,
+                                    status: 'unavailable',
+                                    channel: 'bundled',
+                                    target: manifest.target,
+                                    installedVersion: manifest.upstreamVersion,
+                                    upstreamVersion: bundledLatest,
+                                    locator: NPM_PACKAGE,
+                                    reason: `unsafe live destination path(s): ${unsafePaths.join(', ')}`,
+                                },
+                                { ...liveDrift, conflictingPaths: unsafePaths },
+                            ),
+                        );
+                    } else if (
+                        comparison.status === 'stale' ||
+                        liveDrift.localChangedPaths.length > 0 ||
+                        liveDrift.missingPaths.length > 0
+                    ) {
+                        rows.push(
+                            attachDrift(
+                                {
+                                    ...comparison,
+                                    status: 'stale',
+                                    target: manifest.target,
+                                },
+                                liveDrift,
+                            ),
+                        );
+                    } else {
+                        rows.push({ ...comparison, target: manifest.target });
+                    }
                 } catch (err) {
-                    rows.push({
-                        kind: 'plugin',
-                        name: candidate,
-                        status: 'unavailable',
-                        channel: 'bundled',
-                        target: manifest.target,
-                        locator: NPM_PACKAGE,
-                        reason:
-                            err instanceof Error && err.message.length > 0 ? err.message : 'npm registry lookup failed',
-                    });
+                    rows.push(
+                        attachDrift(
+                            {
+                                kind: 'plugin',
+                                name: candidate,
+                                status: 'unavailable',
+                                channel: 'bundled',
+                                target: manifest.target,
+                                locator: NPM_PACKAGE,
+                                reason:
+                                    err instanceof Error && err.message.length > 0
+                                        ? err.message
+                                        : 'npm registry lookup failed',
+                            },
+                            liveDrift,
+                        ),
+                    );
                 }
                 continue;
             }
             const locator = options.marketplacePath ?? manifest.marketplaceLocator;
             if (!locator) {
-                rows.push({
-                    kind: 'plugin',
-                    name: candidate,
-                    status: 'unavailable',
-                    channel: 'marketplace',
-                    target: manifest.target,
-                    reason: 'no marketplace locator recorded in the install manifest',
-                });
+                const liveDrift = inspectLiveOwnedDrift(manifest, manifestScopeRoot, homeDir);
+                rows.push(
+                    attachDrift(
+                        {
+                            kind: 'plugin',
+                            name: candidate,
+                            status: 'unavailable',
+                            channel: 'marketplace',
+                            target: manifest.target,
+                            reason: 'no marketplace locator recorded in the install manifest',
+                        },
+                        liveDrift,
+                    ),
+                );
                 continue;
             }
             const cacheKey = `${locator}::${candidate}`;
@@ -284,15 +361,21 @@ export async function executeUpdate(
             }
             const upstream = await pending;
             if (!upstream.ok) {
-                rows.push({
-                    kind: 'plugin',
-                    name: candidate,
-                    status: 'unavailable',
-                    channel: 'marketplace',
-                    target: manifest.target,
-                    locator,
-                    reason: upstream.reason,
-                });
+                const liveDrift = inspectLiveOwnedDrift(manifest, manifestScopeRoot, homeDir);
+                rows.push(
+                    attachDrift(
+                        {
+                            kind: 'plugin',
+                            name: candidate,
+                            status: 'unavailable',
+                            channel: 'marketplace',
+                            target: manifest.target,
+                            locator,
+                            reason: upstream.reason,
+                        },
+                        liveDrift,
+                    ),
+                );
                 continue;
             }
             const comparison = compareMarketplaceManifest(
@@ -303,35 +386,352 @@ export async function executeUpdate(
                 upstream.snapshot,
                 locator,
             );
-            rows.push({
-                ...comparison,
+            const expectedSource: NonNullable<InstallUpdateGuard['expectedSource']> = {
+                upstreamVersion: upstream.version,
+                upstreamCanonicalHash: upstream.snapshot.canonicalHash,
+                ...(upstream.resolvedRef !== undefined ? { resolvedRef: upstream.resolvedRef } : {}),
+                ...(upstream.commitSha !== undefined ? { commitSha: upstream.commitSha } : {}),
+            };
+
+            // Native host targets (claude, omp, grok): no safe planned emitted output can be obtained
+            // without running the external host CLI — report unsafe paths as unavailable, otherwise
+            // report live drift and 'unchecked', never auto-apply.
+            if (isTarget(manifest.target) && NATIVE_HOST_TARGETS.has(manifest.target)) {
+                const liveDrift = inspectLiveOwnedDrift(manifest, manifestScopeRoot, homeDir);
+                if (liveDrift.unsafePaths.size > 0) {
+                    const unsafePaths = [...liveDrift.unsafePaths.keys()].sort(utf8Sort);
+                    rows.push(
+                        attachDrift(
+                            {
+                                kind: 'plugin',
+                                name: candidate,
+                                status: 'unavailable',
+                                channel: 'marketplace',
+                                target: manifest.target,
+                                installedVersion: manifest.upstreamVersion,
+                                upstreamVersion: upstream.version,
+                                ...(comparison.changedPaths && comparison.changedPaths.length > 0
+                                    ? { changedPaths: comparison.changedPaths }
+                                    : {}),
+                                ...(upstream.versionMismatch !== undefined
+                                    ? { versionMismatch: upstream.versionMismatch }
+                                    : {}),
+                                locator,
+                                reason: `unsafe live destination path(s) on native target '${manifest.target}': ${unsafePaths.join(', ')}`,
+                            },
+                            { ...liveDrift, conflictingPaths: unsafePaths },
+                        ),
+                    );
+                    continue;
+                }
+                const scopeFlag = options.global ? '' : ' --no-global';
+                const reinstallCmd = `superskill install ${candidate} --targets ${manifest.target}${scopeFlag}`;
+                rows.push(
+                    attachDrift(
+                        {
+                            kind: 'plugin',
+                            name: candidate,
+                            status: 'unchecked',
+                            channel: 'marketplace',
+                            target: manifest.target,
+                            installedVersion: manifest.upstreamVersion,
+                            upstreamVersion: upstream.version,
+                            ...(comparison.changedPaths && comparison.changedPaths.length > 0
+                                ? { changedPaths: comparison.changedPaths }
+                                : {}),
+                            ...(upstream.versionMismatch !== undefined
+                                ? { versionMismatch: upstream.versionMismatch }
+                                : {}),
+                            locator,
+                            reason: `native target '${manifest.target}' has no planned emitted output; reinstall explicitly: ${reinstallCmd}`,
+                        },
+                        liveDrift,
+                    ),
+                );
+                continue;
+            }
+
+            // grok-bot target: preserves Bot Sand-root and materialization semantics while reporting live drift.
+            if (manifest.target === 'grok-bot') {
+                const liveDrift = inspectLiveOwnedDrift(manifest, manifestScopeRoot, homeDir);
+                if (liveDrift.unsafePaths.size > 0) {
+                    const unsafePaths = [...liveDrift.unsafePaths.keys()].sort(utf8Sort);
+                    rows.push(
+                        attachDrift(
+                            {
+                                ...comparison,
+                                status: 'unavailable',
+                                target: manifest.target,
+                                ...(upstream.versionMismatch !== undefined
+                                    ? { versionMismatch: upstream.versionMismatch }
+                                    : {}),
+                                reason: `unsafe live destination path(s) on target 'grok-bot': ${unsafePaths.join(', ')}`,
+                            },
+                            { ...liveDrift, conflictingPaths: unsafePaths },
+                        ),
+                    );
+                    continue;
+                }
+                const hasLocalDrift = liveDrift.localChangedPaths.length > 0 || liveDrift.missingPaths.length > 0;
+                const rowStatus = comparison.status === 'stale' || hasLocalDrift ? 'stale' : 'current';
+                const rowIndex = rows.length;
+                rows.push(
+                    attachDrift(
+                        {
+                            ...comparison,
+                            status: rowStatus,
+                            target: manifest.target,
+                            ...(upstream.versionMismatch !== undefined
+                                ? { versionMismatch: upstream.versionMismatch }
+                                : {}),
+                        },
+                        liveDrift,
+                    ),
+                );
+                if (comparison.status === 'stale') {
+                    pendingTargetActions.push({
+                        rowIndex,
+                        plugin: candidate,
+                        locator,
+                        target: 'grok-bot',
+                        scopeRoot: manifestScopeRoot,
+                        profile: manifest.installProfile,
+                        expectedSource,
+                        botMaterialize: manifest.grokBot?.materialize,
+                        botProvides: manifest.grokBot?.provides,
+                        botUnmet: manifest.grokBot?.unmet,
+                    });
+                } else if (hasLocalDrift) {
+                    const tracked = preservedOnlyByPlugin.get(candidate) ?? new Set<string>();
+                    for (const p of [...liveDrift.localChangedPaths, ...liveDrift.missingPaths]) tracked.add(p);
+                    preservedOnlyByPlugin.set(candidate, tracked);
+                }
+                continue;
+            }
+
+            if (!isTarget(manifest.target)) {
+                rows.push({
+                    ...comparison,
+                    target: manifest.target,
+                    ...(upstream.versionMismatch !== undefined ? { versionMismatch: upstream.versionMismatch } : {}),
+                });
+                continue;
+            }
+
+            // Local non-native targets: resolve effective install profile (strict on legacy ambiguity),
+            // then run B/L/N three-way comparison against planned emitted target bytes.
+            const profileResult = resolveEffectiveManifestProfile({
+                manifest,
+                manifestPath,
+                pluginRoot: upstream.pluginRoot,
                 target: manifest.target,
-                ...(upstream.versionMismatch !== undefined ? { versionMismatch: upstream.versionMismatch } : {}),
+                global: options.global,
+                scopeRoot: manifestScopeRoot,
+                homeRoot: homeDir,
+                outputRoot: options.outputRoot,
+                configFeatures: config.features,
             });
-            if (comparison.status === 'stale' && (isTarget(manifest.target) || manifest.target === 'grok-bot')) {
-                const actionKey = JSON.stringify([candidate, locator]);
-                const action = marketplaceActions.get(actionKey) ?? {
-                    plugin: candidate,
-                    locator,
-                    targets: new Set<InstallTarget>(),
-                };
-                action.targets.add(manifest.target);
-                if (manifest.target === 'grok-bot') {
-                    // R7: thread the recorded materialization mode into the Bot
-                    // reinstall; a receipt without it gets explicit reinstall
-                    // guidance, never a guessed mode.
-                    if (manifest.grokBot) {
-                        action.botMaterialize = manifest.grokBot.materialize;
-                        // R5 (task 0162): the recorded filter options must reproduce the
-                        // catalog, so a reinstall would otherwise silently re-admit entries.
-                        if (manifest.grokBot.provides) action.botProvides = manifest.grokBot.provides;
-                        if (manifest.grokBot.unmet) action.botUnmet = manifest.grokBot.unmet;
+            if (!profileResult.ok) {
+                const liveDrift = inspectLiveOwnedDrift(manifest, manifestScopeRoot, homeDir);
+                rows.push(
+                    attachDrift(
+                        {
+                            kind: 'plugin',
+                            name: candidate,
+                            status: 'unavailable',
+                            channel: 'marketplace',
+                            target: manifest.target,
+                            installedVersion: manifest.upstreamVersion,
+                            upstreamVersion: upstream.version,
+                            ...(comparison.changedPaths && comparison.changedPaths.length > 0
+                                ? { changedPaths: comparison.changedPaths }
+                                : {}),
+                            ...(upstream.versionMismatch !== undefined
+                                ? { versionMismatch: upstream.versionMismatch }
+                                : {}),
+                            locator,
+                            reason: profileResult.reason,
+                        },
+                        liveDrift,
+                    ),
+                );
+                continue;
+            }
+
+            const suppressHermesSurrogateOpencode =
+                manifest.target === 'hermes' &&
+                manifests.some(
+                    (sibling) =>
+                        sibling.target === 'opencode' &&
+                        sibling.channel === 'marketplace' &&
+                        (options.marketplacePath ?? sibling.marketplaceLocator) === locator &&
+                        JSON.stringify(sibling.installProfile ?? null) ===
+                            JSON.stringify(manifest.installProfile ?? null),
+                );
+            let evaluation: TargetUpdateEvaluation;
+            try {
+                evaluation = await evaluateTargetUpdate({
+                    manifest,
+                    target: manifest.target,
+                    pluginRoot: upstream.pluginRoot,
+                    profile: profileResult.profile,
+                    currentUpstream: upstream.snapshot,
+                    resolution: {
+                        channel: 'marketplace',
+                        upstreamVersion: upstream.version,
+                        marketplaceLocator: locator,
+                    },
+                    resolvedRef: upstream.resolvedRef,
+                    global: options.global,
+                    scopeRoot: manifestScopeRoot,
+                    homeRoot: homeDir,
+                    outputRoot: options.outputRoot,
+                    cliVersion,
+                    suppressHermesSurrogateOpencode,
+                });
+            } catch (err) {
+                const liveDrift = inspectLiveOwnedDrift(manifest, manifestScopeRoot, homeDir);
+                rows.push(
+                    attachDrift(
+                        {
+                            kind: 'plugin',
+                            name: candidate,
+                            status: 'unavailable',
+                            channel: 'marketplace',
+                            target: manifest.target,
+                            installedVersion: manifest.upstreamVersion,
+                            upstreamVersion: upstream.version,
+                            ...(upstream.versionMismatch !== undefined
+                                ? { versionMismatch: upstream.versionMismatch }
+                                : {}),
+                            locator,
+                            reason: err instanceof Error && err.message.length > 0 ? err.message : 'target plan failed',
+                        },
+                        liveDrift,
+                    ),
+                );
+                continue;
+            }
+
+            const comp = evaluation.comparison;
+            if (comp.conflictingPaths.length > 0) {
+                for (const displayPath of comp.conflictingPaths) {
+                    const normalized = evaluation.displayToNormalized.get(displayPath);
+                    if (normalized) {
+                        blockedSharedPaths.set(normalized, {
+                            plugin: candidate,
+                            target: manifest.target,
+                            displayPath,
+                        });
                     }
                 }
-                marketplaceActions.set(actionKey, action);
+                rows.push(
+                    attachDrift(
+                        {
+                            kind: 'plugin',
+                            name: candidate,
+                            status: 'unavailable',
+                            channel: 'marketplace',
+                            target: manifest.target,
+                            installedVersion: manifest.upstreamVersion,
+                            upstreamVersion: upstream.version,
+                            ...(comparison.changedPaths && comparison.changedPaths.length > 0
+                                ? { changedPaths: comparison.changedPaths }
+                                : {}),
+                            ...(upstream.versionMismatch !== undefined
+                                ? { versionMismatch: upstream.versionMismatch }
+                                : {}),
+                            locator,
+                            reason: formatTargetConflictReason(comp.entries),
+                        },
+                        comp,
+                    ),
+                );
+                continue;
+            }
+
+            const needsMutation =
+                comp.applyPaths.length > 0 || comp.removePaths.length > 0 || comparison.status === 'stale';
+            const hasLocalDrift = comp.localChangedPaths.length > 0 || comp.missingPaths.length > 0;
+            if (needsMutation) {
+                const rowChangedPaths =
+                    comparison.changedPaths && comparison.changedPaths.length > 0
+                        ? comparison.changedPaths
+                        : comp.applyPaths.length > 0 || comp.removePaths.length > 0
+                          ? [...comp.applyPaths, ...comp.removePaths].sort(utf8Sort)
+                          : undefined;
+                const rowIndex = rows.length;
+                rows.push(
+                    attachDrift(
+                        {
+                            kind: 'plugin',
+                            name: candidate,
+                            status: 'stale',
+                            channel: 'marketplace',
+                            target: manifest.target,
+                            installedVersion: manifest.upstreamVersion,
+                            upstreamVersion: upstream.version,
+                            ...(rowChangedPaths !== undefined && rowChangedPaths.length > 0
+                                ? { changedPaths: rowChangedPaths }
+                                : {}),
+                            ...(upstream.versionMismatch !== undefined
+                                ? { versionMismatch: upstream.versionMismatch }
+                                : {}),
+                            locator,
+                        },
+                        comp,
+                    ),
+                );
+                pendingTargetActions.push({
+                    rowIndex,
+                    plugin: candidate,
+                    locator,
+                    target: manifest.target,
+                    scopeRoot: manifestScopeRoot,
+                    profile: evaluation.profile,
+                    expectedSource,
+                    evaluation,
+                });
+            } else if (hasLocalDrift) {
+                rows.push(
+                    attachDrift(
+                        {
+                            kind: 'plugin',
+                            name: candidate,
+                            status: 'stale',
+                            channel: 'marketplace',
+                            target: manifest.target,
+                            installedVersion: manifest.upstreamVersion,
+                            upstreamVersion: upstream.version,
+                            ...(upstream.versionMismatch !== undefined
+                                ? { versionMismatch: upstream.versionMismatch }
+                                : {}),
+                            locator,
+                        },
+                        comp,
+                    ),
+                );
+                const tracked = preservedOnlyByPlugin.get(candidate) ?? new Set<string>();
+                for (const p of [...comp.localChangedPaths, ...comp.missingPaths]) tracked.add(p);
+                preservedOnlyByPlugin.set(candidate, tracked);
+            } else {
+                rows.push({
+                    kind: 'plugin',
+                    name: candidate,
+                    status: 'current',
+                    channel: 'marketplace',
+                    target: manifest.target,
+                    installedVersion: manifest.upstreamVersion,
+                    upstreamVersion: upstream.version,
+                    ...(upstream.versionMismatch !== undefined ? { versionMismatch: upstream.versionMismatch } : {}),
+                    locator,
+                });
             }
         }
     }
+
+    // Cross-target shared-path conflict protection & compatible action grouping (task 0175).
+    const marketplaceActions = buildCompatibleMarketplaceActions(pendingTargetActions, blockedSharedPaths, rows);
 
     // R1: aggregate lock-tracked skill rows from the ADR-028 lock for the same scope after
     // the plugin rows; unchecked rows survive as-is and stay exit-neutral (R5).
@@ -354,8 +754,8 @@ export async function executeUpdate(
 
     const pluginResults = mergePluginUpdateRows(rows);
     const allRows = [...pluginResults, ...skillRows];
-    // R5: one 0/1/2 contract across kinds — unavailable anywhere → 2, --check stale → 1.
-    const exitCode = skillLockError !== undefined ? 2 : aggregateUpdateExit(allRows, options.check);
+    // R5: one 0/1/2 contract across kinds — unavailable anywhere (including unmerged target rows) → 2, --check stale → 1.
+    const exitCode = skillLockError !== undefined ? 2 : aggregateUpdateExit([...rows, ...skillRows], options.check);
 
     const diagnostics: string[] = [];
     if (skillLockError !== undefined) {
@@ -422,6 +822,13 @@ export async function executeUpdate(
                 {
                     marketplacePath: pluginRootOnly ? undefined : locator,
                     pluginPath: pluginRootOnly ? locator : undefined,
+                    ...(action.profile !== undefined
+                        ? {
+                              features: action.profile.features,
+                              magent: action.profile.magent,
+                              prune: action.profile.prune,
+                          }
+                        : {}),
                     global: options.global,
                     dryRun: false,
                     verbose: false,
@@ -429,10 +836,18 @@ export async function executeUpdate(
                     materialize,
                     botProvides: botProvides as RuntimeRequirement[] | undefined,
                     botUnmet,
+                    updateGuard: action.updateGuard,
                 },
                 dependencies.fetchFn ? { fetchFn: dependencies.fetchFn } : {},
             );
             updatedCount += 1;
+        }
+        for (const [pluginName, preservedSet] of preservedOnlyByPlugin) {
+            if (preservedSet.size > 0) {
+                echo(
+                    `${pluginName}: preserved ${preservedSet.size} locally drifted path(s) (upstream unchanged; no files overwritten)`,
+                );
+            }
         }
 
         // R3: apply stale skills with this run's check rows as precheck — hashes are computed
@@ -551,6 +966,12 @@ interface ResolvedMarketplaceUpstream {
     ok: true;
     version: string;
     snapshot: ReturnType<typeof snapshotFiles>;
+    /** Resolved local plugin root directory (local path or materialized remote cache). */
+    pluginRoot: string;
+    /** Git tree SHA from remote materialization, when remote. */
+    resolvedRef?: string;
+    /** Git commit SHA from remote materialization, when remote. */
+    commitSha?: string;
     /** Set when marketplace.json and plugin.json declare different versions (R4). */
     versionMismatch?: { marketplace: string; pluginJson: string };
 }
@@ -563,15 +984,238 @@ interface FailedMarketplaceUpstream {
 
 type MarketplaceUpstream = ResolvedMarketplaceUpstream | FailedMarketplaceUpstream;
 
+interface PendingTargetAction {
+    rowIndex: number;
+    plugin: string;
+    locator: string;
+    target: InstallTarget;
+    scopeRoot: string;
+    profile?: InstallProfile;
+    expectedSource: NonNullable<InstallUpdateGuard['expectedSource']>;
+    evaluation?: TargetUpdateEvaluation;
+    botMaterialize?: GrokBotMaterialize;
+    botProvides?: string[];
+    botUnmet?: GrokBotUnmetPolicy;
+}
+
 interface MarketplaceInstallAction {
     plugin: string;
     locator: string;
     targets: Set<InstallTarget>;
+    profile?: InstallProfile;
+    updateGuard: InstallUpdateGuard;
     /** Recorded grok-bot materialization mode from the Bot receipt (R7). */
     botMaterialize?: GrokBotMaterialize;
     /** Recorded requirement-filter options from the Bot receipt (task 0162 R5). */
     botProvides?: string[];
     botUnmet?: GrokBotUnmetPolicy;
+}
+
+/**
+ * Validate cross-target shared-path write compatibility and group compatible target actions
+ * ONLY when plugin, locator, scope, literal effective profile, source identity, and grok-bot
+ * options match identically (task 0175). Any target touching a path blocked by a sibling
+ * conflict or colliding with another target's incompatible write plan is marked `unavailable`
+ * and excluded from apply.
+ */
+function buildCompatibleMarketplaceActions(
+    pending: readonly PendingTargetAction[],
+    blockedSharedPaths: ReadonlyMap<string, { plugin: string; target: string; displayPath: string }>,
+    rows: UpdateRow[],
+): Map<string, MarketplaceInstallAction> {
+    interface PathIntent {
+        actionIndex: number;
+        plugin: string;
+        target: InstallTarget;
+        displayPath: string;
+        kind: 'write' | 'remove' | 'preserve';
+        hash: string | null;
+    }
+
+    const rejected = new Map<number, { conflicts: Set<string>; reasons: string[] }>();
+    const markRejected = (actionIndex: number, displayPath: string, reason: string): void => {
+        const entry = rejected.get(actionIndex) ?? { conflicts: new Set<string>(), reasons: [] };
+        entry.conflicts.add(displayPath);
+        if (!entry.reasons.includes(reason)) entry.reasons.push(reason);
+        rejected.set(actionIndex, entry);
+    };
+
+    const intentsByPath = new Map<string, PathIntent[]>();
+
+    for (let i = 0; i < pending.length; i += 1) {
+        const action = pending[i];
+        if (!action?.evaluation) continue;
+        const evalResult = action.evaluation;
+        for (const comp of evalResult.comparison.entries) {
+            const normalized = evalResult.displayToNormalized.get(comp.path);
+            if (!normalized) continue;
+            const blocked = blockedSharedPaths.get(normalized);
+            if (blocked && comp.decision !== 'conflict') {
+                markRejected(
+                    i,
+                    comp.path,
+                    `shared path '${comp.path}' is blocked by conflict on ${blocked.plugin} (${blocked.target})`,
+                );
+                continue;
+            }
+            if (comp.decision !== 'apply' && comp.decision !== 'remove' && comp.decision !== 'preserve') continue;
+            const list = intentsByPath.get(normalized) ?? [];
+            list.push({
+                actionIndex: i,
+                plugin: action.plugin,
+                target: action.target,
+                displayPath: comp.path,
+                kind: comp.decision === 'apply' ? 'write' : comp.decision,
+                hash: comp.decision === 'apply' ? comp.plannedHash : null,
+            });
+            intentsByPath.set(normalized, list);
+        }
+    }
+
+    // Detect pairwise cross-target incompatibilities on shared paths.
+    for (const intents of intentsByPath.values()) {
+        if (intents.length < 2) continue;
+        for (let a = 0; a < intents.length; a += 1) {
+            for (let b = a + 1; b < intents.length; b += 1) {
+                const left = intents[a];
+                const right = intents[b];
+                if (!left || !right) continue;
+                const compatible = left.kind === right.kind && left.hash === right.hash;
+                if (!compatible) {
+                    const reason =
+                        `shared path '${left.displayPath}' has incompatible update plans across targets ` +
+                        `(${left.plugin}:${left.target} ${left.kind} vs ${right.plugin}:${right.target} ${right.kind})`;
+                    markRejected(left.actionIndex, left.displayPath, reason);
+                    markRejected(right.actionIndex, right.displayPath, reason);
+                }
+            }
+        }
+    }
+
+    // Detect cross-target `--prune` collisions where a pruning target would sweep a sibling
+    // target's kept skill/command/subagent directory inside a shared flattened skills root.
+    for (let a = 0; a < pending.length; a += 1) {
+        const pruner = pending[a];
+        if (!pruner?.evaluation || pruner.evaluation.pruneScopes.length === 0) continue;
+        for (let b = 0; b < pending.length; b += 1) {
+            if (a === b) continue;
+            const sibling = pending[b];
+            if (!sibling?.evaluation) continue;
+            for (const comp of sibling.evaluation.comparison.entries) {
+                if (comp.decision === 'remove' || comp.decision === 'conflict') continue;
+                const normalized = sibling.evaluation.displayToNormalized.get(comp.path);
+                if (!normalized) continue;
+                for (const scope of pruner.evaluation.pruneScopes) {
+                    const prefixWithSep = `${scope.destDir}/`;
+                    if (!normalized.startsWith(prefixWithSep)) continue;
+                    const firstSeg = normalized.slice(prefixWithSep.length).split('/')[0] ?? '';
+                    if (!firstSeg.startsWith(scope.pluginPrefix)) continue;
+                    if (scope.mappedSkillNames.has(firstSeg)) continue;
+                    const reason =
+                        `shared path '${comp.path}' would be pruned by ${pruner.plugin}:${pruner.target} (--prune) ` +
+                        `while kept by ${sibling.plugin}:${sibling.target}`;
+                    markRejected(a, comp.path, reason);
+                    markRejected(b, comp.path, reason);
+                }
+            }
+        }
+    }
+
+    // Mutate rejected target rows to `unavailable` so exit code is 2 and apply never runs for them.
+    for (const [actionIndex, info] of rejected) {
+        const action = pending[actionIndex];
+        if (!action) continue;
+        const row = rows[action.rowIndex];
+        if (!row) continue;
+        const conflicts = [...new Set([...(row.conflictingPaths ?? []), ...info.conflicts])].sort(utf8Sort);
+        rows[action.rowIndex] = {
+            ...row,
+            status: 'unavailable',
+            conflictingPaths: conflicts,
+            reason: info.reasons.join('; '),
+        };
+    }
+
+    const grouped = new Map<string, MarketplaceInstallAction>();
+    const groupEffects = new Map<string, Map<string, string | null>>();
+    for (let i = 0; i < pending.length; i += 1) {
+        if (rejected.has(i)) continue;
+        const action = pending[i];
+        if (!action) continue;
+        const key = JSON.stringify([
+            action.plugin,
+            action.locator,
+            action.scopeRoot,
+            action.profile ?? null,
+            action.expectedSource,
+            action.target === 'grok-bot'
+                ? {
+                      materialize: action.botMaterialize ?? null,
+                      provides: action.botProvides ?? null,
+                      unmet: action.botUnmet ?? null,
+                  }
+                : null,
+        ]);
+        let group = grouped.get(key);
+        let effects = groupEffects.get(key);
+        if (!group || !effects) {
+            group = {
+                plugin: action.plugin,
+                locator: action.locator,
+                targets: new Set<InstallTarget>(),
+                profile: action.profile,
+                updateGuard: {
+                    expectedSource: action.expectedSource,
+                    expectedPreimages: new Map<string, string | null>(),
+                    preservedPaths: new Map<string, PreservedPathRecord>(),
+                    ownedPaths: new Set<string>(),
+                },
+                ...(action.botMaterialize !== undefined ? { botMaterialize: action.botMaterialize } : {}),
+                ...(action.botProvides !== undefined ? { botProvides: action.botProvides } : {}),
+                ...(action.botUnmet !== undefined ? { botUnmet: action.botUnmet } : {}),
+            };
+            effects = new Map<string, string | null>();
+            grouped.set(key, group);
+            groupEffects.set(key, effects);
+        }
+        group.targets.add(action.target);
+        if (action.evaluation) {
+            const preimages = group.updateGuard.expectedPreimages as Map<string, string | null>;
+            const preserved = group.updateGuard.preservedPaths as Map<string, PreservedPathRecord>;
+            const owned = group.updateGuard.ownedPaths as Set<string>;
+            for (const [p, h] of action.evaluation.expectedPreimages) preimages.set(p, h);
+            for (const [p, rec] of action.evaluation.preservedPaths) preserved.set(p, rec);
+            for (const p of action.evaluation.ownedPaths) owned.add(p);
+            for (const comp of action.evaluation.comparison.entries) {
+                const normalized = action.evaluation.displayToNormalized.get(comp.path);
+                if (!normalized) continue;
+                if (comp.decision === 'apply') effects.set(normalized, comp.plannedHash);
+                else if (comp.decision === 'remove') effects.set(normalized, null);
+            }
+        }
+    }
+
+    // Chain post-group expected preimages across sequential compatible groups sharing a root
+    // so an earlier group's verified identical write does not trigger false preimage drift on a later group.
+    const committedEffects = new Map<string, string | null>();
+    for (const [key, group] of grouped) {
+        const preimages = group.updateGuard.expectedPreimages as Map<string, string | null>;
+        const owned = group.updateGuard.ownedPaths as Set<string>;
+        for (const [absPath] of preimages) {
+            if (committedEffects.has(absPath)) {
+                const chainedHash = committedEffects.get(absPath) ?? null;
+                preimages.set(absPath, chainedHash);
+                if (chainedHash !== null) owned.add(absPath);
+            }
+        }
+        const effects = groupEffects.get(key);
+        if (effects) {
+            for (const [absPath, nextHash] of effects) {
+                committedEffects.set(absPath, nextHash);
+            }
+        }
+    }
+    return grouped;
 }
 
 /** Resolve the Sand data root for Bot receipt scans; null when this host has none. */
@@ -667,16 +1311,21 @@ async function resolveMarketplaceUpstream(
         err instanceof Error && err.message.length > 0 ? err.message : fallback;
     try {
         if (!isRemoteMarketplaceLocator(locator) && isPluginRootOnlyLocator(locator)) {
-            const version = readPluginJsonVersion(locator);
+            const pluginRoot = resolve(locator);
+            const version = readPluginJsonVersion(pluginRoot);
             if (!version) return fail(`plugin.json at '${locator}' declares no version`);
-            const files = listRegularFilesUnder(locator);
-            return { ok: true, version, snapshot: snapshotFiles(locator, files) };
+            const files = listRegularFilesUnder(pluginRoot);
+            return { ok: true, version, snapshot: snapshotFiles(pluginRoot, files), pluginRoot };
         }
         let marketplacePath = locator;
+        let resolvedRef: string | undefined;
+        let commitSha: string | undefined;
         if (isRemoteMarketplaceLocator(locator)) {
             try {
                 const remote = await resolveRemoteMarketplace(locator, fetchFn ? { fetchFn } : {});
                 marketplacePath = remote.root;
+                resolvedRef = remote.resolvedRef;
+                commitSha = remote.commitSha;
             } catch (err) {
                 return fail(cause(err, 'marketplace fetch failed'));
             }
@@ -700,6 +1349,9 @@ async function resolveMarketplaceUpstream(
             ok: true,
             version,
             snapshot: snapshotFiles(resolved.pluginRoot, files),
+            pluginRoot: resolved.pluginRoot,
+            ...(resolvedRef !== undefined ? { resolvedRef } : {}),
+            ...(commitSha !== undefined ? { commitSha } : {}),
             ...(marketplaceVersion !== undefined &&
             pluginJsonVersion !== undefined &&
             marketplaceVersion !== pluginJsonVersion
@@ -747,6 +1399,18 @@ function staleDelta(row: UpdateRow): string {
     return `${row.installedVersion} → ${row.upstreamVersion}`;
 }
 
+function appendDiagnosticPathLines(lines: string[], row: UpdateRow): void {
+    const addList = (label: string, paths: readonly string[] | undefined): void => {
+        if (!paths || paths.length === 0) return;
+        const shown = paths.slice(0, MAX_TEXT_CHANGED_PATHS);
+        for (const path of shown) lines.push(`    ${label}: ${path}`);
+        if (paths.length > shown.length) lines.push(`    ${label}: +${paths.length - shown.length} more`);
+    };
+    addList('conflict', row.conflictingPaths);
+    addList('local change', row.localChangedPaths);
+    addList('missing', row.missingPaths);
+}
+
 /**
  * Render one update row for text output. Equal installed/upstream versions on a stale row
  * are named as content drift; a version bump keeps the `<old> → <new>` form. Multi-file
@@ -760,15 +1424,37 @@ export function formatUpdateRow(row: UpdateRow): string {
     if (row.status === 'legacy') {
         return `${row.name}: installed before manifest support - run \`superskill install ${row.name}\` to adopt`;
     }
-    if (row.status === 'unavailable' || row.status === 'unchecked') {
+    const hasDriftDetails =
+        (row.conflictingPaths?.length ?? 0) > 0 ||
+        (row.localChangedPaths?.length ?? 0) > 0 ||
+        (row.missingPaths?.length ?? 0) > 0;
+    if (row.status === 'unchecked') {
+        if (row.kind === 'skill') {
+            return `${row.name}: ${row.status}: ${row.reason ?? 'unknown failure'}`;
+        }
+        const lines = [`${row.name}: unchecked: ${row.reason ?? 'planned output unavailable'}`];
+        appendDiagnosticPathLines(lines, row);
+        return lines.join('\n');
+    }
+    if (row.status === 'unavailable') {
         // Skill rows have no upstream locator; they name the status and reason directly.
         if (row.kind === 'skill') {
             return `${row.name}: ${row.status}: ${row.reason ?? 'unknown failure'}`;
         }
+        if ((row.conflictingPaths?.length ?? 0) > 0) {
+            const head = `${row.name}: unavailable: ${row.reason ?? 'conflicting local changes'}`;
+            const lines = [head];
+            appendDiagnosticPathLines(lines, row);
+            return lines.join('\n');
+        }
         const head = row.locator
             ? `${row.name}: upstream unavailable (${row.locator})`
             : `${row.name}: upstream unavailable`;
-        return row.reason !== undefined ? `${head}: ${row.reason}` : head;
+        const first = row.reason !== undefined ? `${head}: ${row.reason}` : head;
+        if (!hasDriftDetails) return first;
+        const lines = [first];
+        appendDiagnosticPathLines(lines, row);
+        return lines.join('\n');
     }
     if (row.status === 'current') {
         const head =
@@ -778,20 +1464,46 @@ export function formatUpdateRow(row: UpdateRow): string {
         return `${head}${inlineNote(row)}`;
     }
     if (row.channel === 'bundled') {
-        return `${row.name}: stale: superskill <${row.upstreamVersion}> available (installed <${row.installedVersion}>)`;
+        const head =
+            row.installedVersion !== undefined &&
+            row.upstreamVersion !== undefined &&
+            row.installedVersion === row.upstreamVersion &&
+            hasDriftDetails
+                ? `${row.name}: stale: local drift, version ${row.installedVersion} unchanged`
+                : `${row.name}: stale: superskill <${row.upstreamVersion}> available (installed <${row.installedVersion}>)`;
+        if (!hasDriftDetails) return head;
+        const lines = [head];
+        appendDiagnosticPathLines(lines, row);
+        return lines.join('\n');
     }
     const staleTargets =
         row.staleTargets !== undefined && row.staleTargets.length > 0
             ? ` [stale on: ${row.staleTargets.join(', ')}]`
             : '';
     const n = row.changedPaths?.length ?? 0;
-    if (n === 0) return `${row.name}: stale: ${staleDelta(row)}${staleTargets}${inlineNote(row)}`;
+    if (n === 0 && !hasDriftDetails) return `${row.name}: stale: ${staleDelta(row)}${staleTargets}${inlineNote(row)}`;
+    if (n === 0 && hasDriftDetails) {
+        const delta =
+            row.installedVersion !== undefined &&
+            row.upstreamVersion !== undefined &&
+            row.installedVersion === row.upstreamVersion
+                ? `local drift, version ${row.installedVersion} unchanged`
+                : staleDelta(row);
+        const lines = [`${row.name}: stale: ${delta}`];
+        appendDiagnosticPathLines(lines, row);
+        if (row.staleTargets !== undefined && row.staleTargets.length > 0)
+            lines.push(`    stale on: ${row.staleTargets.join(', ')}`);
+        const note = declarationNote(row);
+        if (note !== '') lines.push(`    ${note}`);
+        return lines.join('\n');
+    }
     // Multi-file drift: head stays a short scannable row; details hang below as continuations.
     const lines = [`${row.name}: stale: ${staleDelta(row)} (${n} files changed)`];
     const paths = row.changedPaths ?? [];
     const shown = paths.slice(0, MAX_TEXT_CHANGED_PATHS);
     for (const path of shown) lines.push(`    ${path}`);
     if (paths.length > shown.length) lines.push(`    +${paths.length - shown.length} more`);
+    appendDiagnosticPathLines(lines, row);
     if (row.staleTargets !== undefined && row.staleTargets.length > 0)
         lines.push(`    stale on: ${row.staleTargets.join(', ')}`);
     const note = declarationNote(row);

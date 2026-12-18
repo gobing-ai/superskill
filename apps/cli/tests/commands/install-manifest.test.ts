@@ -1769,4 +1769,125 @@ describe('executeInstall recoverable commit and provenance (0174)', () => {
             rmSync(fakeHome, { recursive: true, force: true });
         }
     });
+
+    it('records effective installProfile per target (features, magent, prune) and rejects source/preimage drift under updateGuard (0175 R2/R3)', async () => {
+        const workspace = createTempWorkspace();
+        const pluginRoot = createPlugin(workspace, 'demo', '1.0.0');
+        mkdirSync(join(pluginRoot, 'commands'), { recursive: true });
+        mkdirSync(join(pluginRoot, 'magents', 'alpha'), { recursive: true });
+        mkdirSync(join(pluginRoot, 'magents', 'beta'), { recursive: true });
+        writeFileSync(join(pluginRoot, 'commands', 'run.md'), '---\ndescription: run cmd\n---\n# run\n');
+        writeFileSync(join(pluginRoot, 'magents', 'alpha', 'AGENTS.md'), '# alpha\n');
+        writeFileSync(join(pluginRoot, 'magents', 'beta', 'AGENTS.md'), '# beta\n');
+        const marketplacePath = writeMarketplace(workspace, 'demo', '1.0.0');
+        spyOn(process.stdout, 'write').mockImplementation(() => true);
+
+        await executeInstall('demo', ['codex'], {
+            marketplacePath,
+            features: ['skills'],
+            magent: 'beta',
+            prune: true,
+            global: false,
+            dryRun: false,
+            verbose: false,
+            outputRoot: workspace,
+        });
+        const manifest = readInstallManifest(installManifestPath(workspace, 'codex', 'demo'));
+        expect(manifest.installProfile).toEqual({
+            features: ['skills'],
+            magent: 'beta',
+            prune: true,
+        });
+        expect(existsSync(join(workspace, '.agents', 'skills', 'demo-run', 'SKILL.md'))).toBe(false);
+        expect(readFileSync(join(workspace, 'AGENTS.md'), 'utf-8')).toContain('# beta');
+
+        // Multi-magent install without --magent records magent: null explicitly.
+        const secondRoot = mkdtempSync(join(tmpdir(), 'superskill-manifest-null-magent-'));
+        try {
+            await executeInstall('demo', ['codex'], {
+                marketplacePath,
+                global: false,
+                dryRun: false,
+                verbose: false,
+                outputRoot: secondRoot,
+            });
+            const secondManifest = readInstallManifest(installManifestPath(secondRoot, 'codex', 'demo'));
+            expect(secondManifest.installProfile).toEqual({
+                features: ['skills', 'commands', 'subagents', 'hooks', 'mcp'],
+                magent: null,
+                prune: false,
+            });
+            expect(existsSync(join(secondRoot, 'AGENTS.md'))).toBe(false);
+        } finally {
+            rmSync(secondRoot, { recursive: true, force: true });
+        }
+
+        // Source drift under updateGuard aborts before mutating live files.
+        const liveSkill = join(workspace, '.agents', 'skills', 'demo-a', 'SKILL.md');
+        const beforeSkill = readFileSync(liveSkill, 'utf-8');
+        await expect(
+            executeInstall('demo', ['codex'], {
+                marketplacePath,
+                features: ['skills'],
+                magent: 'beta',
+                prune: true,
+                global: false,
+                dryRun: false,
+                verbose: false,
+                outputRoot: workspace,
+                updateGuard: {
+                    expectedSource: {
+                        upstreamVersion: '1.0.0',
+                        upstreamCanonicalHash: '0'.repeat(64),
+                    },
+                },
+            }),
+        ).rejects.toThrow(/Source drift detected/);
+        expect(readFileSync(liveSkill, 'utf-8')).toBe(beforeSkill);
+
+        // Live preimage drift under updateGuard aborts before mutating live files.
+        await expect(
+            executeInstall('demo', ['codex'], {
+                marketplacePath,
+                features: ['skills'],
+                magent: 'beta',
+                prune: true,
+                global: false,
+                dryRun: false,
+                verbose: false,
+                outputRoot: workspace,
+                updateGuard: {
+                    expectedSource: {
+                        upstreamVersion: '1.0.0',
+                        upstreamCanonicalHash: manifest.upstream.canonicalHash,
+                    },
+                    expectedPreimages: new Map([[realpathSync(liveSkill), 'f'.repeat(64)]]),
+                },
+            }),
+        ).rejects.toThrow(/Live preimage changed before apply/);
+        expect(readFileSync(liveSkill, 'utf-8')).toBe(beforeSkill);
+
+        // Unowned destination collision under updateGuard.ownedPaths aborts before mutating live files (Finding 3).
+        mkdirSync(join(pluginRoot, 'rules'), { recursive: true });
+        writeFileSync(join(pluginRoot, 'rules', 'custom.md'), '# upstream rule\n');
+        mkdirSync(join(workspace, '.agents', 'rules'), { recursive: true });
+        const unownedRule = join(workspace, '.agents', 'rules', 'custom.md');
+        writeFileSync(unownedRule, '# operator private rule\n');
+        await expect(
+            executeInstall('demo', ['antigravity-cli'], {
+                marketplacePath,
+                features: ['skills'],
+                magent: null,
+                prune: false,
+                global: false,
+                dryRun: false,
+                verbose: false,
+                outputRoot: workspace,
+                updateGuard: {
+                    ownedPaths: new Set([realpathSync(liveSkill)]),
+                },
+            }),
+        ).rejects.toThrow(/Unowned destination collision before apply/);
+        expect(readFileSync(unownedRule, 'utf-8')).toBe('# operator private rule\n');
+    });
 });

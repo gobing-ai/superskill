@@ -76,8 +76,54 @@ export interface ObservedNativeReceipt {
 export interface InstallPlanOptions {
     global: boolean;
     outputRoot?: string;
-    magent?: string;
+    magent?: string | null;
     prune?: boolean;
+}
+
+/**
+ * Locally drifted owned path whose upstream bytes are unchanged (`N === B`, `L !== B`).
+ * Preserved untouched on disk during update while retaining its last installed baseline
+ * hash in the updated provenance manifest.
+ */
+export interface PreservedPathRecord {
+    /** Canonical absolute path on disk. */
+    normalizedPath: string;
+    /** Owning root (`scope` or `home`). */
+    rootKind: TransactionRootKind;
+    /** Slash-normalized path relative to its owning root. */
+    relativePath: string;
+    /** Last installed pristine SHA-256 baseline hash `B`. */
+    baselineHash: string;
+    /** Pristine emitted bytes matching `baselineHash`, when available; omitted for shared configs whose baseline bytes predate local edits. */
+    pristineBytes?: Buffer;
+    /** True when the path existed on disk when reviewed (`false` when locally deleted). */
+    liveExisted: boolean;
+}
+
+/** Pre-mutation source identity and live-preimage guard passed from `superskill update` into `executeInstall`. */
+export interface InstallUpdateGuard {
+    /** Source identity reviewed during check; apply aborts if fresh resolution diverges. */
+    expectedSource?: {
+        upstreamVersion: string;
+        upstreamCanonicalHash: string;
+        resolvedRef?: string;
+        commitSha?: string;
+    };
+    /**
+     * Canonical absolute path → expected live SHA-256 hash (`null` when absent),
+     * re-verified under the install mutation guard immediately before mutation.
+     */
+    expectedPreimages?: ReadonlyMap<string, string | null>;
+    /**
+     * Locally drifted paths whose upstream bytes are unchanged (`N === B`) that must
+     * remain untouched on disk while keeping their last installed baseline hash in receipt.
+     */
+    preservedPaths?: ReadonlyMap<string, PreservedPathRecord>;
+    /**
+     * Canonical absolute paths owned by the prior receipt (`B !== null`). Any planned
+     * write outside this set that already exists on disk with differing bytes is rejected.
+     */
+    ownedPaths?: ReadonlySet<string>;
 }
 
 /** Minimal map counts required for mutation planning. */
@@ -91,7 +137,11 @@ export interface InstallPlanMapResult {
     scripts: number;
 }
 
-function canonicalRoot(rootPath: string): string {
+/**
+ * Canonicalize a root directory path, resolving symlinked ancestors (e.g. macOS `/tmp` → `/private/tmp`)
+ * even when trailing directory segments do not yet exist.
+ */
+export function canonicalRoot(rootPath: string): string {
     const resolved = resolve(rootPath);
     if (existsSync(resolved)) return realpathSync(resolved);
     const trailing: string[] = [];
@@ -110,7 +160,11 @@ function isStrictDescendant(rootPath: string, candidatePath: string): boolean {
     return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel);
 }
 
-function resolveRootKindForDir(dir: string, scopeRoot: string, homeRoot: string): TransactionRootKind {
+/**
+ * Determine whether `dir` belongs to `scopeRoot` or a distinct `homeRoot`,
+ * normalizing symlinks on both roots.
+ */
+export function resolveRootKindForDir(dir: string, scopeRoot: string, homeRoot: string): TransactionRootKind {
     const resolvedScope = resolve(scopeRoot);
     const resolvedHome = resolve(homeRoot);
     const realScope = canonicalRoot(resolvedScope);
@@ -136,7 +190,14 @@ function resolveRootKindForDir(dir: string, scopeRoot: string, homeRoot: string)
     return 'scope';
 }
 
-function selectStagedMagents(outputDir: string, plugin: string, requestedMagent?: string): string[] {
+/**
+ * Select the staged magent directory matching `requestedMagent`:
+ * - `null`: explicit no-magent selection (never auto-selects).
+ * - string: prefer exact match, then `<plugin>-<name>`, then suffix `-<name>`.
+ * - `undefined`: auto-select when exactly one plugin-owned magent exists.
+ */
+export function selectStagedMagents(outputDir: string, plugin: string, requestedMagent?: string | null): string[] {
+    if (requestedMagent === null) return [];
     const stagedRoot = join(outputDir, 'magents');
     if (!existsSync(stagedRoot)) return [];
     const staged = readdirSync(stagedRoot)
@@ -149,13 +210,11 @@ function selectStagedMagents(outputDir: string, plugin: string, requestedMagent?
         })
         .sort();
     if (staged.length === 0) return [];
-    if (requestedMagent) {
-        const match = staged.find(
-            (name) =>
-                name === requestedMagent ||
-                name === `${plugin}-${requestedMagent}` ||
-                name.endsWith(`-${requestedMagent}`),
-        );
+    if (requestedMagent !== undefined && requestedMagent.length > 0) {
+        const match =
+            staged.find((name) => name === requestedMagent) ??
+            staged.find((name) => name === `${plugin}-${requestedMagent}`) ??
+            staged.find((name) => name.endsWith(`-${requestedMagent}`));
         return match ? [match] : [];
     }
     const owned = staged.filter((name) => name === plugin || name.startsWith(`${plugin}-`));

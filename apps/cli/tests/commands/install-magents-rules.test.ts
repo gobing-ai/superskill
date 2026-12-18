@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MAGENT_LAYER_FILES, removeEnvVar, setEnvVar, stageMagentsFromDir, TARGETS } from '@gobing-ai/superskill-core';
 import { emitMagents, emitPluginRules, type InstallOptions } from '../../src/commands/install';
+import { canonicalRoot, type PreservedPathRecord } from '../../src/install-transaction';
 
 const originalCwd = process.cwd();
 let tempDir: string | undefined;
@@ -338,5 +339,76 @@ describe('emitPluginRules', () => {
         expect(existsSync(join(fakeHome, '.gemini', 'antigravity-cli', 'rules', 'safety.md'))).toBe(true);
         expect(existsSync(join(fakeHome, '.gemini', 'antigravity-cli', '.agents'))).toBe(false);
         removeEnvVar('HOME_DIR');
+    });
+
+    it('suppresses magent emission when magent is explicitly null and prefers exact plugin-prefixed matches (0175 R2)', () => {
+        const root = makeTempRoot();
+        const outputDir = join(root, 'out');
+        const dest = join(root, 'dest');
+        mkdirSync(join(outputDir, 'magents', 'demo-alpha-foo'), { recursive: true });
+        mkdirSync(join(outputDir, 'magents', 'demo-foo'), { recursive: true });
+        writeFileSync(join(outputDir, 'magents', 'demo-alpha-foo', 'AGENTS.md'), '# alpha-foo\n');
+        writeFileSync(join(outputDir, 'magents', 'demo-foo', 'AGENTS.md'), '# exact-foo\n');
+
+        // Explicit null suppresses emission even if only one package existed.
+        const singleOut = join(root, 'single');
+        mkdirSync(join(singleOut, 'magents', 'demo-only'), { recursive: true });
+        writeFileSync(join(singleOut, 'magents', 'demo-only', 'AGENTS.md'), '# only\n');
+        const suppressed = emitMagents('demo', ['codex'], singleOut, dest, opts({ magent: null }));
+        expect(suppressed.size).toBe(0);
+        expect(existsSync(join(dest, 'AGENTS.md'))).toBe(false);
+
+        // Bare name 'foo' prefers 'demo-foo' over suffix match 'demo-alpha-foo'.
+        emitMagents('demo', ['codex'], outputDir, dest, opts({ magent: 'foo' }));
+        expect(readFileSync(join(dest, 'AGENTS.md'), 'utf-8')).toContain('# exact-foo');
+    });
+
+    it('skips overwriting preserved local rule and magent paths when passed preservedPaths (0175 R1)', () => {
+        const root = makeTempRoot();
+        const pluginRoot = join(root, 'plugins', 'demo');
+        const outputDir = join(root, 'out');
+        const dest = join(root, 'dest');
+        mkdirSync(join(pluginRoot, 'rules'), { recursive: true });
+        mkdirSync(join(outputDir, 'magents', 'demo-only'), { recursive: true });
+        mkdirSync(join(dest, '.agents', 'rules'), { recursive: true });
+        writeFileSync(join(pluginRoot, 'rules', 'keep.md'), '# upstream rule\n');
+        writeFileSync(join(pluginRoot, 'rules', 'fresh.md'), '# fresh rule\n');
+        writeFileSync(join(outputDir, 'magents', 'demo-only', 'AGENTS.md'), '# upstream magent\n');
+        const rulePath = join(dest, '.agents', 'rules', 'keep.md');
+        const magentPath = join(dest, 'AGENTS.md');
+        writeFileSync(rulePath, '# operator local rule\n');
+        writeFileSync(magentPath, '# operator local magent\n');
+
+        const preserved = new Map<string, PreservedPathRecord>([
+            [
+                canonicalRoot(rulePath),
+                {
+                    normalizedPath: canonicalRoot(rulePath),
+                    rootKind: 'scope',
+                    relativePath: '.agents/rules/keep.md',
+                    baselineHash: 'a'.repeat(64),
+                    pristineBytes: Buffer.from('# upstream rule\n'),
+                    liveExisted: true,
+                },
+            ],
+            [
+                canonicalRoot(magentPath),
+                {
+                    normalizedPath: canonicalRoot(magentPath),
+                    rootKind: 'scope',
+                    relativePath: 'AGENTS.md',
+                    baselineHash: 'b'.repeat(64),
+                    pristineBytes: Buffer.from('# upstream magent\n'),
+                    liveExisted: true,
+                },
+            ],
+        ]);
+
+        emitPluginRules(pluginRoot, ['antigravity-cli'], dest, opts(), preserved);
+        emitMagents('demo', ['codex'], outputDir, dest, opts(), preserved);
+
+        expect(readFileSync(rulePath, 'utf-8')).toBe('# operator local rule\n');
+        expect(readFileSync(join(dest, '.agents', 'rules', 'fresh.md'), 'utf-8')).toBe('# fresh rule\n');
+        expect(readFileSync(magentPath, 'utf-8')).toBe('# operator local magent\n');
     });
 });

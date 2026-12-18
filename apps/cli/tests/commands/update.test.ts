@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -8,7 +8,9 @@ import {
     getEnvVar,
     getEnvVars,
     type InstallTarget,
+    installManifestPath,
     listRegularFilesUnder,
+    readInstallManifest,
     removeEnvVar,
     setEnvVar,
     snapshotFiles,
@@ -91,7 +93,8 @@ function writePlugin(root: string, name: string, version: string, body: string):
     const pluginRoot = join(root, 'plugins', name);
     mkdirSync(join(pluginRoot, 'skills'), { recursive: true });
     writeFileSync(join(pluginRoot, 'plugin.json'), JSON.stringify({ name, version }));
-    writeFileSync(join(pluginRoot, 'skills', 'a.md'), body);
+    const content = body.startsWith('---') ? body : `---\nname: a\ndescription: ${name} skill\n---\n${body}`;
+    writeFileSync(join(pluginRoot, 'skills', 'a.md'), content);
     return pluginRoot;
 }
 
@@ -115,10 +118,27 @@ function writeManifest(
         locator?: string;
         target?: InstallTarget;
         grokBot?: { materialize: 'bridge' | 'full' };
+        global?: boolean;
     } = {},
 ): void {
     const upstream = snapshotFiles(pluginRoot, listRegularFilesUnder(pluginRoot));
     const target = extras.target ?? 'codex';
+    const rawSkill = readFileSync(join(pluginRoot, 'skills', 'a.md'), 'utf-8');
+    const emittedBody = rawSkill.replace(/^name:\s*a$/m, `name: ${plugin}-a`);
+    const skillsRel =
+        target === 'opencode'
+            ? extras.global
+                ? '.config/opencode/skills'
+                : '.opencode/skills'
+            : target === 'hermes'
+              ? '.hermes/skills'
+              : target === 'grok-bot'
+                ? 'workflows'
+                : '.agents/skills';
+    const installedPath = join(scope, ...skillsRel.split('/'), `${plugin}-a`, 'SKILL.md');
+    mkdirSync(join(scope, ...skillsRel.split('/'), `${plugin}-a`), { recursive: true });
+    writeFileSync(installedPath, emittedBody);
+    const installed = snapshotFiles(scope, [installedPath]);
     writeInstallManifest(scope, target, plugin, {
         schemaVersion: 1,
         plugin,
@@ -128,7 +148,7 @@ function writeManifest(
         marketplaceLocator: extras.locator,
         installedAt: '2026-08-31T18:00:00.000Z',
         superskillVersion: '0.3.19',
-        installed: upstream,
+        installed,
         upstream,
         ...(extras.grokBot !== undefined ? { grokBot: extras.grokBot } : {}),
     });
@@ -894,7 +914,10 @@ describe('executeUpdate', () => {
         const market = writeMarket(root, 'kk', '0.0.1');
         writeManifest(root, 'kk', pluginRoot, { version: '0.0.1', locator: market });
         // kk-shaped drift: upstream content changed while the declared version stayed 0.0.1.
-        writeFileSync(join(root, 'plugins', 'kk', 'skills', 'a.md'), '# changed upstream\n');
+        writeFileSync(
+            join(root, 'plugins', 'kk', 'skills', 'a.md'),
+            '---\nname: a\ndescription: kk skill\n---\n# changed upstream\n',
+        );
         const stdout = spyOn(process.stdout, 'write').mockImplementation(() => true);
 
         const code = await executeUpdate('kk', ['codex'], {
@@ -918,7 +941,11 @@ describe('executeUpdate', () => {
         const pluginRoot = writePlugin(root, 'kk', '1.0.0', '# old\n');
         const market = writeMarket(root, 'kk', '2.0.0');
         writeManifest(root, 'kk', pluginRoot, { version: '1.0.0', locator: market });
-        for (let i = 1; i <= 12; i += 1) writeFileSync(join(root, 'plugins', 'kk', 'skills', `f${i}.md`), `#${i}\n`);
+        for (let i = 1; i <= 12; i += 1)
+            writeFileSync(
+                join(root, 'plugins', 'kk', 'skills', `f${i}.md`),
+                `---\nname: f${i}\ndescription: skill f${i}\n---\n#${i}\n`,
+            );
         const stdout = spyOn(process.stdout, 'write').mockImplementation(() => true);
 
         const code = await executeUpdate('kk', ['codex'], {
@@ -955,11 +982,11 @@ describe('executeUpdate', () => {
         const market = writeMarket(root, 'kk', '2.0.0');
         const oldRoot = join(root, 'old');
         const oldPluginRoot = writePlugin(oldRoot, 'kk', '1.0.0', '# old\n');
-        writeManifest(root, 'kk', oldPluginRoot, { version: '1.0.0', locator: market, target: 'claude' });
+        writeManifest(root, 'kk', oldPluginRoot, { version: '1.0.0', locator: market, target: 'opencode' });
         writeManifest(root, 'kk', join(root, 'plugins', 'kk'), { version: '2.0.0', locator: market, target: 'codex' });
         const stdout = spyOn(process.stdout, 'write').mockImplementation(() => true);
 
-        const code = await executeUpdate('kk', ['claude', 'codex'], {
+        const code = await executeUpdate('kk', ['opencode', 'codex'], {
             check: true,
             global: false,
             marketplacePath: market,
@@ -970,7 +997,7 @@ describe('executeUpdate', () => {
         stdout.mockRestore();
         expect(code).toBe(1);
         expect(output.match(/kk: stale:/g)).toHaveLength(1);
-        expect(output).toContain('stale on: claude');
+        expect(output).toContain('stale on: opencode');
         expect(output).not.toContain(' [stale on:');
     });
 
@@ -1059,7 +1086,10 @@ describe('executeUpdate', () => {
             join(cacheRoot, 'plugins', 'demo', 'plugin.json'),
             JSON.stringify({ name: 'demo', version: '1.0.0' }),
         );
-        writeFileSync(join(cacheRoot, 'plugins', 'demo', 'skills', 'a.md'), '# old\n');
+        writeFileSync(
+            join(cacheRoot, 'plugins', 'demo', 'skills', 'a.md'),
+            '---\nname: a\ndescription: demo skill\n---\n# old\n',
+        );
         writeFileSync(
             join(cacheRoot, '.superskill-ref.json'),
             JSON.stringify({
@@ -1114,7 +1144,9 @@ describe('executeUpdate', () => {
                 plugins: [{ name: 'demo', source: './plugins/demo', version: '1.0.0' }],
             }),
             'plugins/demo/plugin.json': JSON.stringify({ name: 'demo', version: '1.0.0' }),
-            'plugins/demo/skills/a.md': opts.skillBody,
+            'plugins/demo/skills/a.md': opts.skillBody.startsWith('---')
+                ? opts.skillBody
+                : `---\nname: a\ndescription: demo skill\n---\n${opts.skillBody}`,
         };
         const fetchFn = (async (url: string) => {
             urls.push(url);
@@ -1184,7 +1216,7 @@ describe('executeUpdate', () => {
         // tree/raw requests pinned to the probed commit B (AC6/AC2 semantics).
         expect(urls.filter((url) => url.includes('/commits/'))).toHaveLength(1);
         expect(urls.some((url) => url.includes(`/git/trees/${COMMIT_B}`))).toBe(true);
-        expect(readFileSync(join(cacheRoot, 'plugins', 'demo', 'skills', 'a.md'), 'utf-8')).toBe('# drifted\n');
+        expect(readFileSync(join(cacheRoot, 'plugins', 'demo', 'skills', 'a.md'), 'utf-8')).toContain('# drifted\n');
         const marker = JSON.parse(readFileSync(join(cacheRoot, '.superskill-ref.json'), 'utf-8')) as Record<
             string,
             string
@@ -1193,7 +1225,7 @@ describe('executeUpdate', () => {
         expect(marker.treeSha).toBe(TREE_B);
         // --check mutates the acquisition cache only: receipt and installed outputs stay byte-identical.
         expect(readFileSync(manifestPath, 'utf-8')).toBe(receiptBefore);
-        expect(readFileSync(installedSkill, 'utf-8')).toBe('# old\n');
+        expect(readFileSync(installedSkill, 'utf-8')).toContain('# old\n');
     });
 
     // AC6: apply re-installs through the receipt's original locator and forwards the run's
@@ -1927,5 +1959,859 @@ describe('update report-only CLI error boundary (H24 / task 0173)', () => {
         expect(envelope.rows.some((row) => row.name === 'demo' && row.status === 'stale')).toBe(true);
         expect(readFileSync(manifestPath, 'utf-8')).toBe(manifestBefore);
         expect(readFileSync(pluginFile, 'utf-8')).toBe(pluginBefore);
+    });
+});
+
+describe('executeInstall + executeUpdate integrity and profile replay (G5 / task 0175)', () => {
+    /** Run `executeUpdate --check --json` and parse the envelope cleanly. */
+    async function checkJson(
+        name: string | undefined,
+        targets: readonly InstallTarget[],
+        opts: { global: boolean; outputRoot?: string; marketplacePath?: string },
+        deps: Parameters<typeof executeUpdate>[3] = {},
+    ): Promise<{ code: number; envelope: UpdateJsonEnvelope }> {
+        const stdout = spyOn(process.stdout, 'write').mockImplementation(() => true);
+        stdout.mockClear();
+        const code = await executeUpdate(
+            name,
+            targets,
+            { check: true, json: true, ...opts },
+            { listBundledPlugins: () => [], ...deps },
+        );
+        const out = stdout.mock.calls.map((c) => String(c[0])).join('');
+        stdout.mockRestore();
+        return { code, envelope: JSON.parse(out) as UpdateJsonEnvelope };
+    }
+
+    it('AC1/R1: reports local rule drift on unchanged upstream, preserves non-overlapping local edit without adopting it as baseline, and refuses overlapping upstream overwrite', async () => {
+        const root = workspace();
+        const marketRoot = join(root, 'market');
+        const pluginRoot = writePlugin(marketRoot, 'demo', '1.0.0', '# skill v1\n');
+        mkdirSync(join(pluginRoot, 'rules'), { recursive: true });
+        writeFileSync(join(pluginRoot, 'rules', 'guard.md'), '# rule v1\n');
+        const market = writeMarket(marketRoot, 'demo', '1.0.0');
+
+        const projectRoot = join(root, 'project');
+        mkdirSync(projectRoot, { recursive: true });
+        spyOn(process.stdout, 'write').mockImplementation(() => true);
+        await installNs.executeInstall('demo', ['antigravity-cli'], {
+            marketplacePath: market,
+            global: false,
+            dryRun: false,
+            verbose: false,
+            outputRoot: projectRoot,
+        });
+
+        const liveRule = join(projectRoot, '.agents', 'rules', 'guard.md');
+        const liveSkill = join(projectRoot, '.agents', 'skills', 'demo-a', 'SKILL.md');
+        expect(readFileSync(liveRule, 'utf-8')).toBe('# rule v1\n');
+
+        // 1. Operator edits the installed rule locally while upstream is unchanged.
+        writeFileSync(liveRule, '# operator custom rule\n');
+        const unchangedCheck = await checkJson('demo', ['antigravity-cli'], { global: false, outputRoot: projectRoot });
+        expect(unchangedCheck.code).toBe(1);
+        expect(unchangedCheck.envelope.rows[0]).toMatchObject({
+            name: 'demo',
+            status: 'stale',
+            localChangedPaths: ['.agents/rules/guard.md'],
+        });
+        expect(unchangedCheck.envelope.rows[0]?.conflictingPaths).toBeUndefined();
+
+        // Bare update with unchanged upstream preserves local edit untouched.
+        const preserveOut = spyOn(process.stdout, 'write').mockImplementation(() => true);
+        const preserveCode = await executeUpdate(
+            'demo',
+            ['antigravity-cli'],
+            { check: false, global: false, outputRoot: projectRoot },
+            { listBundledPlugins: () => [] },
+        );
+        const preserveText = preserveOut.mock.calls.map((c) => String(c[0])).join('');
+        preserveOut.mockRestore();
+        expect(preserveCode).toBe(0);
+        expect(preserveText).toContain('preserved');
+        expect(readFileSync(liveRule, 'utf-8')).toBe('# operator custom rule\n');
+
+        // 2. Non-overlapping upstream change (skill v2, rule still v1): updates skill AND preserves local rule!
+        writeFileSync(join(pluginRoot, 'skills', 'a.md'), '---\nname: a\ndescription: demo skill\n---\n# skill v2\n');
+        writeMarket(marketRoot, 'demo', '1.1.0');
+        writeFileSync(join(pluginRoot, 'plugin.json'), JSON.stringify({ name: 'demo', version: '1.1.0' }));
+
+        const nonOverlapApply = spyOn(process.stdout, 'write').mockImplementation(() => true);
+        const applyCode = await executeUpdate(
+            'demo',
+            ['antigravity-cli'],
+            { check: false, global: false, outputRoot: projectRoot },
+            { listBundledPlugins: () => [] },
+        );
+        nonOverlapApply.mockRestore();
+        expect(applyCode).toBe(0);
+        expect(readFileSync(liveSkill, 'utf-8')).toContain('# skill v2');
+        expect(readFileSync(liveRule, 'utf-8')).toBe('# operator custom rule\n');
+
+        // Receipt must NOT adopt operator edit as pristine baseline: next check STILL reports local drift!
+        const postApplyCheck = await checkJson('demo', ['antigravity-cli'], { global: false, outputRoot: projectRoot });
+        expect(postApplyCheck.code).toBe(1);
+        expect(postApplyCheck.envelope.rows[0]?.localChangedPaths).toEqual(['.agents/rules/guard.md']);
+
+        // 3. Overlapping upstream change to rules/guard.md → conflict (unavailable, exit 2), refuses overwrite!
+        writeFileSync(join(pluginRoot, 'rules', 'guard.md'), '# rule v2 upstream\n');
+        writeMarket(marketRoot, 'demo', '2.0.0');
+        writeFileSync(join(pluginRoot, 'plugin.json'), JSON.stringify({ name: 'demo', version: '2.0.0' }));
+
+        const conflictCheck = await checkJson('demo', ['antigravity-cli'], { global: false, outputRoot: projectRoot });
+        expect(conflictCheck.code).toBe(2);
+        expect(conflictCheck.envelope.rows[0]).toMatchObject({
+            name: 'demo',
+            status: 'unavailable',
+            localChangedPaths: ['.agents/rules/guard.md'],
+            conflictingPaths: ['.agents/rules/guard.md'],
+        });
+        expect(conflictCheck.envelope.rows[0]?.reason).toContain('.agents/rules/guard.md');
+
+        const conflictApplyOut = spyOn(process.stdout, 'write').mockImplementation(() => true);
+        const conflictApplyCode = await executeUpdate(
+            'demo',
+            ['antigravity-cli'],
+            { check: false, global: false, outputRoot: projectRoot },
+            { listBundledPlugins: () => [] },
+        );
+        const conflictApplyText = conflictApplyOut.mock.calls.map((c) => String(c[0])).join('');
+        conflictApplyOut.mockRestore();
+        expect(conflictApplyCode).toBe(2);
+        expect(conflictApplyText).not.toContain('Updating demo…');
+        expect(readFileSync(liveRule, 'utf-8')).toBe('# operator custom rule\n');
+    });
+
+    it('R1: reports missing owned files as local drift, preserves deletion on untouched upstream, and conflicts when upstream modifies missing file', async () => {
+        const root = workspace();
+        const marketRoot = join(root, 'market');
+        const pluginRoot = writePlugin(marketRoot, 'demo', '1.0.0', '# skill v1\n');
+        mkdirSync(join(pluginRoot, 'rules'), { recursive: true });
+        writeFileSync(join(pluginRoot, 'rules', 'r1.md'), '# rule v1\n');
+        const market = writeMarket(marketRoot, 'demo', '1.0.0');
+        const projectRoot = join(root, 'project');
+        mkdirSync(projectRoot, { recursive: true });
+        spyOn(process.stdout, 'write').mockImplementation(() => true);
+        await installNs.executeInstall('demo', ['antigravity-cli'], {
+            marketplacePath: market,
+            global: false,
+            dryRun: false,
+            verbose: false,
+            outputRoot: projectRoot,
+        });
+
+        const liveRule = join(projectRoot, '.agents', 'rules', 'r1.md');
+        rmSync(liveRule);
+
+        const missingCheck = await checkJson('demo', ['antigravity-cli'], { global: false, outputRoot: projectRoot });
+        expect(missingCheck.code).toBe(1);
+        expect(missingCheck.envelope.rows[0]?.missingPaths).toEqual(['.agents/rules/r1.md']);
+
+        // Non-overlapping skill update keeps deleted rule absent and still tracked in receipt.
+        writeFileSync(join(pluginRoot, 'skills', 'a.md'), '---\nname: a\ndescription: demo skill\n---\n# skill v2\n');
+        writeMarket(marketRoot, 'demo', '1.1.0');
+        const out1 = spyOn(process.stdout, 'write').mockImplementation(() => true);
+        const code1 = await executeUpdate(
+            'demo',
+            ['antigravity-cli'],
+            { check: false, global: false, outputRoot: projectRoot },
+            { listBundledPlugins: () => [] },
+        );
+        out1.mockRestore();
+        expect(code1).toBe(0);
+        expect(existsSync(liveRule)).toBe(false);
+
+        // Upstream modifies the deleted rule → conflict!
+        writeFileSync(join(pluginRoot, 'rules', 'r1.md'), '# rule v2\n');
+        writeMarket(marketRoot, 'demo', '2.0.0');
+        const conflictCheck = await checkJson('demo', ['antigravity-cli'], { global: false, outputRoot: projectRoot });
+        expect(conflictCheck.code).toBe(2);
+        expect(conflictCheck.envelope.rows[0]?.missingPaths).toEqual(['.agents/rules/r1.md']);
+        expect(conflictCheck.envelope.rows[0]?.conflictingPaths).toEqual(['.agents/rules/r1.md']);
+    });
+
+    it('R3: refuses replacing an unowned rule with the same basename when content differs, and allows identical bytes', async () => {
+        const root = workspace();
+        const marketRoot = join(root, 'market');
+        const pluginRoot = writePlugin(marketRoot, 'demo', '1.0.0', '# skill v1\n');
+        const market = writeMarket(marketRoot, 'demo', '1.0.0');
+        const projectRoot = join(root, 'project');
+        mkdirSync(join(projectRoot, '.agents', 'rules'), { recursive: true });
+        const unownedRule = join(projectRoot, '.agents', 'rules', 'team.md');
+        writeFileSync(unownedRule, '# operator private team rule\n');
+
+        spyOn(process.stdout, 'write').mockImplementation(() => true);
+        await installNs.executeInstall('demo', ['antigravity-cli'], {
+            marketplacePath: market,
+            global: false,
+            dryRun: false,
+            verbose: false,
+            outputRoot: projectRoot,
+        });
+
+        // Upstream adds rules/team.md with differing content → must conflict and leave operator rule untouched!
+        mkdirSync(join(pluginRoot, 'rules'), { recursive: true });
+        writeFileSync(join(pluginRoot, 'rules', 'team.md'), '# upstream team rule\n');
+        writeMarket(marketRoot, 'demo', '2.0.0');
+
+        const collision = await checkJson('demo', ['antigravity-cli'], { global: false, outputRoot: projectRoot });
+        expect(collision.code).toBe(2);
+        expect(collision.envelope.rows[0]?.status).toBe('unavailable');
+        expect(collision.envelope.rows[0]?.conflictingPaths).toEqual(['.agents/rules/team.md']);
+
+        const applyOut = spyOn(process.stdout, 'write').mockImplementation(() => true);
+        const applyCode = await executeUpdate(
+            'demo',
+            ['antigravity-cli'],
+            { check: false, global: false, outputRoot: projectRoot },
+            { listBundledPlugins: () => [] },
+        );
+        applyOut.mockRestore();
+        expect(applyCode).toBe(2);
+        expect(readFileSync(unownedRule, 'utf-8')).toBe('# operator private team rule\n');
+
+        // When upstream matches existing unowned bytes identically, update is allowed.
+        writeFileSync(join(pluginRoot, 'rules', 'team.md'), '# operator private team rule\n');
+        const identical = await checkJson('demo', ['antigravity-cli'], { global: false, outputRoot: projectRoot });
+        expect(identical.code).toBe(1);
+        expect(identical.envelope.rows[0]?.status).toBe('stale');
+        expect(identical.envelope.rows[0]?.conflictingPaths).toBeUndefined();
+    });
+
+    it('R1: treats shared MCP config divergence conservatively when upstream MCP changes, but preserves local config edits when only skills change', async () => {
+        const root = workspace();
+        const marketRoot = join(root, 'market');
+        const pluginRoot = writePlugin(marketRoot, 'demo', '1.0.0', '# skill v1\n');
+        writeFileSync(
+            join(pluginRoot, 'mcp.json'),
+            JSON.stringify({ mcpServers: { demo: { command: 'echo', args: ['v1'] } } }),
+        );
+        const market = writeMarket(marketRoot, 'demo', '1.0.0');
+        const projectRoot = join(root, 'project');
+        mkdirSync(projectRoot, { recursive: true });
+        spyOn(process.stdout, 'write').mockImplementation(() => true);
+        await installNs.executeInstall('demo', ['codex'], {
+            marketplacePath: market,
+            global: false,
+            dryRun: false,
+            verbose: false,
+            outputRoot: projectRoot,
+        });
+
+        const codexConfig = join(projectRoot, '.codex', 'config.toml');
+        const customConfig = `${readFileSync(codexConfig, 'utf-8')}\n# operator custom setting\n`;
+        writeFileSync(codexConfig, customConfig);
+
+        // Skill changes while mcp.json unchanged → preserves local config.toml and updates skill.
+        writeFileSync(join(pluginRoot, 'skills', 'a.md'), '---\nname: a\ndescription: demo skill\n---\n# skill v2\n');
+        writeMarket(marketRoot, 'demo', '1.1.0');
+        const out1 = spyOn(process.stdout, 'write').mockImplementation(() => true);
+        const code1 = await executeUpdate(
+            'demo',
+            ['codex'],
+            { check: false, global: false, outputRoot: projectRoot },
+            { listBundledPlugins: () => [] },
+        );
+        out1.mockRestore();
+        expect(code1).toBe(0);
+        expect(readFileSync(codexConfig, 'utf-8')).toBe(customConfig);
+        expect(readFileSync(join(projectRoot, '.agents', 'skills', 'demo-a', 'SKILL.md'), 'utf-8')).toContain(
+            '# skill v2',
+        );
+
+        // Now upstream changes mcp.json → conservative conflict on .codex/config.toml!
+        writeFileSync(
+            join(pluginRoot, 'mcp.json'),
+            JSON.stringify({ mcpServers: { demo: { command: 'echo', args: ['v2'] } } }),
+        );
+        writeMarket(marketRoot, 'demo', '2.0.0');
+        const conflict = await checkJson('demo', ['codex'], { global: false, outputRoot: projectRoot });
+        expect(conflict.code).toBe(2);
+        expect(conflict.envelope.rows[0]?.status).toBe('unavailable');
+        expect(conflict.envelope.rows[0]?.conflictingPaths).toEqual(['.codex/config.toml']);
+    });
+
+    it('AC2/R2: replays recorded filtered artifact profile and explicit multi-magent selection across updates', async () => {
+        const root = workspace();
+        const marketRoot = join(root, 'market');
+        const pluginRoot = writePlugin(marketRoot, 'demo', '1.0.0', '# skill v1\n');
+        mkdirSync(join(pluginRoot, 'commands'), { recursive: true });
+        mkdirSync(join(pluginRoot, 'magents', 'alpha'), { recursive: true });
+        mkdirSync(join(pluginRoot, 'magents', 'beta'), { recursive: true });
+        writeFileSync(join(pluginRoot, 'commands', 'run.md'), '---\ndescription: run cmd\n---\n# cmd v1\n');
+        writeFileSync(join(pluginRoot, 'magents', 'alpha', 'AGENTS.md'), '# alpha v1\n');
+        writeFileSync(join(pluginRoot, 'magents', 'beta', 'AGENTS.md'), '# beta v1\n');
+        const market = writeMarket(marketRoot, 'demo', '1.0.0');
+
+        const projectRoot = join(root, 'project');
+        mkdirSync(projectRoot, { recursive: true });
+        spyOn(process.stdout, 'write').mockImplementation(() => true);
+        await installNs.executeInstall('demo', ['codex'], {
+            marketplacePath: market,
+            features: ['skills'],
+            magent: 'beta',
+            prune: false,
+            global: false,
+            dryRun: false,
+            verbose: false,
+            outputRoot: projectRoot,
+        });
+
+        expect(existsSync(join(projectRoot, '.agents', 'skills', 'demo-run', 'SKILL.md'))).toBe(false);
+        expect(readFileSync(join(projectRoot, 'AGENTS.md'), 'utf-8')).toContain('# beta v1');
+
+        // Upstream updates skill, command, and both magents.
+        writeFileSync(join(pluginRoot, 'skills', 'a.md'), '---\nname: a\ndescription: demo skill\n---\n# skill v2\n');
+        writeFileSync(join(pluginRoot, 'commands', 'run.md'), '---\ndescription: run cmd\n---\n# cmd v2\n');
+        writeFileSync(join(pluginRoot, 'magents', 'alpha', 'AGENTS.md'), '# alpha v2\n');
+        writeFileSync(join(pluginRoot, 'magents', 'beta', 'AGENTS.md'), '# beta v2\n');
+        writeMarket(marketRoot, 'demo', '2.0.0');
+
+        const applyOut = spyOn(process.stdout, 'write').mockImplementation(() => true);
+        const code = await executeUpdate(
+            'demo',
+            ['codex'],
+            { check: false, global: false, outputRoot: projectRoot },
+            { listBundledPlugins: () => [] },
+        );
+        applyOut.mockRestore();
+        expect(code).toBe(0);
+        // Retained features: ['skills'] (no command skill emitted) and magent: 'beta'.
+        expect(existsSync(join(projectRoot, '.agents', 'skills', 'demo-run', 'SKILL.md'))).toBe(false);
+        expect(readFileSync(join(projectRoot, '.agents', 'skills', 'demo-a', 'SKILL.md'), 'utf-8')).toContain(
+            '# skill v2',
+        );
+        expect(readFileSync(join(projectRoot, 'AGENTS.md'), 'utf-8')).toContain('# beta v2');
+        expect(readInstallManifest(installManifestPath(projectRoot, 'codex', 'demo')).installProfile).toEqual({
+            features: ['skills'],
+            magent: 'beta',
+            prune: false,
+        });
+    });
+
+    it('AC2/R2: refuses ambiguous legacy receipts (multi-magent and filtered artifact classes) with path-specific guidance', async () => {
+        const root = workspace();
+        const marketRoot = join(root, 'market');
+        const pluginRoot = writePlugin(marketRoot, 'demo', '1.0.0', '# skill v1\n');
+        mkdirSync(join(pluginRoot, 'commands'), { recursive: true });
+        mkdirSync(join(pluginRoot, 'magents', 'alpha'), { recursive: true });
+        mkdirSync(join(pluginRoot, 'magents', 'beta'), { recursive: true });
+        writeFileSync(join(pluginRoot, 'commands', 'run.md'), '---\ndescription: run\n---\n# cmd\n');
+        writeFileSync(join(pluginRoot, 'magents', 'alpha', 'AGENTS.md'), '# alpha\n');
+        writeFileSync(join(pluginRoot, 'magents', 'beta', 'AGENTS.md'), '# beta\n');
+        const market = writeMarket(marketRoot, 'demo', '2.0.0');
+
+        // Case A: Legacy receipt with AGENTS.md installed from a multi-magent plugin (no installProfile).
+        const scopeA = join(root, 'scope-a');
+        mkdirSync(join(scopeA, '.agents', 'skills', 'demo-a'), { recursive: true });
+        const skillA = join(scopeA, '.agents', 'skills', 'demo-a', 'SKILL.md');
+        const agentsA = join(scopeA, 'AGENTS.md');
+        writeFileSync(skillA, '---\nname: demo-a\ndescription: demo skill\n---\n# skill v1\n');
+        writeFileSync(agentsA, '# alpha\n');
+        const upstream = snapshotFiles(pluginRoot, listRegularFilesUnder(pluginRoot));
+        writeInstallManifest(scopeA, 'codex', 'demo', {
+            schemaVersion: 1,
+            plugin: 'demo',
+            target: 'codex',
+            channel: 'marketplace',
+            upstreamVersion: '1.0.0',
+            marketplaceLocator: market,
+            installedAt: '2026-08-31T18:00:00.000Z',
+            superskillVersion: '0.3.19',
+            installed: snapshotFiles(scopeA, [skillA, agentsA]),
+            upstream,
+        });
+        let installsA = 0;
+        const resA = await checkJson(
+            'demo',
+            ['codex'],
+            { global: false, outputRoot: scopeA },
+            {
+                executeInstall: async () => {
+                    installsA += 1;
+                },
+            },
+        );
+        expect(resA.code).toBe(2);
+        expect(resA.envelope.rows[0]?.status).toBe('unavailable');
+        expect(resA.envelope.rows[0]?.reason).toContain(installManifestPath(scopeA, 'codex', 'demo'));
+        expect(resA.envelope.rows[0]?.reason).toContain('--magent');
+        expect(installsA).toBe(0);
+
+        // Case B: Legacy receipt missing command outputs on a skills+commands plugin (filtered pre-0175).
+        const scopeB = join(root, 'scope-b');
+        mkdirSync(join(scopeB, '.agents', 'skills', 'demo-a'), { recursive: true });
+        const skillB = join(scopeB, '.agents', 'skills', 'demo-a', 'SKILL.md');
+        writeFileSync(skillB, '---\nname: demo-a\ndescription: demo skill\n---\n# skill v1\n');
+        writeInstallManifest(scopeB, 'codex', 'demo', {
+            schemaVersion: 1,
+            plugin: 'demo',
+            target: 'codex',
+            channel: 'marketplace',
+            upstreamVersion: '1.0.0',
+            marketplaceLocator: market,
+            installedAt: '2026-08-31T18:00:00.000Z',
+            superskillVersion: '0.3.19',
+            installed: snapshotFiles(scopeB, [skillB]),
+            upstream,
+        });
+        const resB = await checkJson('demo', ['codex'], { global: false, outputRoot: scopeB });
+        expect(resB.code).toBe(2);
+        expect(resB.envelope.rows[0]?.status).toBe('unavailable');
+        expect(resB.envelope.rows[0]?.reason).toContain('commands');
+        expect(resB.envelope.rows[0]?.reason).toContain('superskill install demo --targets codex --no-global');
+    });
+
+    it('R3: rejects remote source drift between check and apply before writing target files', async () => {
+        const root = workspace();
+        testHome = mkdtempSync(join(tmpdir(), 'superskill-update-drift-home-'));
+        setEnvVar('HOME_DIR', testHome);
+
+        const COMMIT_1 = '1000000000000000000000000000000000000001';
+        const TREE_1 = '2000000000000000000000000000000000000001';
+        const COMMIT_2 = '1000000000000000000000000000000000000002';
+        const TREE_2 = '2000000000000000000000000000000000000002';
+        const COMMIT_3 = '1000000000000000000000000000000000000003';
+        const TREE_3 = '2000000000000000000000000000000000000003';
+
+        let probeCount = 0;
+        const makeFetch = (phase: 'install' | 'drift'): typeof fetch =>
+            (async (url: string) => {
+                let commit = COMMIT_1;
+                let tree = TREE_1;
+                let body = '# v1\n';
+                if (phase === 'drift') {
+                    if (url.includes('/commits/')) probeCount += 1;
+                    if (probeCount <= 1) {
+                        commit = COMMIT_2;
+                        tree = TREE_2;
+                        body = '# v2 reviewed\n';
+                    } else {
+                        commit = COMMIT_3;
+                        tree = TREE_3;
+                        body = '# v3 surprise drift\n';
+                    }
+                }
+                if (url.includes('/commits/')) return new Response(commit, { status: 200 });
+                if (url.includes('/git/trees/')) {
+                    return new Response(
+                        JSON.stringify({
+                            sha: tree,
+                            branch: commit,
+                            tree: [
+                                { path: '.claude-plugin/marketplace.json', type: 'blob', sha: 'm1' },
+                                { path: 'plugins/demo/plugin.json', type: 'blob', sha: 'p1' },
+                                { path: 'plugins/demo/skills/a.md', type: 'blob', sha: 's1' },
+                            ],
+                        }),
+                        { status: 200, headers: { 'Content-Type': 'application/json' } },
+                    );
+                }
+                if (url.endsWith('/.claude-plugin/marketplace.json')) {
+                    return new Response(
+                        JSON.stringify({
+                            name: 'superskill',
+                            plugins: [{ name: 'demo', source: './plugins/demo', version: '1.0.0' }],
+                        }),
+                        { status: 200 },
+                    );
+                }
+                if (url.endsWith('/plugins/demo/plugin.json')) {
+                    return new Response(JSON.stringify({ name: 'demo', version: '1.0.0' }), { status: 200 });
+                }
+                if (url.endsWith('/plugins/demo/skills/a.md')) {
+                    return new Response(`---\nname: a\ndescription: demo\n---\n${body}`, { status: 200 });
+                }
+                return new Response('not found', { status: 404 });
+            }) as unknown as typeof fetch;
+
+        const projectRoot = join(root, 'project');
+        mkdirSync(projectRoot, { recursive: true });
+        spyOn(process.stdout, 'write').mockImplementation(() => true);
+        await installNs.executeInstall(
+            'demo',
+            ['codex'],
+            {
+                marketplacePath: 'gobing-ai/superskill',
+                global: false,
+                dryRun: false,
+                verbose: false,
+                outputRoot: projectRoot,
+            },
+            { fetchFn: makeFetch('install') },
+        );
+        const liveSkill = join(projectRoot, '.agents', 'skills', 'demo-a', 'SKILL.md');
+        const beforeBytes = readFileSync(liveSkill, 'utf-8');
+
+        await expect(
+            executeUpdate(
+                'demo',
+                ['codex'],
+                { check: false, global: false, outputRoot: projectRoot },
+                { fetchFn: makeFetch('drift'), listBundledPlugins: () => [] },
+            ),
+        ).rejects.toThrow(/Source drift detected/);
+        expect(readFileSync(liveSkill, 'utf-8')).toBe(beforeBytes);
+    });
+
+    it('resolves native home-rooted receipts against HOME_DIR, reports unchecked with live drift, and never auto-applies (0175)', async () => {
+        const root = workspace();
+        testHome = mkdtempSync(join(tmpdir(), 'superskill-update-native-home-'));
+        setEnvVar('HOME_DIR', testHome);
+        const marketRoot = join(root, 'market');
+        const pluginRoot = writePlugin(marketRoot, 'demo', '1.0.0', '# v1\n');
+        const market = writeMarket(marketRoot, 'demo', '2.0.0');
+        const projectRoot = join(root, 'project');
+        mkdirSync(projectRoot, { recursive: true });
+
+        // Native project install whose installed files live under HOME_DIR (installedRoot: 'home').
+        const homeFile = join(testHome, '.claude', 'plugins', 'cache', 'superskill', 'demo', 'SKILL.md');
+        mkdirSync(join(testHome, '.claude', 'plugins', 'cache', 'superskill', 'demo'), { recursive: true });
+        writeFileSync(homeFile, '# native v1\n');
+        const installed = snapshotFiles(testHome, [homeFile]);
+        const upstream = snapshotFiles(pluginRoot, listRegularFilesUnder(pluginRoot));
+        writeInstallManifest(projectRoot, 'claude', 'demo', {
+            schemaVersion: 1,
+            plugin: 'demo',
+            target: 'claude',
+            channel: 'marketplace',
+            upstreamVersion: '1.0.0',
+            marketplaceLocator: market,
+            installedAt: '2026-08-31T18:00:00.000Z',
+            superskillVersion: '0.4.3',
+            installed,
+            upstream,
+            installedRoot: 'home',
+        });
+
+        // Edit the home-rooted native file.
+        writeFileSync(homeFile, '# operator edited native cache\n');
+        let nativeInstallCalls = 0;
+        const res = await checkJson(
+            'demo',
+            ['claude'],
+            { global: false, outputRoot: projectRoot },
+            {
+                executeInstall: async () => {
+                    nativeInstallCalls += 1;
+                },
+            },
+        );
+        expect(res.code).toBe(0);
+        expect(res.envelope.rows[0]).toMatchObject({
+            name: 'demo',
+            status: 'unchecked',
+            localChangedPaths: ['.claude/plugins/cache/superskill/demo/SKILL.md'],
+        });
+        expect(res.envelope.rows[0]?.missingPaths).toBeUndefined();
+        expect(res.envelope.rows[0]?.reason).toContain('superskill install demo --targets claude --no-global');
+
+        const mutOut = spyOn(process.stdout, 'write').mockImplementation(() => true);
+        const mutCode = await executeUpdate(
+            'demo',
+            ['claude'],
+            { check: false, global: false, outputRoot: projectRoot },
+            {
+                listBundledPlugins: () => [],
+                executeInstall: async () => {
+                    nativeInstallCalls += 1;
+                },
+            },
+        );
+        mutOut.mockRestore();
+        expect(mutCode).toBe(0);
+        expect(nativeInstallCalls).toBe(0);
+    });
+
+    it('reports live drift on a bundled plugin even when npm version is unchanged without printing npm upgrade', async () => {
+        const root = workspace();
+        const pluginRoot = writePlugin(root, 'cc', '0.4.3', '# cc\n');
+        writeManifest(root, 'cc', pluginRoot, { version: '0.4.3', channel: 'bundled' });
+        const liveSkill = join(root, '.agents', 'skills', 'cc-a', 'SKILL.md');
+        writeFileSync(liveSkill, '# locally edited bundled skill\n');
+
+        const check = await checkJson(
+            'cc',
+            ['codex'],
+            { global: false, outputRoot: root },
+            { npmLatest: async () => '0.4.3' },
+        );
+        expect(check.code).toBe(1);
+        expect(check.envelope.rows[0]).toMatchObject({
+            name: 'cc',
+            status: 'stale',
+            channel: 'bundled',
+            localChangedPaths: ['.agents/skills/cc-a/SKILL.md'],
+        });
+
+        const stdout = spyOn(process.stdout, 'write').mockImplementation(() => true);
+        const code = await executeUpdate(
+            'cc',
+            ['codex'],
+            { check: false, global: false, outputRoot: root },
+            {
+                npmLatest: async () => '0.4.3',
+                executeInstall: async () => {
+                    throw new Error('bundled must not call executeInstall');
+                },
+            },
+        );
+        const text = stdout.mock.calls.map((c) => String(c[0])).join('');
+        stdout.mockRestore();
+        expect(code).toBe(0);
+        expect(text).toContain('local drift, version 0.4.3 unchanged');
+        expect(text).not.toContain('npm i -g @gobing-ai/superskill@latest');
+    });
+
+    it('respects distinct per-target profiles on disjoint targets and blocks incompatible shared-path writes (0175)', async () => {
+        const root = workspace();
+        const marketRoot = join(root, 'market');
+        const pluginRoot = writePlugin(marketRoot, 'demo', '1.0.0', '# skill v1\n');
+        mkdirSync(join(pluginRoot, 'commands'), { recursive: true });
+        writeFileSync(join(pluginRoot, 'commands', 'run.md'), '---\ndescription: run\n---\n# cmd v1\n');
+        const market = writeMarket(marketRoot, 'demo', '1.0.0');
+
+        const projectRoot = join(root, 'project');
+        mkdirSync(projectRoot, { recursive: true });
+        spyOn(process.stdout, 'write').mockImplementation(() => true);
+        // codex installed with skills only; opencode installed with skills + commands (disjoint write roots).
+        await installNs.executeInstall('demo', ['codex'], {
+            marketplacePath: market,
+            features: ['skills'],
+            global: false,
+            dryRun: false,
+            verbose: false,
+            outputRoot: projectRoot,
+        });
+        await installNs.executeInstall('demo', ['opencode'], {
+            marketplacePath: market,
+            features: ['skills', 'commands'],
+            global: false,
+            dryRun: false,
+            verbose: false,
+            outputRoot: projectRoot,
+        });
+
+        writeFileSync(join(pluginRoot, 'skills', 'a.md'), '---\nname: a\ndescription: demo skill\n---\n# skill v2\n');
+        writeFileSync(join(pluginRoot, 'commands', 'run.md'), '---\ndescription: run\n---\n# cmd v2\n');
+        writeMarket(marketRoot, 'demo', '2.0.0');
+
+        const applyOut = spyOn(process.stdout, 'write').mockImplementation(() => true);
+        const code = await executeUpdate(
+            'demo',
+            ['codex', 'opencode'],
+            { check: false, global: false, outputRoot: projectRoot },
+            { listBundledPlugins: () => [] },
+        );
+        applyOut.mockRestore();
+        expect(code).toBe(0);
+        // codex stayed skills-only; opencode updated both skills and commands!
+        expect(existsSync(join(projectRoot, '.agents', 'skills', 'demo-run', 'SKILL.md'))).toBe(false);
+        expect(readFileSync(join(projectRoot, '.opencode', 'commands', 'demo-run.md'), 'utf-8')).toContain('# cmd v2');
+
+        // Global scope round-trip with HOME_DIR and --prune protection.
+        const globalHome = mkdtempSync(join(tmpdir(), 'superskill-update-global-rt-'));
+        try {
+            setEnvVar('HOME_DIR', globalHome);
+            writeFileSync(
+                join(pluginRoot, 'skills', 'extra.md'),
+                '---\nname: extra\ndescription: extra skill\n---\n# extra v1\n',
+            );
+            writeMarket(marketRoot, 'demo', '2.1.0');
+            await installNs.executeInstall('demo', ['codex'], {
+                marketplacePath: market,
+                prune: true,
+                global: true,
+                dryRun: false,
+                verbose: false,
+            });
+            const extraSkill = join(globalHome, '.agents', 'skills', 'demo-extra', 'SKILL.md');
+            expect(existsSync(extraSkill)).toBe(true);
+            // Operator edits demo-extra locally; upstream then removes extra.md → prune refuses deletion!
+            writeFileSync(extraSkill, '# operator edited extra\n');
+            rmSync(join(pluginRoot, 'skills', 'extra.md'));
+            writeMarket(marketRoot, 'demo', '3.0.0');
+
+            const pruneConflict = await checkJson('demo', ['codex'], { global: true });
+            expect(pruneConflict.code).toBe(2);
+            expect(pruneConflict.envelope.rows[0]?.status).toBe('unavailable');
+            expect(pruneConflict.envelope.rows[0]?.conflictingPaths).toEqual(['.agents/skills/demo-extra/SKILL.md']);
+            expect(readFileSync(extraSkill, 'utf-8')).toBe('# operator edited extra\n');
+        } finally {
+            rmSync(globalHome, { recursive: true, force: true });
+        }
+    });
+
+    it('Finding 2: preserves real operator keys in shared configs (.codex/config.toml & opencode.jsonc), retains original baseline hash B, and keeps reporting local drift after non-overlapping update', async () => {
+        const root = workspace();
+        const marketRoot = join(root, 'market');
+        const pluginRoot = writePlugin(marketRoot, 'demo', '1.0.0', '# skill v1\n');
+        writeFileSync(
+            join(pluginRoot, 'mcp.json'),
+            JSON.stringify({ mcpServers: { demo: { command: 'echo', args: ['v1'] } } }),
+        );
+        const market = writeMarket(marketRoot, 'demo', '1.0.0');
+        const projectRoot = join(root, 'project');
+        mkdirSync(projectRoot, { recursive: true });
+        const installOut = spyOn(process.stdout, 'write').mockImplementation(() => true);
+        await installNs.executeInstall('demo', ['codex', 'opencode'], {
+            marketplacePath: market,
+            global: false,
+            dryRun: false,
+            verbose: false,
+            outputRoot: projectRoot,
+        });
+        installOut.mockRestore();
+
+        const codexManifestBefore = readInstallManifest(installManifestPath(projectRoot, 'codex', 'demo'));
+        const opencodeManifestBefore = readInstallManifest(installManifestPath(projectRoot, 'opencode', 'demo'));
+        const codexBaselineHash = codexManifestBefore.installed.files['.codex/config.toml'];
+        const opencodeBaselineHash = opencodeManifestBefore.installed.files['opencode.jsonc'];
+        expect(codexBaselineHash).toBeDefined();
+        expect(opencodeBaselineHash).toBeDefined();
+
+        // Operator adds real keys that rulesync preserves on merge (so seeded N === L).
+        const codexConfig = join(projectRoot, '.codex', 'config.toml');
+        writeFileSync(codexConfig, `model = "o3"\n\n${readFileSync(codexConfig, 'utf-8')}`);
+        const opencodeConfig = join(projectRoot, 'opencode.jsonc');
+        const parsedOpencode = JSON.parse(readFileSync(opencodeConfig, 'utf-8')) as Record<string, unknown>;
+        parsedOpencode.theme = 'operator-dark';
+        writeFileSync(opencodeConfig, `${JSON.stringify(parsedOpencode, null, 2)}\n`);
+
+        // Non-overlapping skill update (mcp.json unchanged).
+        writeFileSync(join(pluginRoot, 'skills', 'a.md'), '---\nname: a\ndescription: demo skill\n---\n# skill v2\n');
+        writeMarket(marketRoot, 'demo', '1.1.0');
+
+        const applyOut = spyOn(process.stdout, 'write').mockImplementation(() => true);
+        const applyCode = await executeUpdate(
+            'demo',
+            ['codex', 'opencode'],
+            { check: false, global: false, outputRoot: projectRoot },
+            { listBundledPlugins: () => [] },
+        );
+        applyOut.mockRestore();
+        expect(applyCode).toBe(0);
+
+        // Both operator edits survive on disk AND both updated receipts retain original baseline hash B!
+        expect(readFileSync(codexConfig, 'utf-8')).toContain('model = "o3"');
+        expect(readFileSync(opencodeConfig, 'utf-8')).toContain('"theme": "operator-dark"');
+        expect(
+            readInstallManifest(installManifestPath(projectRoot, 'codex', 'demo')).installed.files[
+                '.codex/config.toml'
+            ],
+        ).toBe(codexBaselineHash);
+        expect(
+            readInstallManifest(installManifestPath(projectRoot, 'opencode', 'demo')).installed.files['opencode.jsonc'],
+        ).toBe(opencodeBaselineHash);
+
+        // Subsequent --check STILL reports local drift (never loses ownership or reports false 'current')!
+        const postCheck = await checkJson('demo', ['codex', 'opencode'], { global: false, outputRoot: projectRoot });
+        expect(postCheck.code).toBe(1);
+        expect(postCheck.envelope.rows[0]?.status).toBe('stale');
+        expect(postCheck.envelope.rows[0]?.localChangedPaths).toEqual(['.codex/config.toml', 'opencode.jsonc']);
+    });
+
+    it('Finding 4: surfaces unsafe symlinked owned files as unavailable with conflictingPaths for native targets and grok-bot', async () => {
+        const root = workspace();
+        testHome = mkdtempSync(join(tmpdir(), 'superskill-update-unsafe-native-'));
+        setEnvVar('HOME_DIR', testHome);
+        const outside = mkdtempSync(join(tmpdir(), 'superskill-update-unsafe-outside-'));
+        const sandRoot = join(root, 'sand-data');
+        mkdirSync(sandRoot, { recursive: true });
+        setEnvVar('SAND_DATA', sandRoot);
+        try {
+            writeFileSync(join(outside, 'secret.md'), '# outside\n');
+            const marketRoot = join(root, 'market');
+            const pluginRoot = writePlugin(marketRoot, 'demo', '1.0.0', '# v1\n');
+            const market = writeMarket(marketRoot, 'demo', '2.0.0');
+            const projectRoot = join(root, 'project');
+            mkdirSync(projectRoot, { recursive: true });
+
+            // 1. Native target (`claude`) with home-rooted owned file replaced by symlink.
+            const claudeFile = join(testHome, '.claude', 'plugins', 'cache', 'superskill', 'demo', 'SKILL.md');
+            mkdirSync(join(testHome, '.claude', 'plugins', 'cache', 'superskill', 'demo'), { recursive: true });
+            writeFileSync(claudeFile, '# native v1\n');
+            const claudeInstalled = snapshotFiles(testHome, [claudeFile]);
+            const upstream = snapshotFiles(pluginRoot, listRegularFilesUnder(pluginRoot));
+            writeInstallManifest(projectRoot, 'claude', 'demo', {
+                schemaVersion: 1,
+                plugin: 'demo',
+                target: 'claude',
+                channel: 'marketplace',
+                upstreamVersion: '1.0.0',
+                marketplaceLocator: market,
+                installedAt: '2026-08-31T18:00:00.000Z',
+                superskillVersion: '0.4.3',
+                installed: claudeInstalled,
+                upstream,
+                installedRoot: 'home',
+            });
+            rmSync(claudeFile);
+            symlinkSync(join(outside, 'secret.md'), claudeFile);
+
+            const nativeRes = await checkJson('demo', ['claude'], { global: false, outputRoot: projectRoot });
+            expect(nativeRes.code).toBe(2);
+            expect(nativeRes.envelope.rows[0]?.status).toBe('unavailable');
+            expect(nativeRes.envelope.rows[0]?.conflictingPaths).toEqual([
+                '.claude/plugins/cache/superskill/demo/SKILL.md',
+            ]);
+            expect(nativeRes.envelope.rows[0]?.reason).toContain('unsafe live destination path(s)');
+
+            // 2. grok-bot target with Sand-rooted owned file replaced by symlink.
+            const botFile = join(sandRoot, 'workflows', 'demo-a', 'SKILL.md');
+            mkdirSync(join(sandRoot, 'workflows', 'demo-a'), { recursive: true });
+            writeFileSync(botFile, '# bot v1\n');
+            const botInstalled = snapshotFiles(sandRoot, [botFile]);
+            writeInstallManifest(sandRoot, 'grok-bot', 'demo', {
+                schemaVersion: 1,
+                plugin: 'demo',
+                target: 'grok-bot',
+                channel: 'marketplace',
+                upstreamVersion: '1.0.0',
+                marketplaceLocator: market,
+                installedAt: '2026-08-31T18:00:00.000Z',
+                superskillVersion: '0.4.3',
+                installed: botInstalled,
+                upstream,
+                grokBot: { materialize: 'full' },
+            });
+            rmSync(botFile);
+            symlinkSync(join(outside, 'secret.md'), botFile);
+
+            let botInstallCalls = 0;
+            const botRes = await checkJson(
+                'demo',
+                ['grok-bot'],
+                { global: false, outputRoot: projectRoot },
+                {
+                    executeInstall: async () => {
+                        botInstallCalls += 1;
+                    },
+                },
+            );
+            expect(botRes.code).toBe(2);
+            expect(botRes.envelope.rows[0]?.status).toBe('unavailable');
+            expect(botRes.envelope.rows[0]?.conflictingPaths).toEqual(['workflows/demo-a/SKILL.md']);
+            expect(botRes.envelope.rows[0]?.reason).toContain('unsafe live destination path(s)');
+
+            const botApplyOut = spyOn(process.stdout, 'write').mockImplementation(() => true);
+            const botApplyCode = await executeUpdate(
+                'demo',
+                ['grok-bot'],
+                { check: false, global: false, outputRoot: projectRoot },
+                {
+                    listBundledPlugins: () => [],
+                    executeInstall: async () => {
+                        botInstallCalls += 1;
+                    },
+                },
+            );
+            botApplyOut.mockRestore();
+            expect(botApplyCode).toBe(2);
+            expect(botInstallCalls).toBe(0);
+        } finally {
+            removeEnvVar('SAND_DATA');
+            rmSync(outside, { recursive: true, force: true });
+        }
     });
 });

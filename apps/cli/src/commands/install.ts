@@ -16,16 +16,20 @@ import {
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import {
+    ALL_MAP_FEATURES,
     adaptMagentForTarget,
     adaptSubagentToCodex,
     adaptSubagentToPi,
     assembleMagentContent,
     assertBotHostGlobal,
     assertSafePathSegment,
+    assertSafeRootedPath,
     type BotSkillEntry,
+    buildSnapshotFromEntries,
     CLAUDE_PACKAGE_FILES,
     CURSOR_PLUGIN_MANIFEST,
     collectBotSkillEntries,
+    computeContentHash,
     createDshMcpPatchAction,
     createPostInstallRegistry,
     dshServersFromMcpJson,
@@ -42,6 +46,7 @@ import {
     ghAuthTokenFromCli,
     INSTALL_TARGETS,
     type InstallManifestV1,
+    type InstallProfile,
     type InstallSnapshot,
     type InstallTarget,
     installManifestPath,
@@ -62,6 +67,7 @@ import {
     mapPluginToRulesync,
     materializeRepoSubdir,
     measureAlwaysOnDescriptions,
+    normalizeInstallProfile,
     type PlanTransactionPathInput,
     parseGitHubRepoUrl,
     parseRuntimeRequires,
@@ -78,6 +84,7 @@ import {
     rewriteSkillReferences,
     runPostInstallActions,
     runRulesync,
+    type SnapshotInputEntry,
     snapshotFiles,
     TARGET_GLOBAL_SKILLS_RELDIR,
     TARGET_SKILLS_RELDIR,
@@ -102,10 +109,14 @@ import {
 } from '../hooks';
 import {
     absoluteFilesFromNativeDispatch,
+    canonicalRoot,
     formatInstallFailureDetails,
+    type InstallUpdateGuard,
     NATIVE_HOST_TARGETS,
     nativeFileMapsEqual,
+    type PreservedPathRecord,
     planInstallMutations,
+    selectStagedMagents,
     snapshotObservableNativeFiles,
     withInstallMutationGuards,
 } from '../install-transaction';
@@ -270,8 +281,8 @@ export interface InstallOptions {
     dryRun: boolean;
     verbose: boolean;
     outputRoot?: string;
-    /** Select a specific magent by directory name; undefined auto-selects when exactly one magent exists. */
-    magent?: string;
+    /** Select a specific magent by directory name; `null` suppresses magents; `undefined` auto-selects when one exists. */
+    magent?: string | null;
     /** List the plugin's magent packages and exit without staging or writing anything. */
     listMagents?: boolean;
     /** Marketplace registration source: directory (local path, default) or github (owner/repo slug). */
@@ -286,6 +297,8 @@ export interface InstallOptions {
     botProvides?: RuntimeRequirement[];
     /** Unmet-entry policy (task 0162, `--bot-unmet`); undefined means `exclude`. */
     botUnmet?: GrokBotUnmetPolicy;
+    /** Source-identity and live-preimage guard passed from `superskill update` (task 0175). */
+    updateGuard?: InstallUpdateGuard;
 }
 
 interface InstallDependencies {
@@ -348,10 +361,11 @@ export interface PluginResolution {
     marketplaceLocator?: string;
 }
 
-/** Remote marketplace cache root plus optional Git tree SHA from cold-cache materialization. */
+/** Remote marketplace cache root plus optional Git tree/commit SHAs from materialization. */
 export interface RemoteMarketplaceResolution {
     root: string;
     resolvedRef?: string;
+    commitSha?: string;
 }
 
 /** Per-target install inventory used to write one provenance manifest. */
@@ -581,7 +595,9 @@ export async function resolveRemoteMarketplace(
                 `Warning: could not verify freshness of marketplace '${locator}' against ${parsed.owner}/${parsed.repo}` +
                     ` (${cause}); using the cached copy at ${cacheRoot}.`,
             );
-            return marker !== null ? { root: cacheRoot, resolvedRef: marker.treeSha } : { root: cacheRoot };
+            return marker !== null
+                ? { root: cacheRoot, resolvedRef: marker.treeSha, commitSha: marker.commitSha }
+                : { root: cacheRoot };
         }
         throw new Error(
             `Failed to resolve marketplace '${locator}' from ${parsed.owner}/${parsed.repo}` +
@@ -593,7 +609,7 @@ export async function resolveRemoteMarketplace(
     // Warm hit (AC1): the probed commit matches the marker — existing bytes are current.
     // No writes at all: bytes and the marker timestamp stay unchanged.
     if (hasCachedManifest && marker !== null && !identityMismatch && marker.commitSha === commitSha) {
-        return { root: cacheRoot, resolvedRef: marker.treeSha };
+        return { root: cacheRoot, resolvedRef: marker.treeSha, commitSha: marker.commitSha };
     }
 
     // Cold, stale, legacy, or mismatched: materialize the probed immutable commit into
@@ -654,7 +670,7 @@ export async function resolveRemoteMarketplace(
                 `the previous cache was restored.`,
         );
     }
-    return { root: cacheRoot, resolvedRef: tree.sha };
+    return { root: cacheRoot, resolvedRef: tree.sha, commitSha };
 }
 
 /** Execute the full install flow: resolve → map → pipeline → rulesync → dispatch. */
@@ -766,6 +782,7 @@ export async function executeInstall(
     const originalMarketplaceLocator = options.marketplacePath;
     let marketplacePath = options.marketplacePath;
     let resolvedRef: string | undefined;
+    let resolvedCommitSha: string | undefined;
     let remoteCacheRoot: string | undefined;
     if (marketplacePath && isRemoteMarketplaceLocator(marketplacePath)) {
         if (options.verbose) echo(`Resolving remote marketplace '${marketplacePath}'...`);
@@ -773,6 +790,7 @@ export async function executeInstall(
         marketplacePath = remote.root;
         remoteCacheRoot = remote.root;
         resolvedRef = remote.resolvedRef;
+        resolvedCommitSha = remote.commitSha;
     }
     let resolution: PluginResolution;
     try {
@@ -799,12 +817,23 @@ export async function executeInstall(
         const remote = await resolveRemoteMarketplace(originalMarketplaceLocator, { fetchFn: dependencies.fetchFn });
         marketplacePath = remote.root;
         resolvedRef = remote.resolvedRef;
+        resolvedCommitSha = remote.commitSha;
         resolution = resolvePluginRoot(plugin, marketplacePath, options.pluginPath);
     }
     if (originalMarketplaceLocator) {
         resolution.marketplaceLocator = originalMarketplaceLocator;
     }
     const pluginRoot = resolution.pluginRoot;
+    if (options.updateGuard?.expectedSource) {
+        assertExpectedSourceIdentity(
+            plugin,
+            pluginRoot,
+            resolution.upstreamVersion,
+            resolvedRef,
+            resolvedCommitSha,
+            options.updateGuard.expectedSource,
+        );
+    }
     // `--list-magents` answers "what can --magent take for this plugin" and returns before any
     // staging or write (precedent: `skill --list`).
     if (options.listMagents === true) {
@@ -934,6 +963,11 @@ export async function executeInstall(
                 locator: resolution.marketplaceLocator ?? '@gobing-ai/superskill',
             };
             const botMaterialize = options.materialize ?? 'bridge';
+            const botInstallProfile = normalizeInstallProfile({
+                features: ALL_MAP_FEATURES.filter((feature) => configuredFeatures.has(feature)),
+                magent: null,
+                prune: options.prune === true,
+            });
             if (botMaterialize === 'plugin') {
                 await installCursorPluginBundle({
                     plugin,
@@ -946,6 +980,7 @@ export async function executeInstall(
                     upstreamVersion: resolution.upstreamVersion,
                     botProvides,
                     botUnmet,
+                    installProfile: botInstallProfile,
                     dryRun: options.dryRun,
                     prune: options.prune === true,
                     superskillVersion: cliVersion,
@@ -1042,6 +1077,7 @@ export async function executeInstall(
                                         materialize: botMaterialize,
                                         ...grokBotFilterRecord(botProvides, botUnmet),
                                     },
+                                    installProfile: botInstallProfile,
                                 },
                             ),
                         // R9 (task 0130): registration handoff runs inside the emit
@@ -1255,8 +1291,12 @@ export async function executeInstall(
                             ...result.mcpPaths,
                             ...result.rulesPaths,
                         ]);
-                        addReceiptFiles(target, expanded);
-                        recordExtraLocal(target, expanded);
+                        const receiptTarget =
+                            target === 'opencode' && !hasOpencodeInRun && unitTargets.includes('hermes')
+                                ? 'hermes'
+                                : target;
+                        addReceiptFiles(receiptTarget, expanded);
+                        recordExtraLocal(receiptTarget, expanded);
                         if (options.verbose) {
                             const reldir = options.global
                                 ? (TARGET_GLOBAL_SKILLS_RELDIR[target] ?? TARGET_SKILLS_RELDIR[target])
@@ -1289,8 +1329,12 @@ export async function executeInstall(
                         );
                         resultCounts.hooksCount += hookResult.hooksCount;
                         const expandedHooks = expandInstallPaths(outputRoot, hookResult.hooksPaths);
-                        addReceiptFiles(target, expandedHooks);
-                        recordExtraLocal(target, expandedHooks);
+                        const hookReceiptTarget =
+                            target === 'opencode' && !hasOpencodeInRun && unitTargets.includes('hermes')
+                                ? 'hermes'
+                                : target;
+                        addReceiptFiles(hookReceiptTarget, expandedHooks);
+                        recordExtraLocal(hookReceiptTarget, expandedHooks);
                     }
                 }
                 if (options.verbose) {
@@ -1656,6 +1700,10 @@ export async function executeInstall(
                                     existing.packages = packages;
                                     writeFileSync(piSettingsPath, `${JSON.stringify(existing, null, 2)}\n`);
                                 }
+                                if (existsSync(piSettingsPath)) {
+                                    addReceiptFiles(target, [piSettingsPath]);
+                                    recordExtraLocal(target, [piSettingsPath]);
+                                }
                             } catch {
                                 // settings.json read/write failure — non-fatal
                             }
@@ -1726,12 +1774,13 @@ export async function executeInstall(
             }
 
             // Step 5: Magents, plugin rules, and shared scripts for this commit unit.
-            const magentFiles = emitMagents(plugin, unitTargets, outputDir, outputRoot, options);
+            const preserved = options.updateGuard?.preservedPaths;
+            const magentFiles = emitMagents(plugin, unitTargets, outputDir, outputRoot, options, preserved);
             for (const [target, files] of magentFiles) {
                 addReceiptFiles(target, files);
                 recordExtraLocal(target, files);
             }
-            const ruleFilesWritten = emitPluginRules(pluginRoot, unitTargets, outputRoot, options);
+            const ruleFilesWritten = emitPluginRules(pluginRoot, unitTargets, outputRoot, options, preserved);
             for (const [target, files] of ruleFilesWritten) {
                 addReceiptFiles(target, files);
                 recordExtraLocal(target, files);
@@ -1804,7 +1853,39 @@ export async function executeInstall(
                     mappedSkillNames,
                 });
 
+                const effectiveFeatures = ALL_MAP_FEATURES.filter((feature) => configuredFeatures.has(feature));
+                const installProfileByTarget = computeEffectiveInstallProfiles({
+                    plugin,
+                    outputDir,
+                    targets: installedTargets,
+                    features: effectiveFeatures,
+                    requestedMagent: options.magent,
+                    prune: options.prune === true,
+                });
+
                 await withInstallMutationGuards(scopeRoot, homeRoot, mutationPlan.hasAnyHomePaths, async () => {
+                    if (options.updateGuard?.expectedSource) {
+                        assertExpectedSourceIdentity(
+                            plugin,
+                            pluginRoot,
+                            resolution.upstreamVersion,
+                            resolvedRef,
+                            resolvedCommitSha,
+                            options.updateGuard.expectedSource,
+                        );
+                    }
+                    if (options.updateGuard?.expectedPreimages) {
+                        assertExpectedLivePreimages(options.updateGuard.expectedPreimages, scopeRoot, homeRoot);
+                    }
+                    if (options.updateGuard?.ownedPaths) {
+                        assertUnownedWriteSafety(
+                            options.updateGuard.ownedPaths,
+                            mutationPlan.commitUnits.flatMap((unit) => unit.plannedPaths),
+                            options.updateGuard.expectedPreimages,
+                            scopeRoot,
+                            homeRoot,
+                        );
+                    }
                     const recovery = recoverPendingTransactions({
                         scopeRoot,
                         homeRoot,
@@ -1836,11 +1917,19 @@ export async function executeInstall(
                             tx.snapshotBackups();
                             backupsSnapshotted = true;
 
+                            const preservedSnapshots = capturePreservedUnitState(
+                                options.updateGuard?.preservedPaths,
+                                unit.plannedPaths,
+                                scopeRoot,
+                                homeRoot,
+                            );
+
                             const extraWritten = await runUnitTargets(unit.targets, {
                                 ownsSharedScripts: unit.ownsSharedScripts,
                                 tx,
                                 reconciledNative: recovery.reconciledNativeDispatches,
                             });
+                            restorePreservedUnitState(preservedSnapshots);
                             tx.markApplied(extraWritten);
                             writeInstallProvenance({
                                 plugin,
@@ -1856,6 +1945,9 @@ export async function executeInstall(
                                 writer: dependencies.writeInstallManifest ?? writeInstallManifest,
                                 nowIso: installedAt,
                                 upstream,
+                                installProfileByTarget,
+                                preservedPaths: options.updateGuard?.preservedPaths,
+                                plannedPathsByTarget: mutationPlan.byTarget,
                                 onReceiptWritten: (manifestPath) => tx.recordReceiptWritten(manifestPath),
                             });
                             const unitTargetSet = new Set<string>(unit.targets);
@@ -1952,6 +2044,8 @@ async function installCursorPluginBundle(args: {
     botProvides: RuntimeRequirement[];
     /** Unmet-entry policy, recorded in the receipt (task 0162 R5). */
     botUnmet: GrokBotUnmetPolicy;
+    /** Effective installation profile recorded in the receipt (task 0175 R2). */
+    installProfile: InstallProfile;
     dryRun: boolean;
     prune: boolean;
     superskillVersion: string;
@@ -2041,6 +2135,7 @@ async function installCursorPluginBundle(args: {
                 installed,
                 upstream: snapshotFiles(args.pluginRoot, listRegularFilesUnder(args.pluginRoot)),
                 grokBot: { materialize: 'plugin', ...grokBotFilterRecord(args.botProvides, args.botUnmet) },
+                installProfile: args.installProfile,
             }),
     });
     if (emitted.pruned.length > 0) {
@@ -2581,8 +2676,10 @@ export function emitMagents(
     outputDir: string,
     outputRoot: string,
     options: InstallOptions,
+    preservedPaths?: ReadonlyMap<string, PreservedPathRecord>,
 ): Map<Target, string[]> {
     const written = new Map<Target, string[]>();
+    if (options.magent === null) return written;
     const stagedRoot = join(outputDir, 'magents');
     if (!existsSync(stagedRoot)) return written;
     const staged = readdirSync(stagedRoot)
@@ -2596,14 +2693,18 @@ export function emitMagents(
     if (staged.length === 0) return written;
 
     // Selection policy (plugins without magents must no-op cleanly):
-    // - --magent <name> → require a match (plugin-prefixed or bare name).
+    // - --magent <name> → require a match (exact, plugin-prefixed, or suffix bare name).
+    // - magent === null → explicit suppression (replayed from installProfile).
     // - no --magent → auto-select exactly one staged package; with several, print the choices
     //   and write nothing (the user must learn why no main-agent file appeared).
     // - zero staged → silent no-op (verbose note).
     let selected: string[];
     if (options.magent) {
         const wanted = options.magent;
-        const match = staged.find((s) => s === wanted || s === `${plugin}-${wanted}` || s.endsWith(`-${wanted}`));
+        const match =
+            staged.find((s) => s === wanted) ??
+            staged.find((s) => s === `${plugin}-${wanted}`) ??
+            staged.find((s) => s.endsWith(`-${wanted}`));
         if (!match) {
             throw new Error(
                 `Magent '${wanted}' not found. Staged magents: ${staged.join(', ') || '(none)'}. ` +
@@ -2642,14 +2743,16 @@ export function emitMagents(
                     echo(`  ${target}: magent ${magentDir} → ${join(destDir, 'CLAUDE.md')} (Claude @import package)`);
                 }
                 if (!options.dryRun) {
-                    mkdirSync(destDir, { recursive: true });
                     const destFiles = written.get(target) ?? [];
                     for (const name of CLAUDE_PACKAGE_FILES) {
                         const src = join(sourceDir, name);
                         if (!existsSync(src)) continue;
-                        const raw = readFileSync(src, 'utf-8');
                         const destPath = join(destDir, name);
-                        writeFileSync(destPath, adaptMagentForTarget(raw, plugin, target));
+                        if (!isPathPreserved(destPath, preservedPaths)) {
+                            mkdirSync(destDir, { recursive: true });
+                            const raw = readFileSync(src, 'utf-8');
+                            writeFileSync(destPath, adaptMagentForTarget(raw, plugin, target));
+                        }
                         destFiles.push(destPath);
                     }
                     written.set(target, destFiles);
@@ -2674,9 +2777,11 @@ export function emitMagents(
                 echo(`  ${target}: magent ${magentDir} → ${destPath} (from ${relSource})`);
             }
             if (!options.dryRun) {
-                const adapted = adaptMagentForTarget(assembly.content, plugin, target);
-                mkdirSync(destDir, { recursive: true });
-                writeFileSync(destPath, adapted);
+                if (!isPathPreserved(destPath, preservedPaths)) {
+                    const adapted = adaptMagentForTarget(assembly.content, plugin, target);
+                    mkdirSync(destDir, { recursive: true });
+                    writeFileSync(destPath, adapted);
+                }
                 const destFiles = written.get(target) ?? [];
                 destFiles.push(destPath);
                 written.set(target, destFiles);
@@ -2700,6 +2805,7 @@ export function emitPluginRules(
     targets: Target[],
     outputRoot: string,
     options: InstallOptions,
+    preservedPaths?: ReadonlyMap<string, PreservedPathRecord>,
 ): Map<Target, string[]> {
     const written = new Map<Target, string[]>();
     const rulesDir = join(pluginRoot, 'rules');
@@ -2720,12 +2826,14 @@ export function emitPluginRules(
             echo(`  ${target}: plugin rules → ${rulesDest} (${ruleFiles.length} file(s))`);
         }
         if (options.dryRun) continue;
-        mkdirSync(rulesDest, { recursive: true });
         const destFiles: string[] = [];
         for (const src of ruleFiles) {
             const name = src.split(/[/\\]/).pop() ?? 'rule.md';
             const destPath = join(rulesDest, name);
-            copyFileSync(src, destPath);
+            if (!isPathPreserved(destPath, preservedPaths)) {
+                mkdirSync(rulesDest, { recursive: true });
+                copyFileSync(src, destPath);
+            }
             destFiles.push(destPath);
         }
         written.set(target, destFiles);
@@ -3672,6 +3780,182 @@ function isUnderRoot(root: string, abs: string): boolean {
     return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel);
 }
 
+function isPathPreserved(destPath: string, preservedPaths?: ReadonlyMap<string, PreservedPathRecord>): boolean {
+    if (!preservedPaths || preservedPaths.size === 0) return false;
+    return preservedPaths.has(canonicalRoot(destPath));
+}
+
+function assertExpectedSourceIdentity(
+    plugin: string,
+    pluginRoot: string,
+    upstreamVersion: string,
+    resolvedRef: string | undefined,
+    resolvedCommitSha: string | undefined,
+    expected: NonNullable<InstallUpdateGuard['expectedSource']>,
+): void {
+    const upstreamFiles = listRegularFilesUnder(pluginRoot);
+    const freshUpstream = snapshotFiles(pluginRoot, upstreamFiles);
+    if (
+        upstreamVersion !== expected.upstreamVersion ||
+        freshUpstream.canonicalHash !== expected.upstreamCanonicalHash ||
+        (expected.resolvedRef !== undefined && resolvedRef !== expected.resolvedRef) ||
+        (expected.commitSha !== undefined && resolvedCommitSha !== expected.commitSha)
+    ) {
+        throw new Error(
+            `Source drift detected for plugin '${plugin}' before apply: reviewed source identity ` +
+                `(${expected.upstreamVersion}, ${expected.upstreamCanonicalHash.slice(0, 12)}` +
+                `${expected.resolvedRef ? `, ref ${expected.resolvedRef.slice(0, 12)}` : ''}) changed to ` +
+                `(${upstreamVersion}, ${freshUpstream.canonicalHash.slice(0, 12)}` +
+                `${resolvedRef ? `, ref ${resolvedRef.slice(0, 12)}` : ''}) — re-run superskill update to review the new source.`,
+        );
+    }
+}
+
+function assertExpectedLivePreimages(
+    expectedPreimages: ReadonlyMap<string, string | null>,
+    scopeRoot: string,
+    homeRoot: string,
+): void {
+    const realScope = canonicalRoot(scopeRoot);
+    const realHome = canonicalRoot(homeRoot);
+    for (const [absPath, expectedHash] of expectedPreimages) {
+        const rootKind = isUnderRoot(realScope, absPath) ? 'scope' : isUnderRoot(realHome, absPath) ? 'home' : 'scope';
+        const rootDir = rootKind === 'home' ? realHome : realScope;
+        const safe = assertSafeRootedPath(rootDir, absPath, rootKind);
+        let liveHash: string | null = null;
+        if (existsSync(safe.normalizedPath)) {
+            const st = lstatSync(safe.normalizedPath);
+            if (st.isSymbolicLink() || !st.isFile()) {
+                throw new Error(
+                    `Live preimage changed before apply for '${safe.normalizedPath}' (not a regular file) — re-run superskill update to review current local state.`,
+                );
+            }
+            liveHash = computeContentHash(readFileSync(safe.normalizedPath));
+        }
+        if (liveHash !== expectedHash) {
+            throw new Error(
+                `Live preimage changed before apply for '${safe.normalizedPath}' — re-run superskill update to review current local state.`,
+            );
+        }
+    }
+}
+
+function assertUnownedWriteSafety(
+    ownedPaths: ReadonlySet<string>,
+    plannedPaths: readonly PlanTransactionPathInput[],
+    expectedPreimages: ReadonlyMap<string, string | null> | undefined,
+    scopeRoot: string,
+    homeRoot: string,
+): void {
+    const realScope = canonicalRoot(scopeRoot);
+    const realHome = canonicalRoot(homeRoot);
+    for (const entry of plannedPaths) {
+        if (entry.operation !== 'write' || entry.entryKind !== 'file') continue;
+        const rootDir = entry.rootKind === 'home' ? realHome : realScope;
+        const safe = assertSafeRootedPath(rootDir, entry.path, entry.rootKind);
+        if (ownedPaths.has(safe.normalizedPath)) continue;
+        if (!existsSync(safe.normalizedPath)) continue;
+        const st = lstatSync(safe.normalizedPath);
+        if (st.isSymbolicLink() || !st.isFile()) {
+            throw new Error(
+                `Unowned destination collision before apply for '${safe.normalizedPath}' (not a regular file) — refusing to overwrite.`,
+            );
+        }
+        const liveHash = computeContentHash(readFileSync(safe.normalizedPath));
+        const reviewedPreimage = expectedPreimages?.get(safe.normalizedPath);
+        if (reviewedPreimage === undefined || reviewedPreimage === null || reviewedPreimage !== liveHash) {
+            throw new Error(
+                `Unowned destination collision before apply for '${safe.normalizedPath}' — refusing to overwrite unowned file.`,
+            );
+        }
+    }
+}
+
+function computeEffectiveInstallProfiles(args: {
+    plugin: string;
+    outputDir: string;
+    targets: readonly Target[];
+    features: readonly MapFeature[];
+    requestedMagent: string | null | undefined;
+    prune: boolean;
+}): Map<Target, InstallProfile> {
+    const profiles = new Map<Target, InstallProfile>();
+    const selectedMagents = selectStagedMagents(args.outputDir, args.plugin, args.requestedMagent);
+    const stagedDir = selectedMagents[0];
+    const bareMagent =
+        stagedDir === undefined
+            ? null
+            : stagedDir.startsWith(`${args.plugin}-`)
+              ? stagedDir.slice(args.plugin.length + 1)
+              : stagedDir;
+    for (const target of args.targets) {
+        let targetMagent: string | null = null;
+        if (stagedDir !== undefined && bareMagent !== null) {
+            const sourceDir = join(args.outputDir, 'magents', stagedDir);
+            const hasContent =
+                (target === 'claude' && isClaudeImportStyle(sourceDir)) ||
+                assembleMagentContent(sourceDir, target) !== null;
+            if (hasContent) targetMagent = bareMagent;
+        }
+        profiles.set(
+            target,
+            normalizeInstallProfile({
+                features: args.features,
+                magent: targetMagent,
+                prune: args.prune,
+            }),
+        );
+    }
+    return profiles;
+}
+
+interface PreservedUnitSnapshot {
+    normalizedPath: string;
+    liveBytes: Buffer | null;
+}
+
+function capturePreservedUnitState(
+    preservedPaths: ReadonlyMap<string, PreservedPathRecord> | undefined,
+    unitPlannedPaths: readonly PlanTransactionPathInput[],
+    scopeRoot: string,
+    homeRoot: string,
+): PreservedUnitSnapshot[] {
+    if (!preservedPaths || preservedPaths.size === 0) return [];
+    const realScope = canonicalRoot(scopeRoot);
+    const realHome = canonicalRoot(homeRoot);
+    const unitNormalized = unitPlannedPaths.map((entry) => {
+        const rootPath = entry.rootKind === 'home' ? realHome : realScope;
+        return assertSafeRootedPath(rootPath, entry.path, entry.rootKind).normalizedPath;
+    });
+    const snapshots: PreservedUnitSnapshot[] = [];
+    for (const record of preservedPaths.values()) {
+        const belongs = unitNormalized.some(
+            (planned) => planned === record.normalizedPath || record.normalizedPath.startsWith(`${planned}${sep}`),
+        );
+        if (!belongs) continue;
+        const liveBytes = existsSync(record.normalizedPath) ? readFileSync(record.normalizedPath) : null;
+        snapshots.push({ normalizedPath: record.normalizedPath, liveBytes });
+    }
+    return snapshots;
+}
+
+function restorePreservedUnitState(snapshots: readonly PreservedUnitSnapshot[]): void {
+    for (const snap of snapshots) {
+        if (snap.liveBytes === null) {
+            if (existsSync(snap.normalizedPath)) {
+                rmSync(snap.normalizedPath, { force: true });
+            }
+        } else {
+            const needsRestore =
+                !existsSync(snap.normalizedPath) || !readFileSync(snap.normalizedPath).equals(snap.liveBytes);
+            if (needsRestore) {
+                mkdirSync(dirname(snap.normalizedPath), { recursive: true });
+                writeFileSync(snap.normalizedPath, snap.liveBytes);
+            }
+        }
+    }
+}
+
 function writeInstallProvenance(args: {
     plugin: string;
     targets: Target[];
@@ -3686,6 +3970,9 @@ function writeInstallProvenance(args: {
     writer: typeof writeInstallManifest;
     nowIso: string;
     upstream?: InstallSnapshot;
+    installProfileByTarget?: ReadonlyMap<Target, InstallProfile>;
+    preservedPaths?: ReadonlyMap<string, PreservedPathRecord>;
+    plannedPathsByTarget?: ReadonlyMap<Target, PlanTransactionPathInput[]>;
     onReceiptWritten?: (manifestPath: string) => void;
 }): void {
     let upstream = args.upstream;
@@ -3708,44 +3995,106 @@ function writeInstallProvenance(args: {
             ),
         );
         const collected = args.receipts.get(target)?.files ?? [];
+        const collectedCanonical = new Set<string>();
         const seen = new Set<string>();
         for (const file of collected) {
             const abs = resolve(file);
+            collectedCanonical.add(canonicalRoot(abs));
             if (!existsSync(abs)) continue;
             const st = lstatSync(abs);
             // lstat before realpath, so a symlinked file stays excluded.
             if (st.isSymbolicLink() || !st.isFile()) continue;
             seen.add(realpathSync(abs));
         }
-        // Scope membership is decided on realpath-normalized paths: a host-reported receipt can
-        // come back realpath'd while outputRoot keeps the symlinked spelling (task 0140 R3).
-        // The scope root itself may not exist (a programmatic `outputRoot`, or a `HOME_DIR`
-        // pointing at a missing directory): fall back to the resolved path so the frozen
-        // inventory error below is raised instead of a raw `realpathSync` ENOENT.
         const resolvedScopeRoot = resolve(args.outputRoot);
         const realScopeRoot = existsSync(resolvedScopeRoot) ? realpathSync(resolvedScopeRoot) : resolvedScopeRoot;
+        const homeDir = resolveHomeDir();
+        const realHomeRoot = existsSync(homeDir) ? realpathSync(homeDir) : undefined;
+        const plannedForTarget = args.plannedPathsByTarget?.get(target) ?? [];
+        const targetPlannedNormalized = new Set<string>(
+            plannedForTarget.map((entry) => {
+                const root = entry.rootKind === 'home' ? (realHomeRoot ?? resolve(homeDir)) : realScopeRoot;
+                return assertSafeRootedPath(root, entry.path, entry.rootKind).normalizedPath;
+            }),
+        );
+        const preservedForRoot = (rootKind: 'scope' | 'home'): Map<string, PreservedPathRecord> => {
+            const out = new Map<string, PreservedPathRecord>();
+            if (!args.preservedPaths) return out;
+            for (const record of args.preservedPaths.values()) {
+                if (record.rootKind !== rootKind) continue;
+                const belongs =
+                    collectedCanonical.has(record.normalizedPath) ||
+                    targetPlannedNormalized.has(record.normalizedPath) ||
+                    [...targetPlannedNormalized].some((planned) =>
+                        record.normalizedPath.startsWith(`${planned}${sep}`),
+                    );
+                if (belongs) out.set(record.normalizedPath, record);
+            }
+            return out;
+        };
+
         const inScope = [...seen].filter((abs) => isUnderRoot(realScopeRoot, abs));
+        const scopePreserved = preservedForRoot('scope');
         let installed: InstallManifestV1['installed'];
         let installedRoot: InstallManifestV1['installedRoot'];
-        if (inScope.length > 0) {
-            installed = snapshotFiles(realScopeRoot, inScope);
+        if (inScope.length > 0 || scopePreserved.size > 0) {
+            if (scopePreserved.size > 0) {
+                const entries: SnapshotInputEntry[] = [];
+                for (const abs of inScope) {
+                    if (scopePreserved.has(abs)) continue;
+                    const rel = relative(realScopeRoot, abs).split(sep).join('/');
+                    if (rel.startsWith('.superskill/') || rel.endsWith('/.superskill-manifest.json')) continue;
+                    entries.push({ path: rel, contents: readFileSync(abs) });
+                }
+                for (const record of scopePreserved.values()) {
+                    entries.push(
+                        record.pristineBytes !== undefined
+                            ? { path: record.relativePath, contents: record.pristineBytes }
+                            : { path: record.relativePath, hash: record.baselineHash },
+                    );
+                }
+                installed = buildSnapshotFromEntries(entries);
+            } else {
+                installed = snapshotFiles(realScopeRoot, inScope);
+            }
         } else {
             // Native host installers materialize plugin content under the user home even at
             // project scope, so every receipt is out of scope and the in-scope inventory is
             // empty. Snapshot the home-rooted tree those targets only, and say so in the
             // manifest (task 0140 R1/R2/R4).
-            const homeDir = resolveHomeDir();
             const isNativeHostTarget = target === 'claude' || target === 'omp' || target === 'grok';
-            const realHomeRoot = isNativeHostTarget && existsSync(homeDir) ? realpathSync(homeDir) : undefined;
-            const inHome = realHomeRoot === undefined ? [] : [...seen].filter((abs) => isUnderRoot(realHomeRoot, abs));
-            if (realHomeRoot === undefined || inHome.length === 0) {
+            const nativeHomeRoot = isNativeHostTarget ? realHomeRoot : undefined;
+            const inHome =
+                nativeHomeRoot === undefined ? [] : [...seen].filter((abs) => isUnderRoot(nativeHomeRoot, abs));
+            const homePreserved =
+                nativeHomeRoot === undefined ? new Map<string, PreservedPathRecord>() : preservedForRoot('home');
+            if (nativeHomeRoot === undefined || (inHome.length === 0 && homePreserved.size === 0)) {
                 throw new Error(
                     `Install provenance inventory did not resolve any installed files for plugin '${args.plugin}' target '${target}'`,
                 );
             }
-            installed = snapshotFiles(realHomeRoot, inHome);
+            if (homePreserved.size > 0) {
+                const entries: SnapshotInputEntry[] = [];
+                for (const abs of inHome) {
+                    if (homePreserved.has(abs)) continue;
+                    const rel = relative(nativeHomeRoot, abs).split(sep).join('/');
+                    if (rel.startsWith('.superskill/') || rel.endsWith('/.superskill-manifest.json')) continue;
+                    entries.push({ path: rel, contents: readFileSync(abs) });
+                }
+                for (const record of homePreserved.values()) {
+                    entries.push(
+                        record.pristineBytes !== undefined
+                            ? { path: record.relativePath, contents: record.pristineBytes }
+                            : { path: record.relativePath, hash: record.baselineHash },
+                    );
+                }
+                installed = buildSnapshotFromEntries(entries);
+            } else {
+                installed = snapshotFiles(nativeHomeRoot, inHome);
+            }
             installedRoot = 'home';
         }
+        const installProfile = args.installProfileByTarget?.get(target);
         const manifest: InstallManifestV1 = {
             schemaVersion: 1,
             plugin: args.plugin,
@@ -3761,6 +4110,7 @@ function writeInstallProvenance(args: {
             installed,
             upstream,
             ...(installedRoot !== undefined ? { installedRoot } : {}),
+            ...(installProfile !== undefined ? { installProfile } : {}),
         };
         const writtenPath = args.writer(args.outputRoot, target, args.plugin, manifest);
         if (typeof writtenPath === 'string' && existsSync(writtenPath)) {

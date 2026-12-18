@@ -11,8 +11,24 @@ import {
 } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { assertSafePathSegment } from '../content/identity';
+import type { MapFeature } from '../mapper';
 import { computeContentHash, computeStructuredContentHash } from '../skills-ecosystem/locks';
 import { isRuntimeRequirement } from './runtime-requires';
+
+/** Canonical order of configurable artifact classes recorded in {@link InstallProfile}. */
+export const ALL_MAP_FEATURES: readonly MapFeature[] = ['skills', 'commands', 'subagents', 'hooks', 'mcp'];
+
+const VALID_MAP_FEATURES = new Set<string>(ALL_MAP_FEATURES);
+
+/** Effective install-time selection recorded per target so `superskill update` replays original choices. */
+export interface InstallProfile {
+    /** Enabled artifact classes in canonical order (deduplicated). */
+    features: MapFeature[];
+    /** Selected magent package name, or `null` when no magent was installed (`null` = none, not unspecified). */
+    magent: string | null;
+    /** Whether `--prune` was enabled during install. */
+    prune: boolean;
+}
 
 /** Directory names skipped when walking an upstream plugin source tree. */
 const DEFAULT_SKIP_DIR_NAMES = new Set(['.git', 'node_modules', '.rulesync', '.targets']);
@@ -74,6 +90,89 @@ export interface InstallManifestV1 {
      * scope root (task 0140: native host trees at project scope).
      */
     installedRoot?: 'home';
+    /** Effective artifact filter, magent selection, and prune setting recorded per target (task 0175). */
+    installProfile?: InstallProfile;
+}
+
+/**
+ * Normalize an install profile into canonical feature order and validated magent/prune fields.
+ *
+ * @param profile Raw profile input (`features` omitted defaults to all artifact classes).
+ * @returns Validated canonical {@link InstallProfile}.
+ */
+export function normalizeInstallProfile(profile: {
+    features?: readonly MapFeature[];
+    magent: string | null;
+    prune?: boolean;
+}): InstallProfile {
+    const rawFeatures = profile.features ?? ALL_MAP_FEATURES;
+    const enabled = new Set<MapFeature>();
+    for (const feature of rawFeatures) {
+        if (!VALID_MAP_FEATURES.has(feature)) {
+            throw new Error(`Invalid installProfile feature '${String(feature)}'`);
+        }
+        enabled.add(feature);
+    }
+    const features = ALL_MAP_FEATURES.filter((feature) => enabled.has(feature));
+    if (profile.magent !== null) {
+        assertSafePathSegment(profile.magent, 'magent name');
+    }
+    return {
+        features,
+        magent: profile.magent,
+        prune: profile.prune === true,
+    };
+}
+
+/** Input entry for {@link buildSnapshotFromEntries}: raw bytes or a preserved baseline SHA-256 hash. */
+export type SnapshotInputEntry = { path: string; contents: Uint8Array } | { path: string; hash: string };
+
+/**
+ * Build an {@link InstallSnapshot} directly from slash-normalized relative paths and bytes
+ * (or preserved baseline SHA-256 hashes when pristine bytes predate local shared-config edits).
+ *
+ * @param entries Relative path + raw byte or baseline hash entries.
+ * @returns Deterministic per-file SHA-256 map plus ADR-031 canonical hash.
+ */
+export function buildSnapshotFromEntries(entries: readonly SnapshotInputEntry[]): InstallSnapshot {
+    const unique = new Map<string, SnapshotInputEntry>();
+    for (const entry of entries) {
+        const segments = entry.path.split('/');
+        if (
+            !entry.path ||
+            entry.path.includes('\\') ||
+            entry.path.includes('\0') ||
+            entry.path.startsWith('/') ||
+            /^[A-Za-z]:\//.test(entry.path) ||
+            segments.some((segment) => segment === '' || segment === '.' || segment === '..')
+        ) {
+            throw new Error(`Install snapshot path is not slash-normalized and in-root: ${entry.path}`);
+        }
+        if ('hash' in entry && !/^[0-9a-f]{64}$/.test(entry.hash)) {
+            throw new Error(`Install snapshot file hash must be 64 hex chars: ${entry.path}`);
+        }
+        unique.set(entry.path, entry);
+    }
+    const sortedRels = [...unique.keys()].sort((a, b) =>
+        Buffer.compare(Buffer.from(a, 'utf-8'), Buffer.from(b, 'utf-8')),
+    );
+    const files: Record<string, string> = {};
+    const ordered: Array<{ path: string; contents: Uint8Array }> = [];
+    for (const rel of sortedRels) {
+        const entry = unique.get(rel);
+        if (!entry) continue;
+        if ('contents' in entry) {
+            files[rel] = computeContentHash(entry.contents);
+            ordered.push({ path: rel, contents: entry.contents });
+        } else {
+            files[rel] = entry.hash;
+            ordered.push({ path: rel, contents: Buffer.from(entry.hash, 'ascii') });
+        }
+    }
+    return {
+        files,
+        canonicalHash: computeStructuredContentHash(ordered),
+    };
 }
 
 /**
@@ -326,6 +425,10 @@ function validateInstallManifest(value: unknown, label: string): InstallManifest
         }
         installedRoot = 'home';
     }
+    let installProfile: InstallProfile | undefined;
+    if (rec.installProfile !== undefined) {
+        installProfile = validateInstallProfile(rec.installProfile, label);
+    }
     return {
         schemaVersion: 1,
         plugin,
@@ -340,7 +443,49 @@ function validateInstallManifest(value: unknown, label: string): InstallManifest
         upstream: validateSnapshot(rec.upstream, `${label} upstream`),
         ...(grokBot !== undefined ? { grokBot } : {}),
         ...(installedRoot !== undefined ? { installedRoot } : {}),
+        ...(installProfile !== undefined ? { installProfile } : {}),
     };
+}
+
+function validateInstallProfile(value: unknown, label: string): InstallProfile {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+        throw new Error(`Install manifest installProfile must be an object: ${label}`);
+    }
+    const rec = value as Record<string, unknown>;
+    if (!Array.isArray(rec.features)) {
+        throw new Error(`Install manifest installProfile.features must be an array: ${label}`);
+    }
+    const seen = new Set<string>();
+    const features: MapFeature[] = [];
+    for (const entry of rec.features) {
+        if (typeof entry !== 'string' || !VALID_MAP_FEATURES.has(entry)) {
+            throw new Error(
+                `Install manifest installProfile.features contains invalid feature '${String(entry)}': ${label}`,
+            );
+        }
+        if (seen.has(entry)) {
+            throw new Error(`Install manifest installProfile.features contains duplicate feature '${entry}': ${label}`);
+        }
+        seen.add(entry);
+        features.push(entry as MapFeature);
+    }
+    let magent: string | null;
+    if (rec.magent === null) {
+        magent = null;
+    } else if (typeof rec.magent === 'string' && rec.magent.length > 0) {
+        try {
+            assertSafePathSegment(rec.magent, 'magent name');
+        } catch {
+            throw new Error(`Install manifest installProfile.magent must be null or a single path segment: ${label}`);
+        }
+        magent = rec.magent;
+    } else {
+        throw new Error(`Install manifest installProfile.magent must be null or a non-empty string: ${label}`);
+    }
+    if (typeof rec.prune !== 'boolean') {
+        throw new Error(`Install manifest installProfile.prune must be a boolean: ${label}`);
+    }
+    return { features, magent, prune: rec.prune };
 }
 
 function validateSnapshot(value: unknown, label: string): InstallSnapshot {
