@@ -51,8 +51,8 @@ From source (contributors):
 ```bash
 proto use          # install pinned tool versions (Bun, etc.)
 bun install
-bun run build
-cd apps/cli && bun link
+cd apps/cli && bun run build:bundle
+bun link
 ```
 
 Requires [Bun](https://bun.sh/) ≥ 1.4.3. See [Installation guide](docs/help/installation.md) for details and troubleshooting.

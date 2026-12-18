@@ -61,11 +61,11 @@ proto use
 # install dependencies
 bun install
 
-# build the standalone binary
-bun run build          # emits apps/cli/dist/index.js
+# build the bundle used by the global CLI link
+cd apps/cli && bun run build:bundle
 
 # register the global `superskill` binary on PATH
-cd apps/cli && bun link
+bun link
 which superskill       # → ~/.bun/bin/superskill
 ```
 
@@ -91,6 +91,7 @@ bun run build      # compile to standalone binary
 | Symptom | Fix |
 |---------|-----|
 | `command not found: superskill` after `bun link` | Ensure `~/.bun/bin` is on your `$PATH` |
+| `superskill --version` stays old after a global Bun upgrade | Check `ls -ld ~/.bun/install/global/node_modules/@gobing-ai/superskill`. For a development link, run `bun unlink` from the linked `apps/cli` directory, then `bun add -g @gobing-ai/superskill@latest` and verify the version. |
 | `Cannot find module 'rulesync'` | Run `bun install` from the repo root |
 | `bun: command not found` | Install Bun ≥ 1.4.3 from [bun.sh](https://bun.sh/) |
 | TypeScript errors on `bun run dev` | Run `bun run autofix` (format + typecheck) |
