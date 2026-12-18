@@ -502,10 +502,25 @@ export function assertSafeRootedPath(
             if (isMissingPathError(error)) break;
             throw error;
         }
-        if (st.isSymbolicLink()) {
-            throw new Error(`Refusing symlink escape inside ${rootKind} root: ${cursor}`);
-        }
         const isLeaf = i === segments.length - 1;
+        if (st.isSymbolicLink()) {
+            // Allow symlinked top-level tool config directories (e.g. ~/.claude, ~/.agents, ~/.config/opencode
+            // managed by dotfiles tools) when they resolve to an existing directory, while still refusing
+            // symlinks at any nested managed path or leaf.
+            const isTopLevelToolDir = !isLeaf && (i === 0 || (i === 1 && segments[0] === '.config'));
+            let targetIsDir = false;
+            if (isTopLevelToolDir) {
+                try {
+                    targetIsDir = statSync(cursor).isDirectory();
+                } catch {
+                    targetIsDir = false;
+                }
+            }
+            if (!targetIsDir) {
+                throw new Error(`Refusing symlink escape inside ${rootKind} root: ${cursor}`);
+            }
+            continue;
+        }
         if (!isLeaf && !st.isDirectory()) {
             throw new Error(`Refusing non-directory ancestor inside ${rootKind} root: ${cursor}`);
         }

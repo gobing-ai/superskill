@@ -384,6 +384,28 @@ describe('task 0146 regression coverage', () => {
             expect(() => assertSafeRootedPath(scopeRoot, linked, 'scope')).toThrow(/symlink escape/i);
             expect(() => assertSafeRootedPath(scopeRoot, outsideFile, 'scope')).toThrow(/outside scope root/i);
 
+            // Top-level symlinked tool config directories (dotfiles setups) are allowed when resolving to a directory,
+            // while nested symlinks inside them and dangling/file top-level symlinks remain refused.
+            const dotTarget = join(outside, 'dot-claude');
+            mkdirSync(dotTarget, { recursive: true });
+            const symClaude = join(scopeRoot, '.claude');
+            symlinkSync(dotTarget, symClaude);
+            const nestedInDot = join(symClaude, 'agents', 'agent.md');
+            expect(assertSafeRootedPath(scopeRoot, nestedInDot, 'scope').relativePath).toBe('.claude/agents/agent.md');
+
+            const nestedSymInDot = join(dotTarget, 'rules');
+            mkdirSync(nestedSymInDot, { recursive: true });
+            symlinkSync(outsideFile, join(nestedSymInDot, 'escape.md'));
+            expect(() => assertSafeRootedPath(scopeRoot, join(symClaude, 'rules', 'escape.md'), 'scope')).toThrow(
+                /symlink escape/i,
+            );
+
+            const fileDot = join(scopeRoot, '.codex');
+            symlinkSync(outsideFile, fileDot);
+            expect(() => assertSafeRootedPath(scopeRoot, join(fileDot, 'skills', 'a.md'), 'scope')).toThrow(
+                /symlink escape/i,
+            );
+
             // Special file (FIFO) refusal when mkfifo is available on POSIX.
             const fifoPath = join(scopeRoot, '.agents', 'rules', 'pipe.fifo');
             const mkfifo = Bun.spawnSync(['mkfifo', fifoPath]);
