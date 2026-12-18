@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
-## [0.4.4] - 2026-12-18
+## [0.4.5] - 2026-12-18
 
 ### Added
 
