@@ -4,7 +4,7 @@ name: Prevent deterministic regressions in mixed prune evaluation
 status: done
 template: standard
 created_at: 2026-12-17T23:34:30.187Z
-updated_at: "2026-12-18T04:26:35.177Z"
+updated_at: "2026-12-18T06:08:36.640Z"
 feature_id: G5
 priority: P2
 estimate_hours: 3
@@ -84,13 +84,13 @@ CLI probe (`probe: not-applicable (no new CLI surface added)` — verified exist
 
 | Requirement | Status | Evidence |
 |-------------|--------|----------|
-| R1 | MET | cd apps/cli && bun test --coverage --coverage-reporter=text tests/operations/evolve-ingest.test.ts tests/operations/evolve.test.ts tests/operations/pairwise-judge.test.ts tests/operations/replay-runner.test.ts tests/store/evaluations.test.ts tests/store/proposals.test.ts (PASS), cd apps/cli && bun run typecheck (PASS) |
-| R2 | MET | cd apps/cli && bun test --coverage --coverage-reporter=text tests/operations/evolve-ingest.test.ts tests/operations/evolve.test.ts tests/operations/pairwise-judge.test.ts tests/operations/replay-runner.test.ts tests/store/evaluations.test.ts tests/store/proposals.test.ts (PASS), cd apps/cli && bun run typecheck (PASS) |
-| R3 | MET | cd apps/cli && bun test --coverage --coverage-reporter=text tests/operations/evolve-ingest.test.ts tests/operations/evolve.test.ts tests/operations/pairwise-judge.test.ts tests/operations/replay-runner.test.ts tests/store/evaluations.test.ts tests/store/proposals.test.ts (PASS), cd apps/cli && bun run typecheck (PASS) |
+| R1 | MET | Deterministic veto `apps/cli/src/operations/evolve.ts:699`; exact+noisy prune `apps/cli/tests/operations/evolve.test.ts:3148` and normal evolve regression despite other wins `:3222`. |
+| R2 | MET | Balanced rubric and uncertainty handling `apps/cli/src/operations/evolve.ts:749-854`; `apps/cli/tests/operations/evolve.test.ts:3335`, `:3381`, `:3431`, `:3465` cover stable tie, order flip, insufficient samples and budget. |
+| R3 | MET | Per-case evidence in empirical gate and stable tie persistence `apps/cli/tests/operations/evolve.test.ts:3335`; replay split alignment `apps/cli/tests/operations/replay-runner.test.ts:170`. |
 
 | Acceptance Criteria | Status | Evidence Type | Evidence |
 |---------------------|--------|---------------|----------|
-| AC1 | MET | command | cd apps/cli && bun test --coverage --coverage-reporter=text tests/operations/evolve-ingest.test.ts tests/operations/evolve.test.ts tests/operations/pairwise-judge.test.ts tests/operations/replay-runner.test.ts tests/store/evaluations.test.ts tests/store/proposals.test.ts (PASS), cd apps/cli && bun run typecheck (PASS), bunx biome check apps/cli/src/operations/evolve.ts apps/cli/src/operations/pairwise-judge.ts apps/cli/src/operations/replay-runner.ts apps/cli/src/store/evaluations.ts apps/cli/src/store/proposals.ts apps/cli/tests/operations/evolve.test.ts apps/cli/tests/operations/pairwise-judge.test.ts apps/cli/tests/operations/replay-runner.test.ts (PASS), bun run test-pre-check (PASS) |
+| AC1 | MET | test | `apps/cli/tests/operations/evolve.test.ts:3148` independently rejects exact+noisy counterexample before rubric calls; `:3222`, `:3381` cover normal evolve and order disagreement. |
 - Coverage: N/A (verdict-based; verify pipeline does not measure code coverage)
 
 ### Review

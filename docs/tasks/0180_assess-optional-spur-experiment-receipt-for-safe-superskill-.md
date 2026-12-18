@@ -4,7 +4,7 @@ name: Assess optional Spur experiment receipt for safe Superskill promotion
 status: done
 template: standard
 created_at: 2026-12-17T23:34:30.188Z
-updated_at: "2026-12-18T04:57:53.476Z"
+updated_at: "2026-12-18T06:08:45.922Z"
 feature_id: G5
 priority: P3
 estimate_hours: 3
@@ -84,13 +84,13 @@ Goal: Assess whether Spur I651 pilot (`1617`) and consumer-assessment (`1618`) r
 
 | Requirement | Status | Evidence |
 |-------------|--------|----------|
-| R1 | MET | bunx biome check docs/reports/0180-spur-experiment-receipt/check-receipt-interchange.ts (PASS), bun run test-pre-check (PASS) |
-| R2 | MET | bunx biome check docs/reports/0180-spur-experiment-receipt/check-receipt-interchange.ts (PASS), bun run test-pre-check (PASS) |
-| R3 | MET | bunx biome check docs/reports/0180-spur-experiment-receipt/check-receipt-interchange.ts (PASS), bun run test-pre-check (PASS) |
+| R1 | MET | Verified Spur 1617/1618 done and actual assessment inputs via `docs/reports/0180-spur-experiment-receipt/README.md:7-26`. Ran `bun docs/reports/0180-spur-experiment-receipt/check-receipt-interchange.ts` exit 0 (7 cases) and sibling Spur `bash docs/reports/1618-portable-evidence/run.sh` exit 0 (19 expected); actual pilot insufficient. |
+| R2 | MET | Executed the assessment check at `docs/reports/0180-spur-experiment-receipt/check-receipt-interchange.ts:235` with matching synthetic, mismatched base/candidate, absent, unsupported, unknown and actual pilot negatives. Synthetic eligible does not authorize apply. |
+| R3 | MET | Reuse/deferred extension decision `docs/reports/0180-spur-experiment-receipt/README.md:55`; existing local `applyProposalTransaction` remains owner. No cross-project runtime dependency or apply authorization. |
 
 | Acceptance Criteria | Status | Evidence Type | Evidence |
 |---------------------|--------|---------------|----------|
-| AC1 | MET | command | bunx biome check docs/reports/0180-spur-experiment-receipt/check-receipt-interchange.ts (PASS), bun run test-pre-check (PASS) |
+| AC1 | MET | command | `bun docs/reports/0180-spur-experiment-receipt/check-receipt-interchange.ts` exit 0, 7/7 expected; actual candidate equals base, 6/12 mandatory failures, no workflow receipt, so insufficient and applyAuthorized false. Sibling checker 19/19 expected. |
 - Coverage: N/A (verdict-based; verify pipeline does not measure code coverage)
 
 ### Review
