@@ -6,6 +6,53 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+## [0.4.4] - 2026-12-18
+
+### Added
+
+- Make plugin emission and provenance recoverable per target through a persisted install transaction journal with rollback, mutation guard, and recovery (93439da)
+  <!-- src: docs/04_DESIGN.md:213 · confidence: HIGH -->
+- Protect local plugin edits during update and replay each target's recorded install profile, refusing conflicting or unsafe changes (703aa23)
+  <!-- src: docs/04_DESIGN.md:226 · confidence: HIGH -->
+- Stage evolve proposal evaluation and verification in memory and reject concurrent source drift via base hash checks (260d783)
+  <!-- src: docs/03_ARCHITECTURE.md:811 · confidence: HIGH -->
+- Prevent deterministic holdout regressions in mixed prune evaluation with a pre-set zero non-inferiority margin (3db1393)
+  <!-- src: docs/00_ADR.md:271 · confidence: HIGH -->
+- Allow portable skill layouts to keep skill-local resources while reporting unsupported or unverified target capabilities as validation warnings (5496b11)
+  <!-- src: docs/04_DESIGN.md:478 · confidence: HIGH -->
+- Qualify explicit `--eval-gate` replay evidence with named missing-evidence statuses (`missing_cases`, `missing_holdout`, `unsupported_trace`) (d745594)
+  <!-- src: apps/cli/src/operations/evolve.ts:186 · confidence: HIGH -->
+- Verify `cli:<name>` skill requirements against `PATH` during install validation and warn only for CLIs actually missing (bdeabdd)
+  <!-- src: apps/cli/src/commands/install.ts:3299 · confidence: HIGH -->
+
+### Fixed
+
+- Refuse absolute or out-of-root Pi extension entrypoints and validate recovery journal root/run identity and transaction-owned backup paths (d60b791)
+  <!-- src: apps/cli/src/install-transaction.ts:240 · confidence: HIGH -->
+- Bind evolve commit recovery to target identity and snapshot base hash, reconciling interrupted commits before retry (553343e)
+  <!-- src: apps/cli/src/operations/evolve.ts:1577 · confidence: HIGH -->
+- Ignore Bun's runtime `.bun/` cache in the hermetic rulesync fixture emitted-path assertion (337b87e)
+  <!-- src: packages/core/tests/rulesync.test.ts:328 · confidence: HIGH -->
+- Allow symlinked top-level tool config directories during install while still refusing nested and leaf symlinks (7d6c849)
+  <!-- src: packages/core/src/skills-ecosystem/installer.ts:507 · confidence: HIGH -->
+
+### Changed
+
+- Raise the workspace `@gobing-ai/ts-*` catalog from 0.9.4 to 0.9.5 (67cb2e9)
+  <!-- src: package.json:12 · confidence: HIGH -->
+- Record the pstack architecture review and plan G5 skill lifecycle integrity with tasks 0174-0180 (b1fa6fb)
+  <!-- src: docs/analysis/2026-12-17-superskill-pstack-review.md:93 · confidence: HIGH -->
+- Assess optional Spur experiment receipt with an offline receipt-interchange check and close G5 (ac1ab77)
+  <!-- src: docs/features/INDEX.md:46 · confidence: HIGH -->
+- Refresh G5 verification evidence rows with `file:line` anchors for tasks 0177-0180 (113d17d)
+  <!-- src: docs/tasks/0177_prevent-deterministic-regressions-in-mixed-prune-evaluation.md:87 · confidence: HIGH -->
+- Silence stderr output in the install manifest and integration test suites (3c22df6)
+  <!-- src: apps/cli/tests/commands/install-manifest.test.ts:102 · confidence: HIGH -->
+- Bump superskill and superskill-core to 0.4.4 (82c03cd)
+  <!-- src: apps/cli/package.json:3 · confidence: HIGH -->
+- Silence stdout noise in install test suites and restore spies after each case (8b56684)
+  <!-- src: apps/cli/tests/commands/install-pi-package-reconcile.test.ts:57 · confidence: HIGH -->
+
 ## [0.4.3] - 2026-12-15
 
 ### Added
