@@ -1,4 +1,14 @@
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+    chmodSync,
+    existsSync,
+    lstatSync,
+    mkdirSync,
+    readFileSync,
+    realpathSync,
+    renameSync,
+    rmSync,
+    writeFileSync,
+} from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import {
@@ -1453,14 +1463,16 @@ export interface EvolveCommitRecord {
 }
 
 /** Write `content` to `targetPath` atomically via a same-parent temporary file and `renameSync`. */
-function atomicWriteFile(targetPath: string, content: string): void {
+function atomicWriteFile(targetPath: string, content: string, mode?: number): void {
     mkdirSync(dirname(targetPath), { recursive: true });
     const tmpPath = join(
         dirname(targetPath),
         `.${basename(targetPath)}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     );
     try {
-        writeFileSync(tmpPath, content, 'utf-8');
+        const fileMode = mode ?? (existsSync(targetPath) ? lstatSync(targetPath).mode & 0o777 : 0o600);
+        writeFileSync(tmpPath, content, { encoding: 'utf-8', mode: 0o600, flag: 'wx' });
+        chmodSync(tmpPath, fileMode);
         renameSync(tmpPath, targetPath);
     } catch (err) {
         rmSync(tmpPath, { force: true });
@@ -1475,9 +1487,12 @@ function writeCommitRecord(recordPath: string, record: EvolveCommitRecord): void
 function readCommitRecord(recordPath: string): EvolveCommitRecord | null {
     if (!existsSync(recordPath)) return null;
     try {
-        return JSON.parse(readFileSync(recordPath, 'utf-8')) as EvolveCommitRecord;
-    } catch {
-        return null;
+        if (!lstatSync(recordPath).isFile()) throw new Error('Expected regular commit record file');
+        const record = JSON.parse(readFileSync(recordPath, 'utf-8')) as EvolveCommitRecord | null;
+        if (!record || typeof record !== 'object') throw new Error('Expected commit record');
+        return record;
+    } catch (error) {
+        throw new Error(`Recovery required: invalid evolve commit record at ${recordPath}`, { cause: error });
     }
 }
 
@@ -1498,6 +1513,16 @@ export async function reconcileEvolveCommit(
     const recordPath = getCommitRecordPath(resolvedPath);
     const record = readCommitRecord(recordPath);
     if (!record) return { recovered: false };
+    assertSafePathSegment(record.proposal_id, 'recovery proposal ID');
+    if (
+        resolve(record.resolved_path) !== resolve(resolvedPath) ||
+        resolve(record.snapshot_path) !== resolve(`${resolvedPath}.version-${record.proposal_id}`) ||
+        !['pending', 'committed', 'accepted'].includes(record.state) ||
+        !/^[a-f0-9]{64}$/i.test(record.base_hash) ||
+        !/^[a-f0-9]{64}$/i.test(record.candidate_hash)
+    ) {
+        throw new Error(`Recovery required: evolve commit record identity mismatch at ${recordPath}`);
+    }
     if (record.state === 'accepted') return { recovered: false, state: 'accepted' };
 
     const proposalDao = new ProposalDao(db);
@@ -1540,7 +1565,23 @@ export async function reconcileEvolveCommit(
 
     const liveHash = existsSync(resolvedPath) ? hashContent(resolvedPath) : '';
     if (liveHash === record.candidate_hash && existsSync(record.snapshot_path)) {
+        if (!lstatSync(record.snapshot_path).isFile()) {
+            return {
+                recovered: false,
+                state: 'committed',
+                recoveryRequired: true,
+                message: `Recovery required: snapshot is not a regular file at ${record.snapshot_path}`,
+            };
+        }
         const snapshotContent = readFileSync(record.snapshot_path, 'utf-8');
+        if (hashBytes(snapshotContent) !== record.base_hash) {
+            return {
+                recovered: false,
+                state: 'committed',
+                recoveryRequired: true,
+                message: `Recovery required for ${record.proposal_id}: snapshot hash mismatch at ${record.snapshot_path}; live file preserved.`,
+            };
+        }
         atomicWriteFile(resolvedPath, snapshotContent);
         rmSync(record.snapshot_path, { force: true });
         if (proposal) {
@@ -1870,7 +1911,7 @@ function formatAnalyze(name: string, analysis: AnalyzeResult): string {
 async function persistVersionSnapshot(backupPath: string, resolvedPath: string, proposalId: string): Promise<string> {
     const versionPath = `${resolvedPath}.version-${proposalId}`;
     const content = readFileSync(backupPath, 'utf-8');
-    atomicWriteFile(versionPath, content);
+    atomicWriteFile(versionPath, content, lstatSync(backupPath).mode & 0o777);
     rmSync(backupPath, { force: true });
     return versionPath;
 }
@@ -1941,6 +1982,19 @@ export interface ProposalTransactionInput {
  */
 export async function applyProposalTransaction(input: ProposalTransactionInput): Promise<EvolveResult> {
     assertSafePathSegment(input.proposalId, 'proposal_id');
+    const logicalPath = input.resolvedPath;
+    if (lstatSync(logicalPath).isSymbolicLink()) input = { ...input, resolvedPath: realpathSync(logicalPath) };
+
+    if (existsSync(getCommitRecordPath(input.resolvedPath))) {
+        await withSkillMutationGuard(getSkillMutationGuardPath(input.resolvedPath), async () => {
+            const recovery = await reconcileEvolveCommit(input.db, input.resolvedPath);
+            if (recovery.recoveryRequired) {
+                throw Object.assign(new Error(recovery.message ?? 'Recovery required before verification.'), {
+                    code: 1,
+                });
+            }
+        });
+    }
 
     const proposalDao = new ProposalDao(input.db);
     const proposal = (await proposalDao.getProposals(input.type, input.name)).find(
@@ -2011,7 +2065,7 @@ export async function applyProposalTransaction(input: ProposalTransactionInput):
 
     const verdict = await evaluateStagedCandidate(
         input.type,
-        input.resolvedPath,
+        logicalPath,
         stagedContent,
         input.baselineScore,
         input.opts,
@@ -2118,14 +2172,17 @@ export async function applyProposalTransaction(input: ProposalTransactionInput):
         );
 
         try {
+            const sourceMode = lstatSync(input.resolvedPath).mode & 0o777;
             if (input.persistSnapshotFn) {
-                writeFileSync(tempBackupPath, baselineContent, 'utf-8');
+                writeFileSync(tempBackupPath, baselineContent, { encoding: 'utf-8', mode: 0o600, flag: 'wx' });
+                chmodSync(tempBackupPath, sourceMode);
                 await input.persistSnapshotFn(tempBackupPath, input.resolvedPath, input.proposalId);
             } else {
-                atomicWriteFile(versionPath, baselineContent);
+                atomicWriteFile(versionPath, baselineContent, sourceMode);
             }
             writeCommitRecord(recordPath, commitRecord);
-            writeFileSync(tempCandidatePath, stagedContent, 'utf-8');
+            writeFileSync(tempCandidatePath, stagedContent, { encoding: 'utf-8', mode: 0o600, flag: 'wx' });
+            chmodSync(tempCandidatePath, sourceMode);
 
             // Immediate pre-rename recheck against arbitrary external writers.
             const preRenameHash = hashContent(input.resolvedPath);
@@ -2161,12 +2218,6 @@ export async function applyProposalTransaction(input: ProposalTransactionInput):
                 captured: capturedReport,
                 candidateHash,
                 empirical,
-            });
-
-            writeCommitRecord(recordPath, {
-                ...commitRecord,
-                state: 'accepted',
-                updated_at: new Date().toISOString(),
             });
         } catch (err) {
             rmSync(tempCandidatePath, { force: true });
@@ -2238,6 +2289,13 @@ export async function applyProposalTransaction(input: ProposalTransactionInput):
         } finally {
             rmSync(tempBackupPath, { force: true });
         }
+
+        // The DB batch is authoritative once committed; a marker failure must not undo it.
+        writeCommitRecord(recordPath, {
+            ...commitRecord,
+            state: 'accepted',
+            updated_at: new Date().toISOString(),
+        });
 
         if (empirical) {
             echo(
@@ -2359,11 +2417,12 @@ export async function evolve(type: ContentType, name: string, opts?: EvolveOptio
     }
 
     // Resolve path
-    const resolvedPath = resolveContentPath(type, name);
+    let resolvedPath = resolveContentPath(type, name);
     if (!resolvedPath || !existsSync(resolvedPath)) {
         echoError(`File not found: ${name}`);
         return { baselineScore: 0, postScore: 0, delta: 0, changesApplied: 0, proposalPath: '' };
     }
+    if (lstatSync(resolvedPath).isSymbolicLink()) resolvedPath = realpathSync(resolvedPath);
     const contentName = resolveContentName(resolvedPath);
     // Task 0056 decision C: hooks are analyze-only. No apply/history/rollback.
     if (type === 'hook' && isHookApplyCapableOpt(opts)) {

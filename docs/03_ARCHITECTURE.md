@@ -815,9 +815,13 @@ under `withSkillMutationGuard` on the canonical file path, recheck `base_hash` a
 identity, write the `.version-<proposalId>` snapshot and `.commits/` recovery record, atomically
 replace the live file via same-parent rename after an immediate pre-rename hash check, and persist
 verification rows + `verify_id` linkage in a single `DbAdapter.batch` transaction. Drift or gate
-rejection preserves concurrent edits and keeps the proposal `draft`; interrupted commits reconcile
-on restart and preserve independent external edits when the live file diverges from the committed
-candidate. Only draft proposals may enter the transaction, so re-acceptance cannot overwrite an
+rejection preserves concurrent edits and keeps the proposal `draft`. Interrupted commits reconcile
+under the guard before retry and preserve independent external edits when the live file diverges
+from the committed candidate or the snapshot fails its recorded base hash. File symlink aliases
+resolve to the canonical content file, and replacement and snapshots preserve its permission mode.
+Once the database batch
+commits, a final recovery marker failure preserves the accepted proposal, candidate and snapshot.
+Only draft proposals may enter the transaction, so re-acceptance cannot overwrite an
 existing rollback snapshot. Ingested proposal IDs and CLI proposal IDs are validated as safe path
 segments, and ingest acceptance must name the proposal contained in the payload.
 

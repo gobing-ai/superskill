@@ -4,7 +4,7 @@ name: Stage evolve proposal verification and reject concurrent source drift
 status: done
 template: standard
 created_at: 2026-12-17T23:34:30.186Z
-updated_at: "2026-12-18T04:17:37.338Z"
+updated_at: "2026-12-18T06:08:32.157Z"
 feature_id: G5
 priority: P1
 estimate_hours: 5
@@ -80,6 +80,10 @@ Render changes to staged text, verify using original logical path/name for resou
 - Command: `bun run apps/cli/src/index.ts skill evaluate skills/demo/SKILL.md --save` (x2) -> `skill evolve skills/demo/SKILL.md --propose-only --json` -> `skill evolve skills/demo/SKILL.md --ingest prop.json` -> concurrent edit to `skills/demo/SKILL.md` -> `skill evolve skills/demo/SKILL.md --accept skill-evolve-e2e-001` (in throwaway temp dir with `SUPERSKILL_DATA_DIR`).
 - Observed output: `envelope_has_base_hash: true`, `ingest: Proposal skill-evolve-e2e-001 ingested and persisted (ID: 2).`, `accept_err: Conflict: source file skills/demo/SKILL.md drifted since proposal skill-evolve-e2e-001 was authored (expected base c045445cb6ff, current fe9dad0a7fa8). Concurrent edits preserved; proposal remains draft.`, `live_preserved: true`.
 
+**Forced re-verification corrections**
+
+Forced re-verification binds recovery records to target and snapshot identity, verifies the snapshot base hash before restore, reconciles interrupted commits before retry, and preserves accepted file and DB state after a final marker write failure. Canonical symlink targets and original file permissions are preserved on commit and rollback. `apps/cli/src/operations/evolve.ts:1494`, `:1971`, `:2161`; regressions `apps/cli/tests/operations/evolve.test.ts:2669`, `:2815`, `:2871`, `:2916`.
+
 ### Testing
 
 **Pipeline verify results**
@@ -88,13 +92,13 @@ Render changes to staged text, verify using original logical path/name for resou
 
 | Requirement | Status | Evidence |
 |-------------|--------|----------|
-| R1 | MET | bunx biome check apps/cli/src/operations/evaluate.ts apps/cli/src/operations/evolve.ts apps/cli/src/operations/refine.ts apps/cli/src/store/proposals.ts apps/cli/tests/operations/evolve-ingest.test.ts apps/cli/tests/operations/evolve.test.ts packages/core/src/content/hash.ts packages/core/src/operations/validate.ts (PASS), cd apps/cli && bun run typecheck (PASS), cd packages/core && bun run typecheck (PASS), cd apps/cli && bun test --coverage --coverage-reporter=text tests/operations/evaluate-ingest.test.ts tests/operations/evaluate-publish.test.ts tests/operations/evaluate.test.ts tests/operations/evolve-ingest.test.ts tests/operations/evolve.test.ts tests/operations/refine.test.ts tests/store/proposals.test.ts (PASS), cd packages/core && bun test --coverage --coverage-reporter=text tests/content/hash.test.ts tests/operations/validate.test.ts (PASS) |
-| R2 | MET | bunx biome check apps/cli/src/operations/evaluate.ts apps/cli/src/operations/evolve.ts apps/cli/src/operations/refine.ts apps/cli/src/store/proposals.ts apps/cli/tests/operations/evolve-ingest.test.ts apps/cli/tests/operations/evolve.test.ts packages/core/src/content/hash.ts packages/core/src/operations/validate.ts (PASS), cd apps/cli && bun run typecheck (PASS), cd apps/cli && bun test --coverage --coverage-reporter=text tests/operations/evaluate-ingest.test.ts tests/operations/evaluate-publish.test.ts tests/operations/evaluate.test.ts tests/operations/evolve-ingest.test.ts tests/operations/evolve.test.ts tests/operations/refine.test.ts tests/store/proposals.test.ts (PASS) |
-| R3 | MET | bunx biome check apps/cli/src/operations/evaluate.ts apps/cli/src/operations/evolve.ts apps/cli/src/operations/refine.ts apps/cli/src/store/proposals.ts apps/cli/tests/operations/evolve-ingest.test.ts apps/cli/tests/operations/evolve.test.ts packages/core/src/content/hash.ts packages/core/src/operations/validate.ts (PASS), cd apps/cli && bun run typecheck (PASS), cd apps/cli && bun test --coverage --coverage-reporter=text tests/operations/evaluate-ingest.test.ts tests/operations/evaluate-publish.test.ts tests/operations/evaluate.test.ts tests/operations/evolve-ingest.test.ts tests/operations/evolve.test.ts tests/operations/refine.test.ts tests/store/proposals.test.ts (PASS) |
+| R1 | MET | Staged evaluation and link context at `apps/cli/src/operations/evolve.ts:1743`; gate rejection concurrent independent edit test `apps/cli/tests/operations/evolve.test.ts:2406`. |
+| R2 | MET | Canonical guard and precondition at `apps/cli/src/operations/evolve.ts:2100`; concurrent conflict and same base tests `apps/cli/tests/operations/evolve.test.ts:2483`, `:2553`; symlink and private mode `:2871`. |
+| R3 | MET | Recovery snapshot integrity and actual same-draft retry `apps/cli/tests/operations/evolve.test.ts:2669`, `:2815`; committed database result preserved on marker failure `:2916`. |
 
 | Acceptance Criteria | Status | Evidence Type | Evidence |
 |---------------------|--------|---------------|----------|
-| AC1 | MET | command | bunx biome check apps/cli/src/operations/evaluate.ts apps/cli/src/operations/evolve.ts apps/cli/src/operations/refine.ts apps/cli/src/store/proposals.ts apps/cli/tests/operations/evolve-ingest.test.ts apps/cli/tests/operations/evolve.test.ts packages/core/src/content/hash.ts packages/core/src/operations/validate.ts (PASS), bun run test-pre-check (PASS), cd apps/cli && bun run typecheck (PASS), cd packages/core && bun run typecheck (PASS), cd apps/cli && bun test --coverage --coverage-reporter=text tests/operations/evaluate-ingest.test.ts tests/operations/evaluate-publish.test.ts tests/operations/evaluate.test.ts tests/operations/evolve-ingest.test.ts tests/operations/evolve.test.ts tests/operations/refine.test.ts tests/store/proposals.test.ts (PASS), cd packages/core && bun test --coverage --coverage-reporter=text tests/content/hash.test.ts tests/operations/validate.test.ts (PASS) |
+| AC1 | MET | test | `apps/cli/tests/operations/evolve.test.ts:2406`, `:2483`, `:2669`, `:2815`, `:2871`, `:2916` exercise staged candidate, concurrent conflict, corrupt backup, retry, symlink mode and DB/marker state. |
 - Coverage: N/A (verdict-based; verify pipeline does not measure code coverage)
 
 ### Review

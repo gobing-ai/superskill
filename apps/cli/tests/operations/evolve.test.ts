@@ -1,5 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+    chmodSync,
+    existsSync,
+    lstatSync,
+    mkdirSync,
+    mkdtempSync,
+    readFileSync,
+    rmSync,
+    symlinkSync,
+    writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { chdir, cwd } from 'node:process';
@@ -2744,6 +2754,14 @@ cases:
         expect(divergedRes.recoveryRequired).toBe(true);
         expect(readFileSync(skillPath, 'utf-8')).toBe(externalText);
         expect(existsSync(snapshotPath)).toBe(true);
+
+        // A changed backup is not the verified preimage, even when the live file matches the candidate.
+        writeFileSync(skillPath, candidateText);
+        writeFileSync(snapshotPath, 'modified snapshot');
+        const corruptRes = await reconcileEvolveCommit(adapter, skillPath);
+        expect(corruptRes.recoveryRequired).toBe(true);
+        expect(readFileSync(skillPath, 'utf-8')).toBe(candidateText);
+        expect(readFileSync(snapshotPath, 'utf-8')).toBe('modified snapshot');
     });
 
     it('preserves external edits and reports recovery-required if DB batch fails after external write', async () => {
@@ -2792,6 +2810,161 @@ cases:
 
         expect(readFileSync(skillPath, 'utf-8')).toBe(externalAfterRename);
         expect(existsSync(`${skillPath}.version-${proposalId}`)).toBe(true);
+    });
+
+    it('recovers an interrupted commit before retrying the same draft proposal', async () => {
+        const proposalId = 'skill-evolve-retry-001';
+        const baseHash = hashBytes(INITIAL_SKILL);
+        const proposal = await new ProposalDao(adapter).insertProposal({
+            content_type: 'skill',
+            content_name: 'widget',
+            baseline_id: 1,
+            proposal_json: { proposal_id: proposalId, base_hash: baseHash },
+        });
+        const snapshotPath = `${skillPath}.version-${proposalId}`;
+        const recordPath = getCommitRecordPath(skillPath);
+        mkdirSync(dirname(recordPath), { recursive: true });
+        const candidateText = INITIAL_SKILL.replace('Baseline body instructions.', 'Updated body instructions.');
+        writeFileSync(snapshotPath, INITIAL_SKILL);
+        writeFileSync(skillPath, candidateText);
+        writeFileSync(
+            recordPath,
+            JSON.stringify({
+                proposal_id: proposalId,
+                proposal_db_id: proposal.id,
+                content_type: 'skill',
+                content_name: 'widget',
+                resolved_path: skillPath,
+                snapshot_path: snapshotPath,
+                base_hash: baseHash,
+                candidate_hash: hashBytes(candidateText),
+                state: 'committed',
+            }),
+        );
+        const result = await applyProposalTransaction({
+            db: adapter,
+            type: 'skill',
+            name: 'widget',
+            resolvedPath: skillPath,
+            baselineScore: 0.5,
+            proposalDbId: proposal.id,
+            proposalId,
+            baseHash,
+            changes: [
+                {
+                    dimension: 'clarity',
+                    location: 'body',
+                    current: 'Baseline body instructions.',
+                    proposed: 'Updated body instructions.',
+                    reason: 'Retry interrupted commit.',
+                },
+            ],
+            proposalPath: '',
+            enforceGate: true,
+            opts: { skipDeltaGate: true },
+        });
+        expect(result.rejected).toBeUndefined();
+        expect(readFileSync(skillPath, 'utf8')).toBe(candidateText);
+        expect(readFileSync(snapshotPath, 'utf8')).toBe(INITIAL_SKILL);
+    });
+
+    it('updates the canonical skill through a file symlink without widening file permissions', async () => {
+        const proposalId = 'skill-evolve-symlink-001';
+        const baseHash = hashBytes(INITIAL_SKILL);
+        const proposal = await new ProposalDao(adapter).insertProposal({
+            content_type: 'skill',
+            content_name: 'widget',
+            baseline_id: 1,
+            proposal_json: { proposal_id: proposalId, base_hash: baseHash },
+        });
+        const alias = join(dirname(skillPath), 'alias.md');
+        symlinkSync(skillPath, alias);
+        chmodSync(skillPath, 0o600);
+        const result = await applyProposalTransaction({
+            db: adapter,
+            type: 'skill',
+            name: 'widget',
+            resolvedPath: alias,
+            baselineScore: 0.5,
+            proposalDbId: proposal.id,
+            proposalId,
+            baseHash,
+            changes: [
+                {
+                    dimension: 'clarity',
+                    location: 'body',
+                    current: 'Baseline body instructions.',
+                    proposed: 'Updated canonical instructions.',
+                    reason: 'Preserve alias and private mode.',
+                },
+            ],
+            proposalPath: '',
+            enforceGate: true,
+            opts: { skipDeltaGate: true },
+        });
+        expect(result.rejected).toBeUndefined();
+        expect(lstatSync(alias).isSymbolicLink()).toBe(true);
+        expect(readFileSync(skillPath, 'utf8')).toContain('Updated canonical instructions.');
+        expect(lstatSync(skillPath).mode & 0o777).toBe(0o600);
+        expect(lstatSync(`${skillPath}.version-${proposalId}`).mode & 0o777).toBe(0o600);
+        await evolve('skill', alias, { adapter, rollback: proposalId, confirm: true });
+        expect(lstatSync(alias).isSymbolicLink()).toBe(true);
+        expect(readFileSync(skillPath, 'utf8')).toBe(INITIAL_SKILL);
+        expect(lstatSync(skillPath).mode & 0o777).toBe(0o600);
+    });
+
+    it('keeps the accepted proposal and candidate when the final recovery marker cannot be written', async () => {
+        const proposalId = 'skill-evolve-marker-fail-001';
+        const baseHash = hashBytes(INITIAL_SKILL);
+        const proposal = await new ProposalDao(adapter).insertProposal({
+            content_type: 'skill',
+            content_name: 'widget',
+            baseline_id: 1,
+            proposal_json: { proposal_id: proposalId, base_hash: baseHash },
+        });
+        const recordPath = getCommitRecordPath(skillPath);
+        const originalBatch = adapter.batch.bind(adapter);
+        const batchSpy = spyOn(adapter, 'batch').mockImplementation(async (operations) => {
+            await originalBatch(operations);
+            // Force only the final marker's rename to fail after the DB has committed.
+            rmSync(recordPath, { force: true });
+            mkdirSync(recordPath);
+        });
+        try {
+            await expect(
+                applyProposalTransaction({
+                    db: adapter,
+                    type: 'skill',
+                    name: 'widget',
+                    resolvedPath: skillPath,
+                    baselineScore: 0.5,
+                    proposalDbId: proposal.id,
+                    proposalId,
+                    baseHash,
+                    changes: [
+                        {
+                            dimension: 'clarity',
+                            location: 'body',
+                            current: 'Baseline body instructions.',
+                            proposed: 'Committed instructions.',
+                            reason: 'Verify final marker failure.',
+                        },
+                    ],
+                    proposalPath: '',
+                    enforceGate: true,
+                    opts: { skipDeltaGate: true },
+                }),
+            ).rejects.toThrow();
+            expect(readFileSync(skillPath, 'utf8')).toContain('Committed instructions.');
+            const stored = (await new ProposalDao(adapter).getProposals('skill', 'widget')).find(
+                (p) => p.id === proposal.id,
+            );
+            expect(stored?.status).toBe('accepted');
+            expect(existsSync(`${skillPath}.version-${proposalId}`)).toBe(true);
+        } finally {
+            batchSpy.mockRestore();
+            rmSync(recordPath, { recursive: true, force: true });
+        }
     });
 
     it('serializes concurrent applyProposalTransaction calls without clobbering in-flight commit records (P2 fix)', async () => {
