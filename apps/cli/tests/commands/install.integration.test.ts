@@ -47,6 +47,7 @@ describe('executeInstall', () => {
 
     beforeEach(() => {
         spyOn(process.stdout, 'write').mockImplementation(() => true);
+        spyOn(process.stderr, 'write').mockImplementation(() => true);
     });
 
     afterEach(() => {

@@ -99,6 +99,7 @@ function seedInstalledSkill(scopeRoot: string, plugin: string): string {
 beforeEach(() => {
     fileLevelHome = mkdtempSync(join(tmpdir(), 'superskill-manifest-home-'));
     setEnvVar('HOME_DIR', fileLevelHome);
+    spyOn(process.stderr, 'write').mockImplementation(() => true);
 });
 
 afterEach(() => {
