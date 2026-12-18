@@ -1,7 +1,8 @@
-import { existsSync, statSync } from 'node:fs';
-import { dirname, join, posix } from 'node:path';
+import { existsSync, lstatSync, statSync } from 'node:fs';
+import { basename, dirname, join, posix, resolve } from 'node:path';
 import { parseFrontmatter } from '../content/frontmatter';
 import { resolveContentPath } from '../content/identity';
+import { isLexicallyContained, pathIsOrUnder } from '../content/paths';
 import type { ContentType } from '../content/types';
 import { descriptionTriggerRichness } from '../quality/heuristics';
 import { KNOWN_HOOK_EVENTS } from '../quality/hook';
@@ -11,12 +12,21 @@ import { parseRuntimeRequires, RUNTIME_REQUIREMENT_GRAMMAR, RUNTIME_REQUIRES_KEY
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
+/** Skill folder layout validation policy.
+ *  - `'plugin'`: enforce first-party prose-only skill folder rules (no skill-local `scripts/` or `extensions/`).
+ *  - `'portable'`: allow third-party/Agent Skills in-tree resources (such as `scripts/`, `playbooks/`, `worker.md`). */
+export type LayoutPolicy = 'plugin' | 'portable';
+
 /** Options controlling validation strictness and target-aware checks. */
 export interface ValidateOptions {
     /** Enable optional/warning-level checks (min lengths, best-practice patterns). */
     strict?: boolean;
-    /** Validate against a specific agent's format requirements. */
+    /** Validate against a specific agent's format requirements and capability surface. */
     target?: Target;
+    /** Explicit skill layout policy; omitted preserves the path-based plugin default. */
+    layoutPolicy?: LayoutPolicy;
+    /** Optional containment root for local Markdown link checks; escaping links are rejected as errors. */
+    allowedRoot?: string;
     /** Optional disk-resolver for reference links (skill:, agent:, command:).
      *  Takes a reference content type and name; returns true when the file exists on disk. */
     referenceChecker?: (refType: ContentType, refName: string) => boolean;
@@ -101,15 +111,16 @@ const KNOWN_OPTIONAL: Record<ContentType, string[]> = {
 
 // ── Core ─────────────────────────────────────────────────────────────────────
 /**
- * Check markdown body links for integrity.
+ * Check markdown body links for integrity and root containment.
  * For every `[...](path)` in the body, resolves the file portion against `baseDir`
- * and flags non-existent targets. Skips external URLs (`http(s)://`, `mailto:`, any
- * `scheme:` link) and anchor-only `#...` links. Strips `#anchor` and `?query`
- * suffixes before resolving so `foo.md#section` checks `foo.md`.
+ * and flags non-existent targets (warning) or targets that escape `allowedRoot` (error).
+ * Skips external URLs (`http(s)://`, `mailto:`, any `scheme:` link) and anchor-only `#...` links.
+ * Strips `#anchor` and `?query` suffixes before resolving so `foo.md#section` checks `foo.md`.
  */
-function checkBodyLinks(body: string, baseDir: string): Finding[] {
-    const findings: string[] = [];
+function checkBodyLinks(body: string, baseDir: string, allowedRoot?: string): Finding[] {
+    const findings: Finding[] = [];
     const linkRe = /\[([^\]]*)\]\(([^)]+)\)/g;
+    const containmentRoot = allowedRoot ? resolve(allowedRoot) : undefined;
     // Determine which line ranges are inside fenced code blocks so links
     // inside them are not flagged as broken (they are illustrative).
     const fencedLines = computeFencedLineSet(body);
@@ -136,11 +147,38 @@ function checkBodyLinks(body: string, baseDir: string): Finding[] {
         if (!rawFilePart) continue;
         const filePart = decodeLinkPath(rawFilePart);
         const resolved = join(baseDir, filePart);
+
+        if (containmentRoot) {
+            if (!isLexicallyContained(containmentRoot, resolved)) {
+                findings.push({
+                    severity: 'error',
+                    field: '_links',
+                    message: `Escaping body link: [${linkText}](${rawTarget}) escapes allowed root ${containmentRoot}`,
+                });
+                continue;
+            }
+            if (existsSync(resolved)) {
+                const st = lstatSync(resolved);
+                if (st.isSymbolicLink() && !pathIsOrUnder(containmentRoot, resolved)) {
+                    findings.push({
+                        severity: 'error',
+                        field: '_links',
+                        message: `Escaping symlink body link: [${linkText}](${rawTarget}) points outside ${containmentRoot}`,
+                    });
+                    continue;
+                }
+            }
+        }
+
         if (!existsSync(resolved)) {
-            findings.push(`Broken body link: [${linkText}](${rawTarget}) → target not found: ${resolved}`);
+            findings.push({
+                severity: 'warning',
+                field: '_links',
+                message: `Broken body link: [${linkText}](${rawTarget}) → target not found: ${resolved}`,
+            });
         }
     }
-    return findings.map((message) => ({ severity: 'warning' as const, field: '_links', message }));
+    return findings;
 }
 
 /**
@@ -301,15 +339,23 @@ export async function validate(
     } catch {
         // No parseable frontmatter — use full content for link checking.
     }
-    const linkFindings = checkBodyLinks(bodyForLinks, baseDir);
+    const linkContainmentRoot =
+        opts?.allowedRoot ??
+        (isPluginSkillPath(resolvedPath)
+            ? dirname(dirname(dirname(resolvedPath)))
+            : basename(dirname(baseDir)) === 'skills'
+              ? dirname(baseDir)
+              : baseDir);
+    const linkFindings = checkBodyLinks(bodyForLinks, baseDir, linkContainmentRoot);
     result.findings.push(...linkFindings);
 
     // 8. Plugin-skill layout: prose-only skill folders (ADR-015). Standalone skills
-    // (not under plugins/<plugin>/skills/) keep the agentskills.io skill-local scripts/.
-    if (type === 'skill') {
-        result.findings.push(...checkPluginSkillLayout(resolvedPath));
-        result.valid = !result.findings.some((f) => f.severity === 'error');
+    // (not under plugins/<plugin>/skills/) and explicit `layoutPolicy: 'portable'`
+    // keep the agentskills.io skill-local scripts/.
+    if (type === 'skill' && opts?.layoutPolicy !== 'portable') {
+        result.findings.push(...checkPluginSkillLayout(resolvedPath, opts?.layoutPolicy));
     }
+    result.valid = !result.findings.some((f) => f.severity === 'error');
 
     return result;
 }
@@ -462,6 +508,60 @@ function typeError(field: string, expected: string, got: string): Finding {
 
 // ── Format Compliance ────────────────────────────────────────────────────────
 
+/** Targets whose native skill delivery preserves `disable-model-invocation: true` in SKILL.md. */
+export const TARGETS_PRESERVING_DISABLE_MODEL_INVOCATION: ReadonlySet<Target> = new Set<Target>([
+    'claude',
+    'omp',
+    'grok',
+]);
+
+/** Targets that flatten subagents to skills and lack native subagent spawn capability. */
+export const TARGETS_WITHOUT_NATIVE_SUBAGENTS: ReadonlySet<Target> = new Set<Target>([
+    'opencode',
+    'antigravity-cli',
+    'antigravity-ide',
+    'hermes',
+]);
+
+/** Check target-specific capability and invocation-metadata preservation for an artifact. */
+export function checkTargetCapabilities(type: ContentType, data: Record<string, unknown>, target: Target): Finding[] {
+    const findings: Finding[] = [];
+    if (
+        type === 'skill' &&
+        data['disable-model-invocation'] === true &&
+        !TARGETS_PRESERVING_DISABLE_MODEL_INVOCATION.has(target)
+    ) {
+        findings.push({
+            severity: 'warning',
+            field: 'disable-model-invocation',
+            message:
+                `Target '${target}' does not preserve 'disable-model-invocation: true' in emitted skill metadata; ` +
+                'manual-only invocation cannot be enforced by the target adapter.',
+        });
+    }
+    if (RUNTIME_REQUIRES_KEY in data) {
+        const { requires } = parseRuntimeRequires(data[RUNTIME_REQUIRES_KEY]);
+        for (const req of requires) {
+            if (req === 'subagents' && TARGETS_WITHOUT_NATIVE_SUBAGENTS.has(target)) {
+                findings.push({
+                    severity: 'warning',
+                    field: RUNTIME_REQUIRES_KEY,
+                    message:
+                        `Target '${target}' does not support native 'subagents' (subagents are flattened to skills); ` +
+                        'required subagent capability is unsupported.',
+                });
+            } else if (req.startsWith('cli:')) {
+                findings.push({
+                    severity: 'warning',
+                    field: RUNTIME_REQUIRES_KEY,
+                    message: `Target '${target}' cannot statically verify host CLI dependency '${req}'; runtime availability is unverified.`,
+                });
+            }
+        }
+    }
+    return findings;
+}
+
 function checkFormatCompliance(type: ContentType, data: Record<string, unknown>, target: Target): Finding[] {
     const findings: Finding[] = [];
 
@@ -488,6 +588,8 @@ function checkFormatCompliance(type: ContentType, data: Record<string, unknown>,
             }
         }
     }
+
+    findings.push(...checkTargetCapabilities(type, data, target));
 
     return findings;
 }
@@ -706,11 +808,13 @@ export function isPluginSkillPath(skillMdPath: string): boolean {
 
 /**
  * Error findings when a plugin skill folder contains executable subdirs
- * (`scripts/` or the retired `extensions/`). No-op for standalone skills.
+ * (`scripts/` or the retired `extensions/`). No-op for standalone skills unless
+ * `layoutPolicy` is `'plugin'`; always a no-op when `layoutPolicy` is `'portable'`.
  */
-export function checkPluginSkillLayout(skillMdPath: string): Finding[] {
+export function checkPluginSkillLayout(skillMdPath: string, layoutPolicy?: LayoutPolicy): Finding[] {
+    if (layoutPolicy === 'portable') return [];
     const normalized = normalizeSkillMdPath(skillMdPath);
-    if (!PLUGIN_SKILL_MD.test(normalized)) return [];
+    if (layoutPolicy !== 'plugin' && !PLUGIN_SKILL_MD.test(normalized)) return [];
     const baseDir = dirname(normalized);
     const findings: Finding[] = [];
     for (const name of BANNED_PLUGIN_SKILL_DIRS) {
@@ -722,7 +826,7 @@ export function checkPluginSkillLayout(skillMdPath: string): Finding[] {
                 message:
                     `Plugin skills are prose-only: '${name}/' is not allowed inside the skill folder. ` +
                     'Move executables to plugins/<plugin>/scripts/<feature>/ (ADR-015). ' +
-                    'Standalone skills (not under plugins/*/skills/) may keep a skill-local scripts/ directory.',
+                    'Standalone skills (not under plugins/*/skills/) or --layout portable may keep a skill-local scripts/ directory.',
             });
         }
     }

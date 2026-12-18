@@ -15,7 +15,7 @@ import { migrateSkills } from '../operations/migrate';
 import { packageSkill } from '../operations/package';
 import { refine } from '../operations/refine';
 import { scaffold } from '../operations/scaffold';
-import { validate } from '../operations/validate';
+import { type LayoutPolicy, validate } from '../operations/validate';
 import {
     addAutoOption,
     addDryRunOption,
@@ -64,15 +64,24 @@ export async function skillScaffold(opts: {
     return undefined;
 }
 
+/** Validate a raw --layout CLI value; throws on anything but 'plugin' / 'portable'. */
+function parseLayoutPolicy(value?: string): LayoutPolicy | undefined {
+    if (value === undefined) return undefined;
+    if (value === 'plugin' || value === 'portable') return value;
+    throw new Error(`Invalid --layout "${value}". Expected 'plugin' or 'portable'.`);
+}
+
 /** Validate a skill definition and return the mapped exit code. */
 export async function skillValidate(opts: {
     nameOrPath: string;
     target?: string;
     strict?: boolean;
     json?: boolean;
+    layout?: string;
 }): Promise<number | undefined> {
     const target = resolveTarget(opts);
-    const result = await validate('skill', opts.nameOrPath, { target, strict: opts.strict });
+    const layoutPolicy = parseLayoutPolicy(opts.layout);
+    const result = await validate('skill', opts.nameOrPath, { target, strict: opts.strict, layoutPolicy });
     return reportValidation(result, opts.json);
 }
 
@@ -181,7 +190,7 @@ export async function handleSkillScaffold(
 /** Run skill validate as a CLI action. */
 export async function handleSkillValidate(
     nameOrPath: string,
-    opts: { target?: string; strict?: boolean; json?: boolean },
+    opts: { target?: string; strict?: boolean; json?: boolean; layout?: string },
 ): Promise<void> {
     await runOperation(() => skillValidate({ nameOrPath, ...opts }));
 }
@@ -509,7 +518,14 @@ export function registerSkill(program: Command): void {
     );
 
     addStrictOption(
-        addTargetOption(addJsonOption(cmd.command('validate <nameOrPath>').description('Validate a skill file'))),
+        addTargetOption(
+            addJsonOption(
+                cmd
+                    .command('validate <nameOrPath>')
+                    .description('Validate a skill file')
+                    .option('--layout <policy>', "Skill layout policy: 'plugin' or 'portable'"),
+            ),
+        ),
     ).action(handleSkillValidate);
     addEvaluateOptions(
         addSaveOption(

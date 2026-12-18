@@ -1,4 +1,5 @@
 import {
+    chmodSync,
     cpSync,
     existsSync,
     lstatSync,
@@ -14,9 +15,10 @@ import { join, resolve } from 'node:path';
 import { findFrontmatterBounds } from './content/frontmatter';
 import { CLAUDE_TO_CANONICAL_EVENT } from './content/hook-events';
 import { assertSafePathSegment } from './content/identity';
-import { pathsNestOrEqual } from './content/paths';
+import { isLexicallyContained, pathIsOrUnder, pathsNestOrEqual } from './content/paths';
 import { adaptCommandToSkill } from './pipeline/adapt-command';
 import { adaptSubagentToSkill } from './pipeline/adapt-subagent';
+import { rewritePluginTreeMarkdownLinks } from './pipeline/rewrite-plugin-tree-links';
 import { rewriteSkillReferences } from './pipeline/rewrite-references';
 import { quoteYaml } from './pipeline/yaml-utils';
 
@@ -177,44 +179,71 @@ export function mapPluginToRulesync(
 
     // Skills: two layouts are supported — flat (`skills/<name>.md`) and the
     // Claude Code standard directory layout (`skills/<name>/SKILL.md`).
-    // Support subdirs (scripts/, references/, templates/, assets/) are copied
-    // and reference-rewritten alongside the SKILL.md.
+    // All safe in-tree files and subdirectories (e.g. playbooks/, worker.md,
+    // scripts/, references/, templates/, assets/) are copied and reference-rewritten
+    // alongside SKILL.md, while protecting canonical SKILL.md and skipping VCS/cache metadata.
     const skillsDir = join(pluginPath, 'skills');
     if (features.has('skills') && existsSync(skillsDir)) {
         const skillsOut = join(outputDir, 'skills');
-        for (const entry of readdirSync(skillsDir)) {
-            const flatPath = join(skillsDir, entry);
-            const dirSkillPath = join(skillsDir, entry, 'SKILL.md');
-            let skillName: string | null = null;
-            let sourcePath: string | null = null;
-            let sourceDir: string | null = null;
+        interface SkillSourceEntry {
+            skillName: string;
+            sourcePath: string;
+            sourceDir: string | null;
+        }
+        const collectedSkills: SkillSourceEntry[] = [];
+        const siblingSkillNames = new Set<string>();
 
-            if (entry.endsWith('.md')) {
-                skillName = entry.replace(/\.md$/, '');
-                sourcePath = flatPath;
-            } else if (existsSync(dirSkillPath)) {
-                skillName = entry;
-                sourcePath = dirSkillPath;
-                sourceDir = join(skillsDir, entry);
+        for (const entry of readdirSync(skillsDir)) {
+            const entryPath = join(skillsDir, entry);
+            const entryStat = lstatSync(entryPath);
+            if (entryStat.isSymbolicLink()) {
+                throw new Error(`Refusing symbolic link in plugin tree: ${entryPath}`);
             }
 
-            if (!skillName || !sourcePath) continue;
+            if (entryStat.isFile() && entry.endsWith('.md')) {
+                const skillName = entry.replace(/\.md$/, '');
+                collectedSkills.push({ skillName, sourcePath: entryPath, sourceDir: null });
+                siblingSkillNames.add(skillName);
+            } else if (entryStat.isDirectory()) {
+                const dirSkillPath = join(entryPath, 'SKILL.md');
+                if (!existsSync(dirSkillPath)) continue;
+                const skillStat = lstatSync(dirSkillPath);
+                if (skillStat.isSymbolicLink()) {
+                    throw new Error(`Refusing symbolic link in plugin tree: ${dirSkillPath}`);
+                }
+                if (!skillStat.isFile()) {
+                    throw new Error(`Refusing special (non-regular) file in plugin tree: ${dirSkillPath}`);
+                }
+                collectedSkills.push({ skillName: entry, sourcePath: dirSkillPath, sourceDir: entryPath });
+                siblingSkillNames.add(entry);
+            } else if (!entryStat.isFile()) {
+                throw new Error(`Refusing special (non-regular) file in plugin tree: ${entryPath}`);
+            }
+        }
 
+        for (const { skillName, sourcePath, sourceDir } of collectedSkills) {
             const expectedName = `${pluginName}-${skillName}`;
             const dir = join(skillsOut, expectedName);
             mkdirSync(dir, { recursive: true });
             const rawContent = readFileSync(sourcePath, 'utf-8');
-            const content = rewriteSkillReferences(setSkillName(rawContent, expectedName), pluginName);
+            const content = rewritePluginTreeMarkdownLinks(
+                rewriteSkillReferences(setSkillName(rawContent, expectedName), pluginName),
+                pluginName,
+                siblingSkillNames,
+                0,
+            );
             writeFileSync(join(dir, 'SKILL.md'), content);
 
-            // Copy support subdirectories (scripts/, references/, templates/, assets/)
             if (sourceDir) {
-                for (const subdir of ['scripts', 'references', 'templates', 'assets']) {
-                    const subdirPath = join(sourceDir, subdir);
-                    if (existsSync(subdirPath)) {
-                        copyAndRewriteDirectory(subdirPath, join(dir, subdir), pluginName);
-                    }
-                }
+                copyAndRewriteDirectory(sourceDir, dir, pluginName, {
+                    skipRootFiles: new Set(['SKILL.md']),
+                    skipDirs: SKIP_RESOURCE_DIRS,
+                    skipFiles: SKIP_RESOURCE_FILES,
+                    siblingSkillNames,
+                    resourceDepth: 0,
+                    sourceRoot: sourceDir,
+                    destRoot: dir,
+                });
             }
             result.skills++;
         }
@@ -448,41 +477,99 @@ export function stageMagentsFromDir(magentsDir: string, pluginName: string, outp
     return count;
 }
 
+/** VCS and runtime cache directories excluded when enumerating in-tree skill resources. */
+const SKIP_RESOURCE_DIRS = new Set([
+    '.git',
+    '.hg',
+    '.svn',
+    '__pycache__',
+    '.pytest_cache',
+    '.mypy_cache',
+    '.ruff_cache',
+    'node_modules',
+]);
+
+/** OS/editor metadata files excluded when enumerating in-tree skill resources. */
+const SKIP_RESOURCE_FILES = new Set(['.DS_Store', 'Thumbs.db']);
+
+interface CopyRewriteOptions {
+    stagedDepth?: number;
+    skipRootFiles?: ReadonlySet<string>;
+    skipDirs?: ReadonlySet<string>;
+    skipFiles?: ReadonlySet<string>;
+    siblingSkillNames?: ReadonlySet<string>;
+    resourceDepth?: number;
+    sourceRoot?: string;
+    destRoot?: string;
+}
+
 /** Recursively copy a directory, rewriting skill references in text files.
- *  Binary files are copied byte-for-byte; symlinks are skipped to prevent loops.
+ *  Binary files are copied byte-for-byte; symlinks and special files are rejected
+ *  via `lstatSync` before reading, and path containment is enforced on both sides.
  *
  *  `stagedDepth` is the collapsing case only: plugin-level `scripts/` staging maps
  *  `scripts/<rest>` → `<plugin>/<rest>` and loses one directory level, so relative specifiers are
- *  retargeted with {@link rewriteStagedScriptReferences}. Skill support subdirs and magents keep
- *  their depth and pass nothing. */
-function copyAndRewriteDirectory(source: string, destination: string, pluginName: string, stagedDepth?: number): void {
+ *  retargeted with {@link rewriteStagedScriptReferences}. Skill resources and magents keep
+ *  their depth and pass nothing for `stagedDepth`. */
+function copyAndRewriteDirectory(
+    source: string,
+    destination: string,
+    pluginName: string,
+    depthOrOpts?: number | CopyRewriteOptions,
+): void {
+    const opts: CopyRewriteOptions =
+        typeof depthOrOpts === 'number' ? { stagedDepth: depthOrOpts } : (depthOrOpts ?? {});
+    const sourceRoot = opts.sourceRoot ?? source;
+    const destRoot = opts.destRoot ?? destination;
+    const resourceDepth = opts.resourceDepth ?? 0;
+
     mkdirSync(destination, { recursive: true });
     for (const entry of readdirSync(source)) {
         const srcPath = join(source, entry);
         const destPath = join(destination, entry);
         const stat = lstatSync(srcPath);
-        if (stat.isSymbolicLink()) continue; // skip symlinks — prevent infinite recursion
+        if (stat.isSymbolicLink()) {
+            throw new Error(`Refusing symbolic link in plugin tree: ${srcPath}`);
+        }
+        if (!isLexicallyContained(destRoot, destPath) || !pathIsOrUnder(sourceRoot, srcPath)) {
+            throw new Error(`Path traversal detected while mapping: ${srcPath}`);
+        }
         if (stat.isDirectory()) {
-            copyAndRewriteDirectory(
-                srcPath,
-                destPath,
-                pluginName,
-                stagedDepth === undefined ? undefined : stagedDepth + 1,
-            );
-        } else {
+            if (opts.skipDirs?.has(entry)) continue;
+            copyAndRewriteDirectory(srcPath, destPath, pluginName, {
+                ...opts,
+                stagedDepth: opts.stagedDepth === undefined ? undefined : opts.stagedDepth + 1,
+                skipRootFiles: undefined,
+                resourceDepth: resourceDepth + 1,
+                sourceRoot,
+                destRoot,
+            });
+        } else if (stat.isFile()) {
+            if (opts.skipFiles?.has(entry)) continue;
+            if (opts.skipRootFiles?.has(entry)) continue;
             const bytes = readFileSync(srcPath);
             // Only rewrite text files; copy binaries (images, fonts, archives) verbatim.
             if (isTextFile(entry, bytes)) {
-                const content = bytes.toString('utf-8');
-                writeFileSync(
-                    destPath,
-                    stagedDepth === undefined
+                let content = bytes.toString('utf-8');
+                content =
+                    opts.stagedDepth === undefined
                         ? rewriteSkillReferences(content, pluginName)
-                        : rewriteStagedScriptReferences(content, pluginName, stagedDepth),
-                );
+                        : rewriteStagedScriptReferences(content, pluginName, opts.stagedDepth);
+                if (opts.siblingSkillNames) {
+                    content = rewritePluginTreeMarkdownLinks(
+                        content,
+                        pluginName,
+                        opts.siblingSkillNames,
+                        resourceDepth,
+                    );
+                }
+                writeFileSync(destPath, content);
             } else {
                 writeFileSync(destPath, bytes);
             }
+            chmodSync(destPath, stat.mode & 0o777);
+        } else {
+            throw new Error(`Refusing special (non-regular) file in plugin tree: ${srcPath}`);
         }
     }
 }

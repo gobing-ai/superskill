@@ -221,6 +221,8 @@ adapter) still go through the ts-db facade.
 
 **Detail.** Phases 1–2 landed (engine + prose relocation, Stop-hook re-homed in `plugins/cc/hooks/hooks.json`). Phase 3 (delete from Spur) and Phase 4 (re-develop cross-agent launchers as `spur workflow` + `spur agent`) are blocked: the Spur-side companion task (0087, Done) delivered `agent.run` answer capture and `response.validate`, but a data-threading gap remains — the engine's template resolver only supports `${vars.*}`/`${env.*}`/`${builtins}`, not the `{{ steps.* }}` Mustache syntax the spike fixture uses, so the captured answer never reaches the validate action. Phase 5 (full single-source seam) depends on Phase 4. See task 0041.
 
+**Amendment (2026-12-18, task 0178).** ADR-015's prose-only skill folder rule (`plugins/<plugin>/scripts/` instead of per-skill `scripts/`) governs **first-party plugin-owned authoring conventions** (`layoutPolicy: 'plugin'`, the path-based default for `plugins/<plugin>/skills/<name>/SKILL.md`). Third-party and portable Agent Skills packages (`layoutPolicy: 'portable'`, CLI `--layout portable`) may carry skill-local `scripts/`, `playbooks/`, `worker.md`, and other safe in-tree resources without failing the first-party layout gate, while frontmatter, link-containment, and symlink/special-file security checks remain enforced.
+
 ---
 
 ## ADR-016: `runCliApplication` available but deferred for CLI entry point

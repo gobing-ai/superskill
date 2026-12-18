@@ -28,6 +28,7 @@ import {
     buildSnapshotFromEntries,
     CLAUDE_PACKAGE_FILES,
     CURSOR_PLUGIN_MANIFEST,
+    checkTargetCapabilities,
     collectBotSkillEntries,
     computeContentHash,
     createDshMcpPatchAction,
@@ -69,6 +70,7 @@ import {
     measureAlwaysOnDescriptions,
     normalizeInstallProfile,
     type PlanTransactionPathInput,
+    parseFrontmatter,
     parseGitHubRepoUrl,
     parseRuntimeRequires,
     planGrokBotInstall,
@@ -883,6 +885,7 @@ export async function executeInstall(
         if (options.verbose) echo('Mapping plugin to .rulesync/ canonical layout...');
         const mapResult = mapPluginToRulesync(pluginRoot, plugin, outputDir, { features: options.features });
         const mappedSkillNames = readMappedSkillNames(outputDir, plugin);
+        reportUnsupportedSkillCapabilities(pluginRoot, plugin, execTargets);
         if (options.verbose) {
             echo(
                 `  Skills: ${mapResult.skills}, Commands: ${mapResult.commands}, Subagents: ${mapResult.subagents}, Magents: ${mapResult.magents}, Hooks: ${mapResult.hooks}, MCP: ${mapResult.mcp}, Scripts: ${mapResult.scripts}`,
@@ -3305,6 +3308,50 @@ function readMappedSkillNames(outputDir: string, plugin: string): Set<string> {
         }
     }
     return names;
+}
+
+/** Report target capability/invocation warnings for original plugin skills before target writes. */
+function reportUnsupportedSkillCapabilities(pluginRoot: string, plugin: string, targets: readonly Target[]): void {
+    const skillsDir = join(pluginRoot, 'skills');
+    if (!existsSync(skillsDir) || targets.length === 0) return;
+
+    for (const entry of readdirSync(skillsDir).sort()) {
+        const entryPath = join(skillsDir, entry);
+        let st: ReturnType<typeof lstatSync>;
+        try {
+            st = lstatSync(entryPath);
+        } catch {
+            continue;
+        }
+        if (st.isSymbolicLink()) continue;
+
+        let skillName: string | null = null;
+        let skillFile: string | null = null;
+        if (st.isFile() && entry.endsWith('.md')) {
+            skillName = `${plugin}-${entry.replace(/\.md$/, '')}`;
+            skillFile = entryPath;
+        } else if (st.isDirectory()) {
+            const candidate = join(entryPath, 'SKILL.md');
+            if (existsSync(candidate) && lstatSync(candidate).isFile()) {
+                skillName = `${plugin}-${entry}`;
+                skillFile = candidate;
+            }
+        }
+        if (!skillName || !skillFile) continue;
+
+        let data: Record<string, unknown>;
+        try {
+            data = parseFrontmatter(readFileSync(skillFile, 'utf-8')).data;
+        } catch {
+            continue;
+        }
+
+        for (const target of targets) {
+            for (const finding of checkTargetCapabilities('skill', data, target)) {
+                echo(`Warning (${skillName} → ${target}): ${finding.message}`);
+            }
+        }
+    }
 }
 
 /** Parse a comma-separated targets string. Returns all targets when undefined or "all". Throws on unknown targets. */

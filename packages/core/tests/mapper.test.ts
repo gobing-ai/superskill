@@ -1,5 +1,15 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+    chmodSync,
+    existsSync,
+    mkdirSync,
+    mkdtempSync,
+    readFileSync,
+    rmSync,
+    statSync,
+    symlinkSync,
+    writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseFrontmatter } from '../src/content/frontmatter';
@@ -586,5 +596,99 @@ describe('mapPluginToRulesync', () => {
             expect(parsed.data.name).toBe(expectedName);
             expect(parsed.data['allowed-tools']).toBeUndefined();
         }
+    });
+
+    it('preserves pstack-shaped skill resource closure (playbooks, worker.md, scripts mode, binary) and rewrites sibling links', () => {
+        // Pinned upstream snapshot: pstack@0.15.51 (643 files, sha256: d2c0b6f69d82f89060e16f856e6ee8f5f2b850a25342c772c93e2c4d92fbd2bd)
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-pstack-'));
+        const pluginDir = join(tmpDir, 'pstack');
+        const potetoDir = join(pluginDir, 'skills', 'poteto-mode');
+        const noProseDir = join(pluginDir, 'skills', 'no-prose');
+        mkdirSync(join(potetoDir, 'playbooks'), { recursive: true });
+        mkdirSync(join(potetoDir, 'references'), { recursive: true });
+        mkdirSync(join(potetoDir, 'scripts'), { recursive: true });
+        mkdirSync(join(potetoDir, '.git'), { recursive: true });
+        mkdirSync(join(potetoDir, '__pycache__'), { recursive: true });
+        mkdirSync(noProseDir, { recursive: true });
+
+        writeFileSync(join(pluginDir, 'plugin.json'), JSON.stringify({ name: 'pstack', version: '0.15.51' }));
+        writeFileSync(
+            join(potetoDir, 'SKILL.md'),
+            '---\nname: poteto-mode\ndescription: Rigorous workflow\ndisable-model-invocation: true\n---\n\n' +
+                'Read `worker.md` before anything else. Follow `playbooks/eval.md`.\n',
+        );
+        writeFileSync(join(potetoDir, 'worker.md'), 'Worker rules: Read <path>/worker.md before anything else.\n');
+        writeFileSync(join(potetoDir, 'playbooks', 'eval.md'), '# Eval Playbook\nBlinded grading.\n');
+        writeFileSync(
+            join(potetoDir, 'playbooks', 'babysit.md'),
+            'Verify each claim per `../references/bugbot-triage.md`.\n',
+        );
+        writeFileSync(join(potetoDir, 'references', 'bugbot-triage.md'), '# Bugbot Triage\n');
+        const auditScript = join(potetoDir, 'scripts', 'worktree-audit.sh');
+        writeFileSync(auditScript, '#!/usr/bin/env sh\necho ok\n');
+        chmodSync(auditScript, 0o755);
+        const binaryAsset = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01, 0x02]);
+        writeFileSync(join(potetoDir, 'references', 'diagram.png'), binaryAsset);
+        // VCS / OS / cache metadata must be skipped
+        writeFileSync(join(potetoDir, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+        writeFileSync(join(potetoDir, '__pycache__', 'mod.pyc'), 'junk');
+        writeFileSync(join(potetoDir, '.DS_Store'), 'junk');
+
+        writeFileSync(
+            join(noProseDir, 'SKILL.md'),
+            '---\nname: no-prose\ndescription: Minimal prose skill\n---\n\n' +
+                'Follow the [Eval playbook](../poteto-mode/playbooks/eval.md) and [Worker](../poteto-mode/worker.md).\n',
+        );
+
+        const outDir = join(tmpDir, '.rulesync');
+        const result = mapPluginToRulesync(pluginDir, 'pstack', outDir);
+
+        expect(result.skills).toBe(2);
+        const outPoteto = join(outDir, 'skills', 'pstack-poteto-mode');
+        const outSkill = readFileSync(join(outPoteto, 'SKILL.md'), 'utf-8');
+        expect(parseFrontmatter(outSkill).data.name).toBe('pstack-poteto-mode');
+        expect(parseFrontmatter(outSkill).data['disable-model-invocation']).toBe(true);
+        expect(readFileSync(join(outPoteto, 'worker.md'), 'utf-8')).toContain('Read <path>/worker.md');
+        expect(readFileSync(join(outPoteto, 'playbooks', 'eval.md'), 'utf-8')).toContain('Eval Playbook');
+        expect(readFileSync(join(outPoteto, 'playbooks', 'babysit.md'), 'utf-8')).toContain(
+            '../references/bugbot-triage.md',
+        );
+        expect(readFileSync(join(outPoteto, 'references', 'diagram.png')).equals(binaryAsset)).toBe(true);
+        expect(statSync(join(outPoteto, 'scripts', 'worktree-audit.sh')).mode & 0o111).toBe(0o111);
+        expect(existsSync(join(outPoteto, '.git'))).toBe(false);
+        expect(existsSync(join(outPoteto, '__pycache__'))).toBe(false);
+        expect(existsSync(join(outPoteto, '.DS_Store'))).toBe(false);
+
+        const outNoProse = readFileSync(join(outDir, 'skills', 'pstack-no-prose', 'SKILL.md'), 'utf-8');
+        expect(outNoProse).toContain('../pstack-poteto-mode/playbooks/eval.md');
+        expect(outNoProse).toContain('../pstack-poteto-mode/worker.md');
+    });
+
+    it('rejects symbolic links inside a skill directory instead of reading or copying them', () => {
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-sym-'));
+        const outside = join(tmpDir, 'outside.txt');
+        writeFileSync(outside, 'secret');
+        const pluginDir = join(tmpDir, 'plugin');
+        const skillDir = join(pluginDir, 'skills', 'a');
+        mkdirSync(join(skillDir, 'playbooks'), { recursive: true });
+        writeFileSync(join(skillDir, 'SKILL.md'), '---\nname: a\n---\nok');
+        symlinkSync(outside, join(skillDir, 'playbooks', 'escape.md'));
+
+        expect(() => mapPluginToRulesync(pluginDir, 'demo', join(tmpDir, '.rulesync'))).toThrow('symbolic link');
+    });
+
+    it('rejects special (non-regular) files such as FIFOs inside a skill directory', () => {
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-fifo-'));
+        const pluginDir = join(tmpDir, 'plugin');
+        const skillDir = join(pluginDir, 'skills', 'a');
+        mkdirSync(skillDir, { recursive: true });
+        writeFileSync(join(skillDir, 'SKILL.md'), '---\nname: a\n---\nok');
+        const fifoPath = join(skillDir, 'pipe.fifo');
+        const mkfifo = Bun.spawnSync(['mkfifo', fifoPath]);
+        if (mkfifo.exitCode !== 0) return;
+
+        expect(() => mapPluginToRulesync(pluginDir, 'demo', join(tmpDir, '.rulesync'))).toThrow(
+            'special (non-regular) file',
+        );
     });
 });

@@ -23,7 +23,12 @@
  * (owned by {@link rewriteSkillReferences}), already-dest `../<plugin>-<name>/…` paths,
  * and links to repos other than the installing plugin.
  */
-export function rewritePluginTreeMarkdownLinks(content: string, pluginName: string): string {
+export function rewritePluginTreeMarkdownLinks(
+    content: string,
+    pluginName: string,
+    siblingSkillNames?: ReadonlySet<string>,
+    depth = 0,
+): string {
     if (!pluginName || !content) return content;
     const escaped = pluginName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -35,6 +40,15 @@ export function rewritePluginTreeMarkdownLinks(content: string, pluginName: stri
     //    Root-relative paths from top-level docs/READMEs collapse to the same dest-sibling form.
     const pluginsRe = new RegExp(`plugins\\/${escaped}\\/skills\\/([a-z0-9][a-z0-9-]*)(?=[\\/)\\]#"\`]|$)`, 'gi');
 
+    // 3. Sibling skill links from inside `skills/<name>/...`: `../<sibling>/...` (depth 0)
+    //    or `../../<sibling>/...` (depth 1), only when `<sibling>` is a known skill in the plugin.
+    const climb = '../'.repeat(depth + 1);
+    const escapedClimb = climb.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const siblingRe =
+        siblingSkillNames && siblingSkillNames.size > 0
+            ? new RegExp(`(^|[^./a-z0-9_-])(${escapedClimb})([a-z0-9][a-z0-9-]*)(?=[\\/)\\]#"\`]|$)`, 'gi')
+            : null;
+
     return content
         .split('\n')
         .map((line) => {
@@ -42,7 +56,11 @@ export function rewritePluginTreeMarkdownLinks(content: string, pluginName: stri
                 relativeRe,
                 (_m, dotdot: string, name: string) => `${dotdot}${pluginName}-${name}`,
             );
-            return rel.replace(pluginsRe, (_m, name: string) => `../${pluginName}-${name}`);
+            const plug = rel.replace(pluginsRe, (_m, name: string) => `../${pluginName}-${name}`);
+            if (!siblingRe || !siblingSkillNames) return plug;
+            return plug.replace(siblingRe, (m, lead: string, prefix: string, name: string) =>
+                siblingSkillNames.has(name) ? `${lead}${prefix}${pluginName}-${name}` : m,
+            );
         })
         .join('\n');
 }

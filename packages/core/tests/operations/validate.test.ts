@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ValidationResult } from '../../src/operations/validate';
@@ -833,5 +833,118 @@ describe('validate — plugin-skill layout (ADR-015)', () => {
         } finally {
             rmSync(root, { recursive: true, force: true });
         }
+    });
+});
+
+describe('validate — layoutPolicy, containment, literal pstack probes, and target capabilities', () => {
+    it('bypasses only the plugin prose-only scripts/ gate under layoutPolicy: portable while preserving link/frontmatter checks', async () => {
+        const root = mkdtempSync(join(tmpdir(), 'superskill-portable-'));
+        try {
+            const skillDir = join(root, 'plugins', 'pstack', 'skills', 'poteto-mode');
+            mkdirSync(join(skillDir, 'scripts'), { recursive: true });
+            mkdirSync(join(skillDir, 'playbooks'), { recursive: true });
+            writeFileSync(join(skillDir, 'scripts', 'worktree-audit.sh'), '#!/bin/sh\n');
+            writeFileSync(join(skillDir, 'playbooks', 'eval.md'), '# Eval\n');
+            writeFileSync(join(skillDir, 'worker.md'), 'Worker instructions\n');
+            const skillMd = join(skillDir, 'SKILL.md');
+            writeFileSync(
+                skillMd,
+                '---\nname: poteto-mode\ndescription: Rigorous workflow\ndisable-model-invocation: true\n---\n\n' +
+                    'See [Eval](playbooks/eval.md) and [Worker](worker.md).\n',
+            );
+
+            // Default (plugin path-based) rejects scripts/ under plugins/<p>/skills/<n>/
+            const defaultRes = await validate('skill', skillMd);
+            expect(defaultRes.valid).toBe(false);
+            expect(defaultRes.findings.some((f) => f.field === '_layout')).toBe(true);
+
+            // Portable policy bypasses _layout while keeping frontmatter and link checks green
+            const portableRes = await validate('skill', skillMd, { layoutPolicy: 'portable' });
+            expect(portableRes.valid).toBe(true);
+            expect(portableRes.findings.filter((f) => f.field === '_layout')).toHaveLength(0);
+            expect(portableRes.findings.filter((f) => f.field === '_links')).toHaveLength(0);
+
+            // Explicit plugin policy enforces _layout even outside plugins/*/skills/
+            const standalone = join(root, 'standalone-skill');
+            mkdirSync(join(standalone, 'scripts'), { recursive: true });
+            writeFileSync(join(standalone, 'SKILL.md'), '---\nname: standalone\ndescription: Test\n---\nBody.\n');
+            const explicitPlugin = await validate('skill', standalone, { layoutPolicy: 'plugin' });
+            expect(explicitPlugin.valid).toBe(false);
+            expect(explicitPlugin.findings.some((f) => f.field === '_layout')).toBe(true);
+        } finally {
+            rmSync(root, { recursive: true, force: true });
+        }
+    });
+
+    it('rejects escaping local Markdown links and symlink escapes as _links errors', async () => {
+        const root = mkdtempSync(join(tmpdir(), 'superskill-link-escape-'));
+        try {
+            const outside = join(root, 'outside.md');
+            writeFileSync(outside, 'secret');
+            const skillDir = join(root, 'skills', 'poteto-mode');
+            mkdirSync(skillDir, { recursive: true });
+            symlinkSync(outside, join(skillDir, 'sym-escape.md'));
+            writeFileSync(
+                join(skillDir, 'SKILL.md'),
+                '---\nname: poteto-mode\ndescription: Test\n---\n\n' +
+                    'Bad [parent](../../outside.md) and [sym](sym-escape.md).\n',
+            );
+
+            const res = await validate('skill', skillDir, { allowedRoot: join(root, 'skills') });
+            expect(res.valid).toBe(false);
+            const linkErrors = res.findings.filter((f) => f.field === '_links' && f.severity === 'error');
+            expect(linkErrors).toHaveLength(2);
+        } finally {
+            rmSync(root, { recursive: true, force: true });
+        }
+    });
+
+    it('probes literal pstack worker.md and playbooks/eval.md links without claiming dynamic prose proof', async () => {
+        const root = mkdtempSync(join(tmpdir(), 'superskill-pstack-links-'));
+        try {
+            const potetoDir = join(root, 'skills', 'pstack-poteto-mode');
+            const noProseDir = join(root, 'skills', 'pstack-no-prose');
+            mkdirSync(join(potetoDir, 'playbooks'), { recursive: true });
+            mkdirSync(noProseDir, { recursive: true });
+            writeFileSync(join(potetoDir, 'worker.md'), 'Worker rules\n');
+            writeFileSync(join(potetoDir, 'playbooks', 'eval.md'), 'Eval playbook\n');
+            writeFileSync(
+                join(noProseDir, 'SKILL.md'),
+                '---\nname: pstack-no-prose\ndescription: Minimal prose\n---\n\n' +
+                    'Follow [Eval](../pstack-poteto-mode/playbooks/eval.md) and [Worker](../pstack-poteto-mode/worker.md).\n' +
+                    'Dynamic prose: Read <path>/worker.md before anything else.\n',
+            );
+
+            const okRes = await validate('skill', noProseDir);
+            expect(okRes.valid).toBe(true);
+            expect(okRes.findings.filter((f) => f.field === '_links')).toHaveLength(0);
+
+            // Removing playbooks/eval.md triggers broken body link warning on the literal Markdown link
+            rmSync(join(potetoDir, 'playbooks', 'eval.md'));
+            const missingRes = await validate('skill', noProseDir);
+            const warnings = missingRes.findings.filter((f) => f.field === '_links' && f.severity === 'warning');
+            expect(warnings).toHaveLength(1);
+            expect(warnings[0]?.message).toContain('playbooks/eval.md');
+        } finally {
+            rmSync(root, { recursive: true, force: true });
+        }
+    });
+
+    it('reports unsupported disable-model-invocation and requires capabilities per target', () => {
+        const content =
+            '---\nname: poteto-mode\ndescription: Rigorous workflow\ndisable-model-invocation: true\nrequires:\n  - subagents\n  - cli:git\n---\n\nBody.\n';
+
+        const claudeRes = _validateContent('skill', content, { target: 'claude' });
+        expect(claudeRes.findings.some((f) => f.field === 'disable-model-invocation')).toBe(false);
+        expect(claudeRes.findings.some((f) => f.field === 'requires' && f.message.includes('cli:git'))).toBe(true);
+
+        const opencodeRes = _validateContent('skill', content, { target: 'opencode' });
+        expect(opencodeRes.findings.some((f) => f.field === 'disable-model-invocation')).toBe(true);
+        expect(opencodeRes.findings.some((f) => f.field === 'requires' && f.message.includes('subagents'))).toBe(true);
+        expect(opencodeRes.findings.some((f) => f.field === 'requires' && f.message.includes('cli:git'))).toBe(true);
+
+        const codexRes = _validateContent('skill', content, { target: 'codex' });
+        expect(codexRes.findings.some((f) => f.field === 'disable-model-invocation')).toBe(true);
+        expect(codexRes.findings.some((f) => f.field === 'requires' && f.message.includes('subagents'))).toBe(false);
     });
 });

@@ -17,9 +17,11 @@ import {
     computeContentHash,
     getEnvVar,
     installManifestPath,
+    parseFrontmatter,
     readInstallManifest,
     removeEnvVar,
     setEnvVar,
+    validate,
 } from '@gobing-ai/superskill-core';
 import { hookScriptTimeoutMs, resolveHookScript } from '../../src/commands/hook-run';
 import { executeInstall } from '../../src/commands/install';
@@ -1745,5 +1747,146 @@ describe('executeInstall', () => {
         expect(existsSync(join(outRoot, '.hermes', 'skills', 'demo-a', 'SKILL.md'))).toBe(false);
         expect(existsSync(join(outRoot, '.pi', 'agent', 'agents', 'demo-coder.md'))).toBe(false);
         expect(existsSync(join(outRoot, '.pi', 'extensions', 'superskill-demo-check.ts'))).toBe(false);
+    });
+
+    it('0178: emits pstack resource closure on codex + opencode, preserves native claude control, and reports unsupported host capabilities', async () => {
+        const workDir = mkdtempSync(join(tmpdir(), 'superskill-pstack-int-'));
+        try {
+            const marketplacePath = join(workDir, 'pstack-mp');
+            const pluginDir = join(marketplacePath, 'plugins', 'pstack');
+            const potetoDir = join(pluginDir, 'skills', 'poteto-mode');
+            const noProseDir = join(pluginDir, 'skills', 'no-prose');
+            mkdirSync(join(potetoDir, 'playbooks'), { recursive: true });
+            mkdirSync(join(potetoDir, 'scripts'), { recursive: true });
+            mkdirSync(noProseDir, { recursive: true });
+            mkdirSync(join(marketplacePath, '.claude-plugin'), { recursive: true });
+
+            writeFileSync(
+                join(marketplacePath, '.claude-plugin', 'marketplace.json'),
+                JSON.stringify({ name: 'pstack-mp', plugins: [{ name: 'pstack', source: './plugins/pstack' }] }),
+            );
+            writeFileSync(join(pluginDir, 'plugin.json'), JSON.stringify({ name: 'pstack', version: '0.15.51' }));
+            writeFileSync(
+                join(potetoDir, 'SKILL.md'),
+                '---\nname: poteto-mode\ndescription: Rigorous workflow\ndisable-model-invocation: true\nrequires:\n  - subagents\n---\n\n' +
+                    'Read [Worker](worker.md) and [Eval](playbooks/eval.md).\n',
+            );
+            writeFileSync(join(potetoDir, 'worker.md'), 'Worker rules.\n');
+            writeFileSync(join(potetoDir, 'playbooks', 'eval.md'), '# Eval playbook\n');
+            writeFileSync(join(potetoDir, 'scripts', 'worktree-audit.sh'), '#!/usr/bin/env sh\necho ok\n');
+            writeFileSync(
+                join(noProseDir, 'SKILL.md'),
+                '---\nname: no-prose\ndescription: Minimal prose\n---\n\n' +
+                    'Follow [Eval](../poteto-mode/playbooks/eval.md) and [Worker](../poteto-mode/worker.md).\n',
+            );
+
+            const outRoot = join(workDir, 'out-pstack');
+            mkdirSync(outRoot, { recursive: true });
+            const stdoutChunks: string[] = [];
+            const stdoutSpy = spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+                stdoutChunks.push(String(chunk));
+                return true;
+            });
+
+            try {
+                await executeInstall('pstack', ['codex', 'opencode'], {
+                    marketplacePath,
+                    global: false,
+                    dryRun: false,
+                    verbose: false,
+                    outputRoot: outRoot,
+                });
+            } finally {
+                stdoutSpy.mockRestore();
+            }
+
+            const output = stdoutChunks.join('');
+            // Unsupported host capability diagnostics reported before writes
+            expect(output).toContain('pstack-poteto-mode → codex');
+            expect(output).toContain('disable-model-invocation');
+            expect(output).toContain('pstack-poteto-mode → opencode');
+            expect(output).toContain('subagents');
+
+            // Two supported targets receive full resource closure + rewritten sibling links
+            for (const base of [join(outRoot, '.agents', 'skills'), join(outRoot, '.opencode', 'skills')]) {
+                expect(existsSync(join(base, 'pstack-poteto-mode', 'worker.md'))).toBe(true);
+                expect(existsSync(join(base, 'pstack-poteto-mode', 'playbooks', 'eval.md'))).toBe(true);
+                const noProseContent = readFileSync(join(base, 'pstack-no-prose', 'SKILL.md'), 'utf-8');
+                expect(noProseContent).toContain('../pstack-poteto-mode/playbooks/eval.md');
+                expect(noProseContent).toContain('../pstack-poteto-mode/worker.md');
+
+                const valPoteto = await validate('skill', join(base, 'pstack-poteto-mode', 'SKILL.md'), {
+                    layoutPolicy: 'portable',
+                });
+                expect(valPoteto.valid).toBe(true);
+                expect(valPoteto.findings.filter((f) => f.field === '_links')).toHaveLength(0);
+
+                const valNoProse = await validate('skill', join(base, 'pstack-no-prose', 'SKILL.md'), {
+                    layoutPolicy: 'portable',
+                });
+                expect(valNoProse.valid).toBe(true);
+                expect(valNoProse.findings.filter((f) => f.field === '_links')).toHaveLength(0);
+            }
+
+            // Native claude control preserves original package metadata including disable-model-invocation: true
+            const claudeHome = join(workDir, 'claude-home');
+            mkdirSync(claudeHome, { recursive: true });
+            const origHomeDir = getEnvVar('HOME_DIR');
+            setEnvVar('HOME_DIR', claudeHome);
+            try {
+                let capturedPlugin = '';
+                let capturedMarketplace = '';
+                await executeInstall(
+                    'pstack',
+                    ['claude'],
+                    { marketplacePath, global: true, dryRun: false, verbose: false },
+                    {
+                        runClaudeInstall: async (_registration, marketplaceName, pluginName) => {
+                            capturedPlugin = pluginName;
+                            capturedMarketplace = marketplaceName;
+                            const cachedPoteto = join(
+                                claudeHome,
+                                '.claude',
+                                'plugins',
+                                'cache',
+                                marketplaceName,
+                                pluginName,
+                                '0.15.51',
+                                'skills',
+                                'poteto-mode',
+                            );
+                            mkdirSync(join(cachedPoteto, 'playbooks'), { recursive: true });
+                            writeFileSync(join(cachedPoteto, 'SKILL.md'), readFileSync(join(potetoDir, 'SKILL.md')));
+                            writeFileSync(join(cachedPoteto, 'worker.md'), readFileSync(join(potetoDir, 'worker.md')));
+                            writeFileSync(
+                                join(cachedPoteto, 'playbooks', 'eval.md'),
+                                readFileSync(join(potetoDir, 'playbooks', 'eval.md')),
+                            );
+                        },
+                    },
+                );
+                expect(capturedPlugin).toBe('pstack');
+                expect(capturedMarketplace).toBe('pstack-mp');
+                const cachedSkill = join(
+                    claudeHome,
+                    '.claude',
+                    'plugins',
+                    'cache',
+                    'pstack-mp',
+                    'pstack',
+                    '0.15.51',
+                    'skills',
+                    'poteto-mode',
+                    'SKILL.md',
+                );
+                const nativeMeta = parseFrontmatter(readFileSync(cachedSkill, 'utf-8')).data;
+                expect(nativeMeta['disable-model-invocation']).toBe(true);
+            } finally {
+                if (origHomeDir === undefined) removeEnvVar('HOME_DIR');
+                else setEnvVar('HOME_DIR', origHomeDir);
+            }
+        } finally {
+            rmSync(workDir, { recursive: true, force: true });
+        }
     });
 });
