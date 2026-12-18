@@ -416,8 +416,11 @@ uses as the proposal's `verify_id`. Proposal documents and `--propose-only --jso
 an optional `base_hash` (64-char SHA-256 hex digest of source bytes); drafts without `base_hash`
 are accepted only after establishing the current base and verifying all stored snippets are unique
 and present (rejecting absent or ambiguous legacy snippets with a rebase requirement).
-When `--eval-gate` is set and `skills/<name>/eval/cases.yaml` exists, the evolve accept path runs
-the empirical behavior gate after the form Δ-margin gate and before anchor/skeptic checks.
+When `--eval-gate` is explicitly set on the evolve accept path, it runs the empirical behavior gate after
+the form Δ-margin gate and before anchor/skeptic checks, and fails qualification with named missing
+evidence (`evidence_status`: `missing_cases` | `missing_holdout`) if `cases.yaml` or holdout cases
+are absent. Without `--eval-gate`, no replay backend is constructed and evolve behavior remains
+unchanged.
 `--prune` switches the accept path to ablation (non-inferiority) mode: the candidate must be strictly
 smaller in bytes than the baseline, the form Δ-margin gate is skipped (form heuristics reward length),
 deterministic (`exact`/`rule`) holdout pass→fail regressions veto immediately before rubric calls, and
@@ -442,10 +445,9 @@ cases:
     reference: "exact reference text"
 ```
 
-For `reference_kind: rule`, `reference` is `{ checks: [{ op: contains | regex | equals | not_contains | tool_called, arg: string }] }`.
-For `reference_kind: rubric`, `reference` is `{ criterion: string, excellent?: string, poor?: string }`; the gate replays candidate and baseline outputs, judges them pairwise in both `candidate-first` and `baseline-first` orders through `@gobing-ai/ts-ai-runner` (both accounted in `judgeBudget.maxModelCalls` before dispatch), estimates a signed-margin noise floor from N judge replays (`>= 2` required to characterize disagreement), classifies order flips, tie/win disagreements, and within-noise preferences as `inconclusive`, and persists `empirical.{hard,holdout_n,train_n,noise_floor,rubric_delta,non_inferiority_margin,cases}` in the evaluation dimensions JSON (and returns per-case outcomes and rejected case IDs in `EvolveResult` even when rejected).
-The gate is opt-in and skip-when-absent: without the flag or without `cases.yaml`, no replay backend
-is constructed and evolve behavior remains unchanged. If the configured model-call budget is exceeded during replay/judging, the empirical gate fails loud and restores the candidate file.
+For `reference_kind: rule`, `reference` is `{ checks: [{ op: contains | regex | equals | not_contains | tool_called, arg: string }] }`; `equals` enforces strict normalized equality (whereas `reference_kind: exact` retains normalized substring compatibility), and `tool_called` requires an observed `toolsCalled` array on `ReplayOutput` (text-only backends such as `TsAiRunnerBackend` where `toolsCalled` is `undefined` fail closed with `outcome: 'unsupported'` and `evidence_status: 'unsupported_trace'` before spending rubric judge budget).
+For `reference_kind: rubric`, `reference` is `{ criterion: string, excellent?: string, poor?: string }`; the gate replays candidate and baseline outputs, judges them pairwise in both `candidate-first` and `baseline-first` orders through `@gobing-ai/ts-ai-runner` (both accounted in `judgeBudget.maxModelCalls` before dispatch), estimates a signed-margin noise floor from N judge replays (`>= 2` required to characterize disagreement), classifies order flips, tie/win disagreements, and within-noise preferences as `inconclusive`, and persists `empirical.{hard,holdout_n,train_n,noise_floor,rubric_delta,non_inferiority_margin,evidence_status,evidence_scope,missing_evidence,cases}` in the evaluation dimensions JSON (and returns per-case outcomes and rejected case IDs in `EvolveResult` even when rejected).
+Without `--eval-gate`, no replay backend is constructed and evolve behavior remains unchanged. If `--eval-gate` is requested without `cases.yaml` or holdout cases, or if the configured model-call budget is exceeded during replay/judging, the empirical gate fails loud and restores the candidate file.
 
 **Hook divergence (tasks 0061, 0066):** `hook` does NOT share the full surface above. Hooks are hand-authored in `hooks.json` (JSON, security-critical), so: (1) `hook scaffold` is removed — scaffold emits markdown, which is the wrong artifact type for JSON config; (2) `hook refine` is **suggest-only** — it registers only `--target`/`--dry-run` (no `--auto`/`--save`), and the engine forces the dry-run path so no fix is ever applied; (3) `hook evolve` is **analyze-only** (task 0056) — no `--history`/`--rollback`/`--confirm`. `hook validate` and `hook evaluate` work normally. `ContentType` retains `'hook'` for all lifecycle operations; only scaffold/refine/evolve diverge.
 

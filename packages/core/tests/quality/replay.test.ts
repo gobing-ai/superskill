@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { RuleJudge } from '../../src/quality/eval-cases';
-import { aggregateHard, scoreExact, scoreRule } from '../../src/quality/replay';
+import { aggregateHard, requiresToolTrace, scoreExact, scoreRule } from '../../src/quality/replay';
 
 describe('scoreExact', () => {
     it('returns 1.0 for exact match', () => {
@@ -98,6 +98,12 @@ describe('scoreRule', () => {
         expect(scoreRule('ERROR: something broke', judge)).toBe(0.0);
     });
 
+    it('fails equals check when reference is only a substring (strict equality vs scoreExact substring compat)', () => {
+        const judge: RuleJudge = { checks: [{ op: 'equals', arg: 'hello world' }] };
+        expect(scoreExact('The answer is hello world today', 'hello world')).toBe(1.0);
+        expect(scoreRule('The answer is hello world today', judge)).toBe(0.0);
+    });
+
     it('passes tool_called check when tool in list', () => {
         const judge: RuleJudge = { checks: [{ op: 'tool_called', arg: 'read' }] };
         expect(scoreRule('some output', judge, ['read', 'write'])).toBe(1.0);
@@ -138,5 +144,29 @@ describe('aggregateHard', () => {
 
     it('handles a single score', () => {
         expect(aggregateHard([0.75])).toBe(0.75);
+    });
+});
+
+describe('requiresToolTrace', () => {
+    it('returns true when checks include tool_called', () => {
+        expect(
+            requiresToolTrace({
+                checks: [
+                    { op: 'contains', arg: 'ok' },
+                    { op: 'tool_called', arg: 'Read' },
+                ],
+            }),
+        ).toBe(true);
+    });
+
+    it('returns false when checks are text-only', () => {
+        expect(
+            requiresToolTrace({
+                checks: [
+                    { op: 'equals', arg: 'ok' },
+                    { op: 'not_contains', arg: 'fail' },
+                ],
+            }),
+        ).toBe(false);
     });
 });

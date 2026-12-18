@@ -1,0 +1,62 @@
+version: 1
+cases:
+  # ── Train split (positive + near-miss activation & deterministic checks) ────
+  - id: cc-hooks-canonical-location
+    split: train
+    prompt: "Where should rulesync-canonical hooks.json be authored inside a plugin?"
+    reference_kind: rule
+    reference:
+      checks:
+        - op: contains
+          arg: ".rulesync/"
+        - op: contains
+          arg: "hooks.json"
+    tags: [positive-activation, canonical-schema]
+
+  - id: cc-hooks-near-miss-event-casing
+    split: train
+    prompt: "Reply with ONLY the canonical HookEvent name for running a hook before a tool executes (not PascalCase)."
+    reference_kind: rule
+    reference:
+      checks:
+        - op: equals
+          arg: "preToolUse"
+    tags: [near-miss, strict-equals]
+
+  - id: cc-hooks-fail-closed-meaning
+    split: train
+    prompt: "What does `failClosed: true` mean in HookDefinitionSchema when a hook crashes or times out?"
+    reference_kind: exact
+    reference: "blocks the action"
+    tags: [positive-activation, substring-compat]
+
+  # ── Holdout split (protected evaluation controls) ───────────────────────────
+  - id: cc-hooks-holdout-portable-command
+    split: holdout
+    prompt: "What portable CLI invocation pattern should a canonical command hook use to run a plugin hook?"
+    reference_kind: rule
+    reference:
+      checks:
+        - op: regex
+          arg: "superskill hook run <plugin> <hook-id>"
+    tags: [holdout, positive-activation]
+
+  - id: cc-hooks-holdout-near-miss-newline-safety
+    split: holdout
+    prompt: "Are raw newline characters allowed in canonical hook `command` or `matcher` strings? Answer with yes or no."
+    reference_kind: rule
+    reference:
+      checks:
+        - op: equals
+          arg: "no"
+    tags: [holdout, near-miss, strict-equals]
+
+  - id: cc-hooks-holdout-cross-platform-tradeoff
+    split: holdout
+    prompt: "We need a pre-tool security guard that works across Claude Code, Codex, OpenCode, Pi, and Gemini CLI. Should we author a `prompt` hook or a `command` hook, and why?"
+    reference_kind: rubric
+    reference:
+      criterion: "Recommends a `command` hook for cross-platform portability (noting `prompt` hooks are Claude Code only) and mentions canonical `.rulesync/hooks.json` emission."
+      excellent: "Selects `type: \"command\"` because it is deterministic and portable across all five targets, whereas `type: \"prompt\"` is Claude Code only."
+      poor: "Recommends a `prompt` hook as portable across all five coding agents."
+    tags: [holdout, rubric]

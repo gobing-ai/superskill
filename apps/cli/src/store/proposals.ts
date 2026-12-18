@@ -46,6 +46,9 @@ export interface AcceptWithEvaluationsBatchInput {
         rubric_delta?: number;
         non_inferiority_margin?: number;
         cases?: EmpiricalCaseOutcome[];
+        evidence_status?: 'measured' | 'missing_cases' | 'missing_holdout' | 'unsupported_trace';
+        evidence_scope?: string;
+        missing_evidence?: string[];
     };
 }
 
@@ -133,7 +136,16 @@ export class ProposalDao extends EntityDao<typeof proposals.table, typeof propos
                         ? { non_inferiority_margin: input.empirical.non_inferiority_margin }
                         : {}),
                     ...(input.empirical.cases !== undefined ? { cases: input.empirical.cases } : {}),
-                    note: `Behavior gate: holdout_n=${input.empirical.holdout_n}, train_n=${input.empirical.train_n}${input.empirical.noise_floor !== undefined ? `, noise_floor=${input.empirical.noise_floor.toFixed(2)}` : ''}${input.empirical.rubric_delta !== undefined ? `, rubric_delta=${input.empirical.rubric_delta.toFixed(2)}` : ''}`,
+                    ...(input.empirical.evidence_status !== undefined
+                        ? { evidence_status: input.empirical.evidence_status }
+                        : {}),
+                    ...(input.empirical.evidence_scope !== undefined
+                        ? { evidence_scope: input.empirical.evidence_scope }
+                        : {}),
+                    ...(input.empirical.missing_evidence !== undefined
+                        ? { missing_evidence: input.empirical.missing_evidence }
+                        : {}),
+                    note: `Behavior gate: holdout_n=${input.empirical.holdout_n}, train_n=${input.empirical.train_n}${input.empirical.evidence_scope ? `, scope=${input.empirical.evidence_scope}` : ''}${input.empirical.noise_floor !== undefined ? `, noise_floor=${input.empirical.noise_floor.toFixed(2)}` : ''}${input.empirical.rubric_delta !== undefined ? `, rubric_delta=${input.empirical.rubric_delta.toFixed(2)}` : ''}`,
                 },
             });
             ops.push(

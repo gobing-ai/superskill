@@ -1,8 +1,28 @@
 import type { EvalCase, RuleJudge, Target } from '@gobing-ai/superskill-core';
-import { aggregateHard, scoreExact, scoreRule, TARGET_TO_AGENT_NAME } from '@gobing-ai/superskill-core';
+import {
+    aggregateHard,
+    requiresToolTrace,
+    scoreExact,
+    scoreRule,
+    TARGET_TO_AGENT_NAME,
+} from '@gobing-ai/superskill-core';
 import { type AgentName, AiRunner } from '@gobing-ai/ts-ai-runner';
 
 // ── Backend Interface ────────────────────────────────────────────────────────
+
+/**
+ * Structured output returned by a replay backend, optionally including an observed tool trace.
+ */
+export interface ReplayOutput {
+    /** Raw agent text output. */
+    output: string;
+    /**
+     * Observed tool names invoked during replay.
+     * `undefined` means the backend cannot observe tool traces (text-only);
+     * `[]` means the backend observed the run and zero tools were invoked.
+     */
+    toolsCalled?: string[];
+}
 
 /**
  * Abstraction over the agent runtime for replay evaluation.
@@ -11,13 +31,21 @@ import { type AgentName, AiRunner } from '@gobing-ai/ts-ai-runner';
  */
 export interface ReplayBackend {
     /**
-     * Run a skill text against a prompt and return the agent's output text.
+     * Run a skill text against a prompt and return the agent's output text or structured {@link ReplayOutput}.
      *
      * @param systemPrompt  The candidate skill text (injected as system prompt).
      * @param userPrompt    The evaluation case prompt.
-     * @returns             The agent's text output.
+     * @returns             The agent's text output or structured {@link ReplayOutput}.
      */
-    run(systemPrompt: string, userPrompt: string): Promise<string>;
+    run(systemPrompt: string, userPrompt: string): Promise<string | ReplayOutput>;
+}
+
+/**
+ * Normalize a {@link ReplayBackend.run} return value into a {@link ReplayOutput}.
+ * Legacy string returns normalize to `{ output: raw }` with `toolsCalled: undefined` (trace unsupported).
+ */
+export function normalizeReplayOutput(raw: string | ReplayOutput): ReplayOutput {
+    return typeof raw === 'string' ? { output: raw } : raw;
 }
 
 // ── Mock Backend ─────────────────────────────────────────────────────────────
@@ -115,6 +143,10 @@ export interface ReplayCaseResult {
     hard: number;
     /** The raw agent output. */
     output: string;
+    /** True when the backend cannot observe evidence required by the case (e.g. `tool_called`). */
+    unsupported?: boolean;
+    /** Explanation when `unsupported` is true. */
+    unsupportedReason?: string;
 }
 
 /** Per-case outcome retained by `replaySplit`. */
@@ -125,6 +157,10 @@ export interface ReplaySplitCaseResult {
     hard: number;
     /** The raw agent output. */
     output: string;
+    /** True when the backend cannot observe evidence required by the case (e.g. `tool_called`). */
+    unsupported?: boolean;
+    /** Explanation when `unsupported` is true. */
+    unsupportedReason?: string;
 }
 
 /** Result of replaying a split of eval cases. */
@@ -164,16 +200,27 @@ export async function replayCase(
 ): Promise<ReplayCaseResult> {
     // The mock backend extracts the case id from the prompt via [case:<id>] prefix
     const prompt = `[case:${ev.id}] ${ev.prompt}`;
-    const output = await backend.run(skill, prompt);
+    const normalized = normalizeReplayOutput(await backend.run(skill, prompt));
+    const effectiveTools = normalized.toolsCalled ?? toolsCalled;
 
-    let hard: number;
     if (ev.reference_kind === 'exact') {
-        hard = scoreExact(output, ev.reference as string);
-    } else {
-        hard = scoreRule(output, ev.reference as RuleJudge, toolsCalled);
+        const hard = scoreExact(normalized.output, ev.reference as string);
+        return { hard, output: normalized.output };
     }
 
-    return { hard, output };
+    const judge = ev.reference as RuleJudge;
+    if (requiresToolTrace(judge) && effectiveTools === undefined) {
+        return {
+            hard: 0,
+            output: normalized.output,
+            unsupported: true,
+            unsupportedReason:
+                'tool_called assertion requires an observed tool trace, but the replay backend is text-only (toolsCalled unavailable)',
+        };
+    }
+
+    const hard = scoreRule(normalized.output, judge, effectiveTools);
+    return { hard, output: normalized.output };
 }
 
 /**
@@ -207,7 +254,12 @@ export async function replaySplit(
     const caseResults: ReplaySplitCaseResult[] = await Promise.all(
         splitCases.map(async (c) => {
             const r = await replayCase(backend, skill, c, toolsCalled);
-            return { id: c.id, hard: r.hard, output: r.output };
+            return {
+                id: c.id,
+                hard: r.hard,
+                output: r.output,
+                ...(r.unsupported ? { unsupported: true, unsupportedReason: r.unsupportedReason } : {}),
+            };
         }),
     );
     const scores = caseResults.map((r) => r.hard);

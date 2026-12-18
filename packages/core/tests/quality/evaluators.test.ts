@@ -394,6 +394,7 @@ description: "review this code, review the code, review code"`,
         const report = evaluateSkill(clustered, 'skill/clustered.md');
         const ta = report.dimensions['trigger-accuracy'];
         expect(ta?.note).toContain('1 distinct trigger branch');
+        expect(ta?.note).toContain('lexical proxy');
     });
 
     it('penalizes conciseness for no-op phrases that restate default model behavior', () => {

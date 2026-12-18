@@ -5,6 +5,8 @@ import {
     alignReplaySplitCases,
     createReplayBackend,
     MockReplayBackend,
+    normalizeReplayOutput,
+    type ReplayBackend,
     replayCase,
     replaySplit,
     TsAiRunnerBackend,
@@ -302,5 +304,69 @@ describe('createReplayBackend', () => {
 
     it('creates a ts-ai-runner backend for the requested target by default', () => {
         expect(createReplayBackend('codex')).toBeInstanceOf(TsAiRunnerBackend);
+    });
+});
+
+describe('ReplayOutput and tool_called trace qualification (task 0179)', () => {
+    const toolCase: EvalCase = {
+        id: 'tool-check',
+        split: 'holdout',
+        prompt: 'Read the file and summarize',
+        reference_kind: 'rule',
+        reference: {
+            checks: [
+                { op: 'contains', arg: 'done' },
+                { op: 'tool_called', arg: 'Read' },
+            ],
+        },
+    };
+
+    it('normalizeReplayOutput wraps string outputs without toolsCalled and preserves structured outputs', () => {
+        expect(normalizeReplayOutput('hello')).toEqual({ output: 'hello' });
+        expect(normalizeReplayOutput({ output: 'hello', toolsCalled: [] })).toEqual({
+            output: 'hello',
+            toolsCalled: [],
+        });
+    });
+
+    it('marks tool_called case as unsupported on a text-only MockReplayBackend', async () => {
+        const backend = new MockReplayBackend({ 'tool-check': 'done (Read was called)' });
+        const result = await replayCase(backend, 'skill text', toolCase);
+        expect(result.unsupported).toBe(true);
+        expect(result.hard).toBe(0);
+        expect(result.unsupportedReason).toContain('text-only');
+    });
+
+    it('rejects tool_called case on TsAiRunnerBackend even when stdout claims the tool ran', async () => {
+        const stubRunner: RunnerStub = {
+            runPromptCommand: async () => ({
+                exitCode: 0,
+                stdout: 'done — invoked tool_called Read successfully',
+                stderr: '',
+                durationMs: 5,
+            }),
+        };
+        const backend = new TsAiRunnerBackend('claude', stubRunner as unknown as AiRunner);
+        const result = await replayCase(backend, 'skill text', toolCase);
+        expect(result.unsupported).toBe(true);
+        expect(result.hard).toBe(0);
+    });
+
+    it('distinguishes observed empty toolsCalled ([]) from unsupported (undefined)', async () => {
+        const observedEmptyBackend: ReplayBackend = {
+            run: async () => ({ output: 'done', toolsCalled: [] }),
+        };
+        const result = await replayCase(observedEmptyBackend, 'skill text', toolCase);
+        expect(result.unsupported).toBeUndefined();
+        expect(result.hard).toBe(0);
+    });
+
+    it('passes tool_called case when trace-capable backend observes the required tool', async () => {
+        const traceBackend: ReplayBackend = {
+            run: async () => ({ output: 'done', toolsCalled: ['Read'] }),
+        };
+        const splitResult = await replaySplit(traceBackend, 'skill text', [toolCase], 'holdout');
+        expect(splitResult.hard).toBe(1.0);
+        expect(splitResult.cases[0]?.unsupported).toBeUndefined();
     });
 });

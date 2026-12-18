@@ -22,6 +22,14 @@ export function scoreExact(output: string, reference: string): number {
 // ── Rule-Judge Scorer ─────────────────────────────────────────────────────────
 
 /**
+ * Return `true` when a {@link RuleJudge} contains at least one `tool_called` check,
+ * which requires an observed tool trace from the replay backend.
+ */
+export function requiresToolTrace(judge: RuleJudge): boolean {
+    return judge.checks.some((check) => check.op === 'tool_called');
+}
+
+/**
  * Score an agent output against a rule judge. All checks must pass for `1.0`.
  * Deterministic — no model calls, no I/O.
  *

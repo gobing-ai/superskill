@@ -165,7 +165,7 @@ function scoreTriggerAccuracy(body: string, description: string, data: Record<st
 
     return {
         score,
-        note: `${count} distinct trigger branch(es) (${phrases.length} phrases)`,
+        note: `${count} distinct trigger branch(es) (${phrases.length} phrases) [lexical proxy — activation not observed]`,
         findings,
         recommendations,
     };
@@ -193,7 +193,7 @@ function scoreUserInvokedDescription(description: string): DimensionScore {
 
     return {
         score,
-        note: `User-invoked: description trigger-richness ${richness.toFixed(2)} (lower is better)`,
+        note: `User-invoked: description trigger-richness ${richness.toFixed(2)} (lower is better) [lexical proxy]`,
         findings,
         recommendations,
     };

@@ -270,6 +270,8 @@ their exit behavior.
 
 **Amendment (2026-12-18, deterministic veto & pre-set non-inferiority margin, task 0177).** Required deterministic holdout cases (`exact`/`rule`) act as independent pass→fail vetoes in both `--prune` and normal `evolve`, rejecting before any rubric model calls and never offset by rubric scores or judge noise. Prune non-inferiority uses a pre-set margin (`0`, never widened by `noise_floor`); inconclusive rubric evidence or confirmed rubric loss rejects pruning, while stable ties may pass.
 
+**Amendment (2026-12-18, explicit `--eval-gate` missing-evidence & trace qualification, task 0179).** When `--eval-gate` is explicitly requested on the promotion/accept path, missing `cases.yaml`, zero holdout cases, or `tool_called` assertions on a text-only backend (`toolsCalled === undefined`) fail qualification with named missing evidence (`evidence_status: 'missing_cases' | 'missing_holdout' | 'unsupported_trace'`) rather than silently skipping or spending rubric judge budget. Default `evolve` without `--eval-gate` remains unchanged. `exact` retains normalized substring compatibility while `RuleCheck` `equals` provides strict normalized equality.
+
 ---
 
 ## ADR-019: Pairwise rubric judge for behavior gate (Phase 2, LLM-as-judge for open-ended cases)

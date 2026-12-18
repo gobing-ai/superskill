@@ -12,7 +12,7 @@ export interface EmpiricalCaseOutcome {
     /** Candidate outcome score (`0` or `1` for deterministic; `0`, `0.5`, or `1` for rubric). */
     candidate: number;
     /** Classified per-case outcome. */
-    outcome: 'pass' | 'fail' | 'regression' | 'candidate' | 'baseline' | 'tie' | 'inconclusive';
+    outcome: 'pass' | 'fail' | 'regression' | 'candidate' | 'baseline' | 'tie' | 'inconclusive' | 'unsupported';
     /** Human-readable reason for the case outcome. */
     reason: string;
 }
@@ -28,6 +28,12 @@ export interface EvaluationDimension {
     rubric_delta?: number;
     non_inferiority_margin?: number;
     cases?: EmpiricalCaseOutcome[];
+    /** Evidence qualification status for empirical dimensions. */
+    evidence_status?: 'measured' | 'missing_cases' | 'missing_holdout' | 'unsupported_trace';
+    /** Replay observation scope (e.g. `text-replay-only` or `text-replay+tool-trace`). */
+    evidence_scope?: string;
+    /** Named missing evidence items when qualification could not be completed. */
+    missing_evidence?: string[];
     skipped?: boolean;
 }
 

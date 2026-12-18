@@ -137,13 +137,13 @@ Version-aware trends partition by `rubric_version`, preventing false regression 
 
 ### Empirical behavior gate (`--eval-gate`)
 
-When `--eval-gate` is set and a `skills/<name>/eval/cases.yaml` file exists, held-out eval cases are replayed against the candidate skill. The proposal is accepted only when the candidate strictly outperforms the baseline on the holdout set.
+When `--eval-gate` is set, held-out eval cases from `eval/cases.yaml` are replayed against the candidate skill. The proposal is accepted only when the candidate strictly outperforms the baseline on the holdout set.
 
-The gate is **additive** (layered on top of the form gate) and **skip-when-absent** — no `cases.yaml` → gate skipped, no flag → gate skipped.
+The gate is **additive** (layered on top of the form gate): without `--eval-gate` the gate is skipped (legacy behavior), while an explicit `--eval-gate` request fails closed with named missing evidence if `cases.yaml` or holdout cases are absent, or if `tool_called` assertions are run on a text-only backend without observed tool traces.
 
 **Phase 1** (ADR-018) uses deterministic checkable references only:
-- `exact` — exact string match
-- `rule` — `{ checks: [{ op: contains | regex | equals | not_contains | tool_called, arg: string }] }`
+- `exact` — normalized equality or substring match (legacy compatibility)
+- `rule` — `{ checks: [{ op: contains | regex | equals | not_contains | tool_called, arg: string }] }` (`equals` enforces strict normalized equality; `tool_called` requires observed backend `toolsCalled`)
 
 **Phase 2** (ADR-019) adds `rubric` reference kind for open-ended cases requiring LLM judgment:
 - Candidate and baseline outputs are judged **pairwise** in a single call per measured case (not two independent absolute scores)

@@ -14,6 +14,8 @@ import {
     parseFrontmatter,
     type QualityReport,
     type RubricRef,
+    type RuleJudge,
+    requiresToolTrace,
     resolveContentName,
     resolveContentPath,
     type Target,
@@ -29,7 +31,13 @@ import { ProposalDao } from '../store/proposals';
 import { evaluate } from './evaluate';
 import { estimateNoiseFloor, rejectsWithinNoise } from './noise-floor';
 import { classifyBalancedVerdicts, createJudgeBackend, type JudgeBackend, pairwiseJudge } from './pairwise-judge';
-import { alignReplaySplitCases, createReplayBackend, type ReplayBackend, replaySplit } from './replay-runner';
+import {
+    alignReplaySplitCases,
+    createReplayBackend,
+    normalizeReplayOutput,
+    type ReplayBackend,
+    replaySplit,
+} from './replay-runner';
 import { validate } from './validate';
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -164,6 +172,12 @@ export interface EmpiricalGateSummary {
     non_inferiority_margin?: number;
     /** Per-case baseline and candidate outcomes with reasons. */
     cases?: EmpiricalCaseOutcome[];
+    /** Evidence qualification status for this empirical gate run. */
+    evidence_status?: 'measured' | 'missing_cases' | 'missing_holdout' | 'unsupported_trace';
+    /** Replay observation scope (e.g. `text-replay-only` or `text-replay+tool-trace`). */
+    evidence_scope?: string;
+    /** Named missing evidence items when qualification was refused. */
+    missing_evidence?: string[];
 }
 
 /** Result of an evolve() call: baseline/post scores, delta, changes applied, and proposal path. */
@@ -522,9 +536,41 @@ async function runGate(input: GateInput): Promise<GateResult> {
     let empiricalScores: EmpiricalGateSummary | undefined;
     if (input.evalGate) {
         const cases = loadEvalCases(input.evalGate.name, { contentPath: input.resolvedPath });
-        if (cases) {
-            const holdout = cases.cases.filter((c) => c.split === 'holdout');
-            const trainCases = cases.cases.filter((c) => c.split === 'train');
+        if (!cases) {
+            return {
+                ok: false,
+                failedGate: 'empirical',
+                reason: `Empirical gate failed: missing eval evidence — no eval/cases.yaml found for '${input.evalGate.name}'.`,
+                empirical: {
+                    hard: 0,
+                    holdout_n: 0,
+                    train_n: 0,
+                    evidence_status: 'missing_cases',
+                    evidence_scope: 'text-replay-only',
+                    missing_evidence: ['eval/cases.yaml'],
+                    cases: [],
+                },
+            };
+        }
+        const holdout = cases.cases.filter((c) => c.split === 'holdout');
+        const trainCases = cases.cases.filter((c) => c.split === 'train');
+        if (holdout.length === 0) {
+            return {
+                ok: false,
+                failedGate: 'empirical',
+                reason: `Empirical gate failed: missing eval evidence — no holdout cases for '${input.evalGate.name}' (train_n=${trainCases.length}, holdout_n=0).`,
+                empirical: {
+                    hard: 0,
+                    holdout_n: 0,
+                    train_n: trainCases.length,
+                    evidence_status: 'missing_holdout',
+                    evidence_scope: 'text-replay-only',
+                    missing_evidence: ['holdout cases'],
+                    cases: [],
+                },
+            };
+        }
+        {
             const rubricCases = holdout.filter((c) => c.reference_kind === 'rubric');
             const detCases = holdout.filter((c) => c.reference_kind !== 'rubric');
             const maxModelCalls = input.evalGate.judgeBudget?.maxModelCalls ?? Number.POSITIVE_INFINITY;
@@ -543,7 +589,11 @@ async function runGate(input: GateInput): Promise<GateResult> {
             const replayBackend = createReplayBackend(input.evalGate.target, input.evalGate.replayBackend);
             const caseOutcomes: EmpiricalCaseOutcome[] = [];
             const detRegressions: string[] = [];
+            const unsupportedDetIds: string[] = [];
             const nonInferiorityMargin = 0;
+            const usesToolTrace = detCases.some(
+                (c) => c.reference_kind === 'rule' && requiresToolTrace(c.reference as RuleJudge),
+            );
 
             // Phase 1: score deterministic cases (exact/rule) and enforce independent non-regression veto
             let detBaseScore = 0;
@@ -565,7 +615,21 @@ async function runGate(input: GateInput): Promise<GateResult> {
                 );
                 for (const pair of alignedDet) {
                     const kind = detKindById.get(pair.id) ?? 'rule';
-                    if (pair.baseline.hard === 1 && pair.candidate.hard === 0) {
+                    if (pair.baseline.unsupported || pair.candidate.unsupported) {
+                        const why =
+                            pair.candidate.unsupportedReason ??
+                            pair.baseline.unsupportedReason ??
+                            'replay backend cannot observe required tool traces';
+                        unsupportedDetIds.push(pair.id);
+                        caseOutcomes.push({
+                            id: pair.id,
+                            kind,
+                            baseline: pair.baseline.hard,
+                            candidate: pair.candidate.hard,
+                            outcome: 'unsupported',
+                            reason: why,
+                        });
+                    } else if (pair.baseline.hard === 1 && pair.candidate.hard === 0) {
                         detRegressions.push(pair.id);
                         caseOutcomes.push({
                             id: pair.id,
@@ -608,6 +672,25 @@ async function runGate(input: GateInput): Promise<GateResult> {
                 detCandScore = candDet.hard;
                 detN = detCases.length;
 
+                // Fail closed before spending any rubric judge budget when trace evidence is unavailable
+                if (unsupportedDetIds.length > 0) {
+                    return {
+                        ok: false,
+                        failedGate: 'empirical',
+                        reason: `Empirical gate failed: unsupported replay evidence for case(s) [${unsupportedDetIds.join(', ')}] — backend cannot observe tool traces.`,
+                        empirical: {
+                            hard: detCandScore,
+                            holdout_n: detN,
+                            train_n: trainCases.length,
+                            evidence_status: 'unsupported_trace',
+                            evidence_scope: 'text-replay-only',
+                            missing_evidence: ['observed tool trace'],
+                            ...(input.prune ? { non_inferiority_margin: nonInferiorityMargin } : {}),
+                            cases: caseOutcomes,
+                        },
+                    };
+                }
+
                 // Veto immediately before consuming any rubric model calls
                 if (detRegressions.length > 0) {
                     return {
@@ -618,6 +701,8 @@ async function runGate(input: GateInput): Promise<GateResult> {
                             hard: detCandScore,
                             holdout_n: detN,
                             train_n: trainCases.length,
+                            evidence_status: 'measured',
+                            evidence_scope: usesToolTrace ? 'text-replay+tool-trace' : 'text-replay-only',
                             ...(input.prune ? { non_inferiority_margin: nonInferiorityMargin } : {}),
                             cases: caseOutcomes,
                         },
@@ -640,10 +725,12 @@ async function runGate(input: GateInput): Promise<GateResult> {
                     const replayBudget = consumeModelCalls(2, `rubric replay for ${rc.id}`);
                     if (replayBudget) return replayBudget;
                     const prompt = `[case:${rc.id}] ${rc.prompt}`;
-                    const [candOutput, baseOutput] = await Promise.all([
+                    const [candRaw, baseRaw] = await Promise.all([
                         replayBackend.run(input.evalGate.candidateSkillText, prompt),
                         replayBackend.run(input.evalGate.baselineSkillText, prompt),
                     ]);
+                    const candOutput = normalizeReplayOutput(candRaw).output;
+                    const baseOutput = normalizeReplayOutput(baseRaw).output;
                     const rubricRef = rc.reference as RubricRef;
                     // Both mandatory opposite-order calls must fit in budget before dispatch
                     const judgeBudget = consumeModelCalls(2, `balanced pairwise rubric judge for ${rc.id}`);
@@ -783,6 +870,8 @@ async function runGate(input: GateInput): Promise<GateResult> {
                 hard: candHard,
                 holdout_n: totalN,
                 train_n: trainCases.length,
+                evidence_status: 'measured',
+                evidence_scope: usesToolTrace ? 'text-replay+tool-trace' : 'text-replay-only',
                 ...(rubricN > 0 ? { noise_floor: maxNoiseFloor, rubric_delta: rubricDelta ?? 0 } : {}),
                 ...(input.prune ? { non_inferiority_margin: nonInferiorityMargin } : {}),
                 cases: caseOutcomes,
@@ -2152,7 +2241,7 @@ export async function applyProposalTransaction(input: ProposalTransactionInput):
 
         if (empirical) {
             echo(
-                `Empirical behavior: holdout ${empirical.hard.toFixed(2)} (holdout_n=${empirical.holdout_n}, train_n=${empirical.train_n}${empirical.noise_floor !== undefined ? `, noise_floor=${empirical.noise_floor.toFixed(2)}` : ''})`,
+                `Empirical behavior: holdout ${empirical.hard.toFixed(2)} (holdout_n=${empirical.holdout_n}, train_n=${empirical.train_n}${empirical.evidence_scope ? `, scope=${empirical.evidence_scope}` : ''}${empirical.noise_floor !== undefined ? `, noise_floor=${empirical.noise_floor.toFixed(2)}` : ''})`,
             );
         }
         const pctStr =

@@ -332,4 +332,21 @@ describe('loadEvalCases', () => {
             process.cwd = cwd;
         }
     });
+
+    it('loads and validates shipped first-party cases.yaml fixtures for cc-skills and cc-hooks', () => {
+        const repoRoot = join(import.meta.dir, '..', '..', '..', '..');
+        for (const skillName of ['cc-skills', 'cc-hooks']) {
+            const skillPath = join(repoRoot, 'plugins', 'cc', 'skills', skillName, 'SKILL.md');
+            const loaded = loadEvalCases(skillName, { contentPath: skillPath });
+            expect(loaded).not.toBeNull();
+            expect(loaded?.version).toBe(1);
+            expect(loaded?.cases.some((c) => c.split === 'train')).toBe(true);
+            expect(loaded?.cases.some((c) => c.split === 'holdout')).toBe(true);
+            expect(loaded?.cases.some((c) => c.tags?.includes('positive-activation'))).toBe(true);
+            expect(loaded?.cases.some((c) => c.tags?.includes('near-miss'))).toBe(true);
+            expect(loaded?.cases.some((c) => c.reference_kind === 'exact')).toBe(true);
+            expect(loaded?.cases.some((c) => c.reference_kind === 'rule')).toBe(true);
+            expect(loaded?.cases.some((c) => c.reference_kind === 'rubric')).toBe(true);
+        }
+    });
 });

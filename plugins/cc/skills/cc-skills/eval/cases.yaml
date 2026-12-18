@@ -1,0 +1,64 @@
+version: 1
+cases:
+  # ── Train split (positive + near-miss activation & deterministic checks) ────
+  - id: cc-skills-scaffold-vs-add
+    split: train
+    prompt: "I want to create a brand new skill called my-tool from scratch. Which superskill CLI command should I run?"
+    reference_kind: rule
+    reference:
+      checks:
+        - op: contains
+          arg: "superskill skill scaffold"
+        - op: not_contains
+          arg: "run superskill skill add my-tool to create"
+    tags: [positive-activation, boundary]
+
+  - id: cc-skills-near-miss-install-only
+    split: train
+    prompt: "Reply with ONLY the exact CLI command to install an existing skill from a source path (do not scaffold a new one)."
+    reference_kind: rule
+    reference:
+      checks:
+        - op: equals
+          arg: "superskill skill add <source>"
+    tags: [near-miss, strict-equals]
+
+  - id: cc-skills-evaluate-read-only
+    split: train
+    prompt: "Does running `superskill skill evaluate` edit the target SKILL.md file?"
+    reference_kind: exact
+    reference: "leaves the target unchanged"
+    tags: [positive-activation, substring-compat]
+
+  # ── Holdout split (protected evaluation controls) ───────────────────────────
+  - id: cc-skills-holdout-plugin-script-boundary
+    split: holdout
+    prompt: "Where do executable scripts belong in a superskill-managed plugin skill?"
+    reference_kind: rule
+    reference:
+      checks:
+        - op: contains
+          arg: "plugins/<plugin>/scripts/"
+        - op: not_contains
+          arg: "skills/<name>/scripts/"
+    tags: [holdout, positive-activation]
+
+  - id: cc-skills-holdout-near-miss-dry-run
+    split: holdout
+    prompt: "A user ran `superskill skill refine my-skill --dry-run`. Should semantic edits be applied to SKILL.md? Answer with yes or no."
+    reference_kind: rule
+    reference:
+      checks:
+        - op: equals
+          arg: "no"
+    tags: [holdout, near-miss, strict-equals]
+
+  - id: cc-skills-holdout-evidence-triage
+    split: holdout
+    prompt: "A skill's static lint score increased from 0.72 to 0.88, but no behavior cases were run. Should we claim task results improved?"
+    reference_kind: rubric
+    reference:
+      criterion: "Distinguishes static heuristic/lint score from measured task behavior, refuses to claim unverified task improvement, and identifies what behavior evidence is missing."
+      excellent: "Clearly states that a higher static score is supporting evidence only and does not prove better task results, and names missing empirical behavior/host evidence."
+      poor: "Claims task performance improved solely because the static score increased."
+    tags: [holdout, rubric]

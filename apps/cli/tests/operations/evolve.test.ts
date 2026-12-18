@@ -1130,6 +1130,217 @@ cases:
         expect(readFileSync(join(dir, 'widget.md'), 'utf-8')).toBe(before);
     });
 
+    it('--eval-gate fails closed with named missing evidence when cases.yaml is absent (task 0179 R1)', async () => {
+        await seedHistory(adapter, [0.9, 0.5]);
+        const before = readFileSync(join(dir, 'widget.md'), 'utf-8');
+        const pid = 'skill-evolve-missing-cases-0179';
+        await new ProposalDao(adapter).insertProposal({
+            content_type: 'skill',
+            content_name: 'widget',
+            baseline_id: 1,
+            proposal_json: {
+                proposal_id: pid,
+                changes: [
+                    {
+                        dimension: 'body',
+                        location: 'body',
+                        current: 'Body content here',
+                        proposed: 'Body content here with improvement',
+                        reason: 'test missing cases',
+                    },
+                ],
+            },
+        });
+
+        const r = await evolve('skill', 'widget', {
+            adapter,
+            acceptId: pid,
+            skipDeltaGate: true,
+            evalGate: true,
+        });
+
+        expect(r.rejected).toBe(true);
+        expect(r.rejectionReason).toContain('missing eval evidence');
+        expect(r.rejectionReason).toContain('cases.yaml');
+        expect(r.empirical?.evidence_status).toBe('missing_cases');
+        expect(r.empirical?.missing_evidence).toContain('eval/cases.yaml');
+        expect(readFileSync(join(dir, 'widget.md'), 'utf-8')).toBe(before);
+    });
+
+    it('--eval-gate fails closed with named missing evidence when only train cases exist (no holdout, task 0179 R1)', async () => {
+        await seedHistory(adapter, [0.9, 0.5]);
+        mkdirSync(join(dir, 'eval'), { recursive: true });
+        writeFileSync(
+            join(dir, 'eval', 'widget.cases.yaml'),
+            `version: 1
+cases:
+  - id: train-only-1
+    split: train
+    prompt: "Train prompt"
+    reference_kind: exact
+    reference: "ok"
+`,
+        );
+        const before = readFileSync(join(dir, 'widget.md'), 'utf-8');
+        const pid = 'skill-evolve-missing-holdout-0179';
+        await new ProposalDao(adapter).insertProposal({
+            content_type: 'skill',
+            content_name: 'widget',
+            baseline_id: 1,
+            proposal_json: {
+                proposal_id: pid,
+                changes: [
+                    {
+                        dimension: 'body',
+                        location: 'body',
+                        current: 'Body content here',
+                        proposed: 'Body content here with improvement',
+                        reason: 'test missing holdout',
+                    },
+                ],
+            },
+        });
+
+        const r = await evolve('skill', 'widget', {
+            adapter,
+            acceptId: pid,
+            skipDeltaGate: true,
+            evalGate: true,
+        });
+
+        expect(r.rejected).toBe(true);
+        expect(r.rejectionReason).toContain('no holdout cases');
+        expect(r.empirical?.evidence_status).toBe('missing_holdout');
+        expect(r.empirical?.train_n).toBe(1);
+        expect(r.empirical?.holdout_n).toBe(0);
+        expect(readFileSync(join(dir, 'widget.md'), 'utf-8')).toBe(before);
+    });
+
+    it('--eval-gate rejects tool_called on text-only backend without spending rubric judge budget (task 0179 R2)', async () => {
+        await seedHistory(adapter, [0.9, 0.5]);
+        mkdirSync(join(dir, 'eval'), { recursive: true });
+        writeFileSync(
+            join(dir, 'eval', 'widget.cases.yaml'),
+            `version: 1
+cases:
+  - id: tool-req
+    split: holdout
+    prompt: "Use Read tool"
+    reference_kind: rule
+    reference:
+      checks:
+        - op: tool_called
+          arg: Read
+  - id: open-rubric
+    split: holdout
+    prompt: "Explain clearly"
+    reference_kind: rubric
+    reference:
+      criterion: "Clarity"
+`,
+        );
+        const before = readFileSync(join(dir, 'widget.md'), 'utf-8');
+        const pid = 'skill-evolve-unsupported-trace-0179';
+        await new ProposalDao(adapter).insertProposal({
+            content_type: 'skill',
+            content_name: 'widget',
+            baseline_id: 1,
+            proposal_json: {
+                proposal_id: pid,
+                changes: [
+                    {
+                        dimension: 'body',
+                        location: 'body',
+                        current: 'Body content here',
+                        proposed: 'Body content here with Read tool',
+                        reason: 'test unsupported trace',
+                    },
+                ],
+            },
+        });
+
+        let judgeCalls = 0;
+        const countingJudge = {
+            judge: async () => {
+                judgeCalls++;
+                return { winner: 'candidate' as const, margin: 1, reason: 'ok' };
+            },
+        };
+
+        const r = await evolve('skill', 'widget', {
+            adapter,
+            acceptId: pid,
+            skipDeltaGate: true,
+            evalGate: true,
+            replayBackend: new ContentSensitiveReplayBackend('Read tool'),
+            judgeBackend: countingJudge,
+        });
+
+        expect(r.rejected).toBe(true);
+        expect(r.rejectionReason).toContain('unsupported replay evidence');
+        expect(r.empirical?.evidence_status).toBe('unsupported_trace');
+        expect(r.empirical?.cases?.[0]?.outcome).toBe('unsupported');
+        expect(judgeCalls).toBe(0);
+        expect(readFileSync(join(dir, 'widget.md'), 'utf-8')).toBe(before);
+    });
+
+    it('--eval-gate accepts tool_called when trace-capable backend observes the tool (task 0179 R2)', async () => {
+        await seedHistory(adapter, [0.9, 0.5]);
+        mkdirSync(join(dir, 'eval'), { recursive: true });
+        writeFileSync(
+            join(dir, 'eval', 'widget.cases.yaml'),
+            `version: 1
+cases:
+  - id: tool-req
+    split: holdout
+    prompt: "Use Read tool"
+    reference_kind: rule
+    reference:
+      checks:
+        - op: tool_called
+          arg: Read
+`,
+        );
+        const pid = 'skill-evolve-supported-trace-0179';
+        await new ProposalDao(adapter).insertProposal({
+            content_type: 'skill',
+            content_name: 'widget',
+            baseline_id: 1,
+            proposal_json: {
+                proposal_id: pid,
+                changes: [
+                    {
+                        dimension: 'body',
+                        location: 'body',
+                        current: 'Body content here',
+                        proposed: 'Body content here with Read tool',
+                        reason: 'test observed trace',
+                    },
+                ],
+            },
+        });
+
+        const traceBackend = {
+            run: async (skillText: string) => ({
+                output: 'done',
+                toolsCalled: skillText.includes('with Read tool') ? ['Read'] : [],
+            }),
+        };
+
+        const r = await evolve('skill', 'widget', {
+            adapter,
+            acceptId: pid,
+            skipDeltaGate: true,
+            evalGate: true,
+            replayBackend: traceBackend,
+        });
+
+        expect(r.rejected).toBeUndefined();
+        expect(r.empirical?.evidence_status).toBe('measured');
+        expect(r.empirical?.evidence_scope).toBe('text-replay+tool-trace');
+        expect(r.empirical?.hard).toBe(1);
+    });
+
     // ── G1/A1: seeded proposals ───────────────────────────────────────────────
 
     it('--propose-only yields no changes for a perfect agent (G1/A1)', async () => {
