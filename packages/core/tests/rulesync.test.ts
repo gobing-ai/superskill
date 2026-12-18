@@ -324,7 +324,8 @@ describe('runRulesync', () => {
             expect(proc.exitCode).toBe(0);
 
             const emitted = walkAllFilesRelative(fakeHome)
-                .filter((rel) => !rel.startsWith('Library/'))
+                // Exclude runtime-created HOME state (OS Library, Bun transpiler cache), not runRulesync output.
+                .filter((rel) => !rel.startsWith('Library/') && !rel.startsWith('.bun/'))
                 .sort();
             expect(emitted).toEqual(planned);
         }
