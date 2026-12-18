@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, spyOn } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative, sep } from 'node:path';
+import type { Feature } from 'rulesync';
 import * as rulesyncModule from 'rulesync';
-import { runRulesync } from '../src/rulesync';
+import { planRulesyncPaths, runRulesync } from '../src/rulesync';
+import { TARGET_TO_RULESYNC_HOOKS, type Target } from '../src/targets';
 
 describe('runRulesync', () => {
     let tmpDir: string | undefined;
@@ -204,6 +206,167 @@ describe('runRulesync', () => {
         };
         expect(Object.keys(written.mcpServers)).toEqual(['demo']);
     });
+
+    it('planRulesyncPaths matches actual emitted project paths for skills, commands, mcp, and hooks', async () => {
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-rulesync-plan-proj-'));
+        const inputRoot = join(tmpDir, 'in');
+        mkdirSync(join(inputRoot, '.rulesync', 'skills', 'demo-a'), { recursive: true });
+        mkdirSync(join(inputRoot, '.rulesync', 'commands'), { recursive: true });
+        writeFileSync(
+            join(inputRoot, '.rulesync', 'skills', 'demo-a', 'SKILL.md'),
+            '---\nname: demo-a\ndescription: plan project\n---\nbody\n',
+        );
+        writeFileSync(join(inputRoot, '.rulesync', 'commands', 'demo-run.md'), '---\ndescription: run\n---\nbody\n');
+        writeFileSync(
+            join(inputRoot, '.rulesync', 'mcp.json'),
+            JSON.stringify({ mcpServers: { demo: { command: 'echo' } } }),
+        );
+        writeFileSync(
+            join(inputRoot, '.rulesync', 'hooks.json'),
+            JSON.stringify({ version: 1, hooks: { preToolUse: [{ matcher: 'Bash', command: 'echo hi' }] } }),
+        );
+
+        const targets: Target[] = ['codex', 'pi', 'opencode', 'antigravity-cli', 'antigravity-ide'];
+        for (const target of targets) {
+            const outRoot = join(tmpDir, `out-${target}`);
+            const mainFeatures: Feature[] = target === 'opencode' ? ['skills', 'mcp', 'commands'] : ['skills', 'mcp'];
+            const mainPlan = planRulesyncPaths([target], mainFeatures, inputRoot, {
+                global: false,
+                outputRoot: outRoot,
+            });
+            const hookPlan = TARGET_TO_RULESYNC_HOOKS[target]
+                ? planRulesyncPaths([target], ['hooks'], inputRoot, {
+                      global: false,
+                      outputRoot: outRoot,
+                      targetMap: TARGET_TO_RULESYNC_HOOKS,
+                  })
+                : undefined;
+
+            const plannedSet = new Set([
+                ...(mainPlan.byTarget.get(target) ?? []),
+                ...(hookPlan?.byTarget.get(target) ?? []),
+            ]);
+            expect(existsSync(outRoot)).toBe(false);
+
+            await runRulesync([target], mainFeatures, inputRoot, {
+                global: false,
+                dryRun: false,
+                verbose: false,
+                outputRoot: outRoot,
+            });
+            if (TARGET_TO_RULESYNC_HOOKS[target]) {
+                await runRulesync([target], ['hooks'], inputRoot, {
+                    global: false,
+                    dryRun: false,
+                    verbose: false,
+                    outputRoot: outRoot,
+                    targetMap: TARGET_TO_RULESYNC_HOOKS,
+                });
+            }
+
+            const emittedSet = new Set(walkAllFilesRelative(outRoot));
+            expect([...emittedSet].sort()).toEqual([...plannedSet].sort());
+        }
+    });
+
+    it('planRulesyncPaths matches actual emitted global paths in a hermetic $HOME fixture (0174)', async () => {
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-rulesync-plan-global-'));
+        const inputRoot = join(tmpDir, 'in');
+        mkdirSync(join(inputRoot, '.rulesync', 'skills', 'demo-a'), { recursive: true });
+        mkdirSync(join(inputRoot, '.rulesync', 'commands'), { recursive: true });
+        writeFileSync(
+            join(inputRoot, '.rulesync', 'skills', 'demo-a', 'SKILL.md'),
+            '---\nname: demo-a\ndescription: plan global\n---\nbody\n',
+        );
+        writeFileSync(join(inputRoot, '.rulesync', 'commands', 'demo-run.md'), '---\ndescription: run\n---\nbody\n');
+        writeFileSync(
+            join(inputRoot, '.rulesync', 'mcp.json'),
+            JSON.stringify({ mcpServers: { demo: { command: 'echo' } } }),
+        );
+        writeFileSync(
+            join(inputRoot, '.rulesync', 'hooks.json'),
+            JSON.stringify({ version: 1, hooks: { preToolUse: [{ matcher: 'Bash', command: 'echo hi' }] } }),
+        );
+
+        const targets: Target[] = ['codex', 'pi', 'opencode', 'antigravity-cli', 'antigravity-ide'];
+        for (const target of targets) {
+            const fakeHome = join(tmpDir, `home-${target}`);
+            mkdirSync(fakeHome, { recursive: true });
+            const mainFeatures: Feature[] = target === 'opencode' ? ['skills', 'mcp', 'commands'] : ['skills', 'mcp'];
+            const mainPlan = planRulesyncPaths([target], mainFeatures, inputRoot, {
+                global: true,
+                homeDir: fakeHome,
+            });
+            const hookPlan = TARGET_TO_RULESYNC_HOOKS[target]
+                ? planRulesyncPaths([target], ['hooks'], inputRoot, {
+                      global: true,
+                      homeDir: fakeHome,
+                      targetMap: TARGET_TO_RULESYNC_HOOKS,
+                  })
+                : undefined;
+            expect(mainPlan.effectiveGlobal).toBe(true);
+            const planned = [
+                ...new Set([...(mainPlan.byTarget.get(target) ?? []), ...(hookPlan?.byTarget.get(target) ?? [])]),
+            ].sort();
+
+            const script = [
+                `import { runRulesync } from ${JSON.stringify(join(import.meta.dir, '..', 'src', 'rulesync.ts'))};`,
+                `import { TARGET_TO_RULESYNC_HOOKS } from ${JSON.stringify(join(import.meta.dir, '..', 'src', 'targets.ts'))};`,
+                `await runRulesync([${JSON.stringify(target)}], ${JSON.stringify(mainFeatures)}, ${JSON.stringify(inputRoot)}, { global: true, dryRun: false, verbose: false });`,
+                TARGET_TO_RULESYNC_HOOKS[target]
+                    ? `await runRulesync([${JSON.stringify(target)}], ['hooks'], ${JSON.stringify(inputRoot)}, { global: true, dryRun: false, verbose: false, targetMap: TARGET_TO_RULESYNC_HOOKS });`
+                    : '',
+            ].join('\n');
+            const proc = Bun.spawnSync([process.execPath, '-e', script], {
+                env: { HOME: fakeHome, HOME_DIR: fakeHome, PATH: '/usr/bin:/bin' },
+            });
+            expect(proc.stderr.toString()).toBe('');
+            expect(proc.exitCode).toBe(0);
+
+            const emitted = walkAllFilesRelative(fakeHome)
+                .filter((rel) => !rel.startsWith('Library/'))
+                .sort();
+            expect(emitted).toEqual(planned);
+        }
+    });
+
+    it('dryRun:true writes zero output files even when mcp and hooks are requested', async () => {
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-rulesync-dry-clean-'));
+        const inputRoot = join(tmpDir, 'in');
+        const outRoot = join(tmpDir, 'out');
+        mkdirSync(join(inputRoot, '.rulesync', 'skills', 'demo-a'), { recursive: true });
+        writeFileSync(
+            join(inputRoot, '.rulesync', 'skills', 'demo-a', 'SKILL.md'),
+            '---\nname: demo-a\ndescription: dry test\n---\nbody\n',
+        );
+        writeFileSync(
+            join(inputRoot, '.rulesync', 'mcp.json'),
+            JSON.stringify({ mcpServers: { demo: { command: 'echo' } } }),
+        );
+        writeFileSync(
+            join(inputRoot, '.rulesync', 'hooks.json'),
+            JSON.stringify({ version: 1, hooks: { preToolUse: [{ matcher: 'Bash', command: 'echo hi' }] } }),
+        );
+
+        for (const target of ['codex', 'opencode', 'antigravity-cli', 'antigravity-ide'] as Target[]) {
+            await runRulesync([target], ['skills', 'mcp'], inputRoot, {
+                global: false,
+                dryRun: true,
+                verbose: false,
+                outputRoot: outRoot,
+            });
+            if (TARGET_TO_RULESYNC_HOOKS[target]) {
+                await runRulesync([target], ['hooks'], inputRoot, {
+                    global: false,
+                    dryRun: true,
+                    verbose: false,
+                    outputRoot: outRoot,
+                    targetMap: TARGET_TO_RULESYNC_HOOKS,
+                });
+            }
+        }
+        expect(existsSync(outRoot)).toBe(false);
+    });
 });
 
 /** Recursively collect SKILL.md paths under a root (test helper). */
@@ -213,5 +376,15 @@ function walkForSkillFiles(dir: string): string[] {
         const full = join(dir, entry.name);
         if (entry.isDirectory()) return walkForSkillFiles(full);
         return entry.name === 'SKILL.md' ? [full] : [];
+    });
+}
+
+/** Recursively collect slash-normalized relative file paths under a root (test helper). */
+function walkAllFilesRelative(root: string, current = root): string[] {
+    if (!existsSync(current)) return [];
+    return readdirSync(current, { withFileTypes: true }).flatMap((entry) => {
+        const full = join(current, entry.name);
+        if (entry.isDirectory()) return walkAllFilesRelative(root, full);
+        return [relative(root, full).split(sep).join('/')];
     });
 }

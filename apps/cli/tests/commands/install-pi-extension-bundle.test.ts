@@ -100,5 +100,6 @@ describe('executeInstall — pi extension bundling', () => {
             readFileSync(join(tmpHome, '.pi', 'agent', 'plugins', 'demo', 'package.json'), 'utf-8'),
         ) as { pi?: { extensions?: string[] } };
         expect(pkg.pi?.extensions).toEqual(['./entry.ts']);
-    });
+        // WHY: Bun.build cold-bundling an extension takes ~4.5-5.1s under light-gate's 5s default timeout.
+    }, 20_000);
 });

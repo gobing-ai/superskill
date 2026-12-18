@@ -1203,18 +1203,26 @@ describe('executeInstall', () => {
 
         const globalRoot = join(tmpDir, 'home-sandbox');
         mkdirSync(globalRoot, { recursive: true });
+        const origHomeDir = getEnvVar('HOME_DIR');
+        setEnvVar('HOME_DIR', globalRoot);
+        try {
+            await executeInstall(
+                'demo',
+                ['codex'],
+                { marketplacePath, global: true, dryRun: false, verbose: false, outputRoot: globalRoot },
+                { runRulesync: async () => mockEmptyRulesyncResult(), nowIso: '2026-09-27T02:00:00.000Z' },
+            );
 
-        await executeInstall(
-            'demo',
-            ['codex'],
-            { marketplacePath, global: true, dryRun: false, verbose: false, outputRoot: globalRoot },
-            { runRulesync: async () => mockEmptyRulesyncResult(), nowIso: '2026-09-27T02:00:00.000Z' },
-        );
-
-        const stamp = JSON.parse(readFileSync(join(globalRoot, '.agents', 'scripts', 'demo', STAMP_FILENAME), 'utf-8'));
-        const receipt = readInstallManifest(installManifestPath(globalRoot, 'codex', 'demo'));
-        expect(stamp.installedAt).toBe(receipt.installedAt);
-        expect(stamp.upstreamVersion).toBe(receipt.upstreamVersion);
+            const stamp = JSON.parse(
+                readFileSync(join(globalRoot, '.agents', 'scripts', 'demo', STAMP_FILENAME), 'utf-8'),
+            );
+            const receipt = readInstallManifest(installManifestPath(globalRoot, 'codex', 'demo'));
+            expect(stamp.installedAt).toBe(receipt.installedAt);
+            expect(stamp.upstreamVersion).toBe(receipt.upstreamVersion);
+        } finally {
+            if (origHomeDir === undefined) removeEnvVar('HOME_DIR');
+            else setEnvVar('HOME_DIR', origHomeDir);
+        }
     });
 
     it('0149 AC1: --dry-run leaves any pre-existing stamp untouched', async () => {
@@ -1559,5 +1567,183 @@ describe('executeInstall', () => {
         expect(existsSync(join(outRoot, '.agents', 'scripts', 'demo', 'util', 'orphan.js'))).toBe(false);
         expect(readFileSync(join(otherPlugin, 'keep.js'), 'utf-8')).toBe('// keep');
         expect(captured.join('')).toMatch(/Plugin scripts: staging 1 file\(s\)/);
+    });
+
+    it('0174: rolls back --prune orphan deletions and shared scripts tree on late receipt failure', async () => {
+        const { marketplacePath, pluginDir } = setupPluginDir();
+        mkdirSync(join(pluginDir, 'scripts', 'util'), { recursive: true });
+        writeFileSync(join(pluginDir, 'scripts', 'util', 'helper.js'), '// v2 script\n');
+
+        const outRoot = join(tmpDir, 'out-prune-rollback');
+        const orphanSkill = join(outRoot, '.agents', 'skills', 'demo-orphan', 'SKILL.md');
+        mkdirSync(join(orphanSkill, '..'), { recursive: true });
+        writeFileSync(orphanSkill, '# prior orphan skill\n');
+
+        const priorScript = join(outRoot, '.agents', 'scripts', 'demo', 'util', 'helper.js');
+        mkdirSync(join(priorScript, '..'), { recursive: true });
+        writeFileSync(priorScript, '// v1 prior script\n');
+
+        spyOn(process.stderr, 'write').mockImplementation(() => true);
+
+        await expect(
+            executeInstall(
+                'demo',
+                ['codex', 'opencode'],
+                { marketplacePath, global: false, dryRun: false, verbose: false, outputRoot: outRoot, prune: true },
+                {
+                    writeInstallManifest: () => {
+                        throw new Error('receipt boom after prune and scripts');
+                    },
+                },
+            ),
+        ).rejects.toThrow('receipt boom after prune and scripts');
+
+        // Both the pruned orphan skill dir and prior scripts bytes must be restored verbatim.
+        expect(existsSync(orphanSkill)).toBe(true);
+        expect(readFileSync(orphanSkill, 'utf-8')).toBe('# prior orphan skill\n');
+        expect(readFileSync(priorScript, 'utf-8')).toBe('// v1 prior script\n');
+        expect(existsSync(join(outRoot, '.opencode', 'skills', 'demo-a', 'SKILL.md'))).toBe(false);
+        expect(existsSync(installManifestPath(outRoot, 'codex', 'demo'))).toBe(false);
+    });
+
+    it('0174: mixed local + native install reports partial outcome accurately and reconciles on retry', async () => {
+        const { marketplacePath, pluginDir } = setupPluginDir();
+        mkdirSync(join(pluginDir, 'rules'), { recursive: true });
+        writeFileSync(join(pluginDir, 'rules', 'guard.md'), '# upstream guard\n');
+
+        const outRoot = join(tmpDir, 'out-mixed-partial');
+        const fakeHome = join(tmpDir, 'home-mixed-partial');
+        mkdirSync(outRoot, { recursive: true });
+        mkdirSync(fakeHome, { recursive: true });
+        const origHomeDir = getEnvVar('HOME_DIR');
+        setEnvVar('HOME_DIR', fakeHome);
+        spyOn(process.stderr, 'write').mockImplementation(() => true);
+
+        const realWrite = (await import('@gobing-ai/superskill-core')).writeInstallManifest;
+        let claudeCalls = 0;
+        const simClaude = async () => {
+            claudeCalls += 1;
+            const cacheFile = join(fakeHome, '.claude', 'plugins', 'cache', 'superskill', 'demo', 'plugin.json');
+            mkdirSync(join(cacheFile, '..'), { recursive: true });
+            writeFileSync(cacheFile, JSON.stringify({ call: claudeCalls }));
+        };
+
+        try {
+            await expect(
+                executeInstall(
+                    'demo',
+                    ['codex', 'claude'],
+                    { marketplacePath, global: false, dryRun: false, verbose: false, outputRoot: outRoot },
+                    {
+                        runClaudeInstall: simClaude,
+                        writeInstallManifest: (scopeRoot, target, plugin, manifest) => {
+                            if (target === 'claude') throw new Error('claude manifest failed');
+                            return realWrite(scopeRoot, target, plugin, manifest);
+                        },
+                    },
+                ),
+            ).rejects.toThrow(/claude manifest failed.*committed target\(s\): codex/i);
+
+            // Codex committed cleanly; claude local rule rolled back; external claude cache stayed.
+            expect(existsSync(installManifestPath(outRoot, 'codex', 'demo'))).toBe(true);
+            expect(existsSync(join(outRoot, '.agents', 'skills', 'demo-a', 'SKILL.md'))).toBe(true);
+            expect(existsSync(join(outRoot, '.claude', 'rules', 'guard.md'))).toBe(false);
+            expect(existsSync(installManifestPath(outRoot, 'claude', 'demo'))).toBe(false);
+            expect(existsSync(join(fakeHome, '.claude', 'plugins', 'cache', 'superskill', 'demo', 'plugin.json'))).toBe(
+                true,
+            );
+
+            // Retry reconciles claude without calling simClaude a second time.
+            await executeInstall(
+                'demo',
+                ['codex', 'claude'],
+                { marketplacePath, global: false, dryRun: false, verbose: false, outputRoot: outRoot },
+                { runClaudeInstall: simClaude },
+            );
+            expect(claudeCalls).toBe(1);
+            expect(existsSync(join(outRoot, '.claude', 'rules', 'guard.md'))).toBe(true);
+            expect(existsSync(installManifestPath(outRoot, 'claude', 'demo'))).toBe(true);
+        } finally {
+            if (origHomeDir === undefined) removeEnvVar('HOME_DIR');
+            else setEnvVar('HOME_DIR', origHomeDir);
+        }
+    });
+
+    it('0174: global-mode install with distinct scopeRoot and homeRoot rolls back home-rooted rules and legacy retirement', async () => {
+        const { marketplacePath, pluginDir } = setupPluginDir();
+        mkdirSync(join(pluginDir, 'rules'), { recursive: true });
+        writeFileSync(join(pluginDir, 'rules', 'guard.md'), '# global guard v2\n');
+
+        const scopeRoot = join(tmpDir, 'scope-distinct');
+        const fakeHome = join(tmpDir, 'home-distinct');
+        mkdirSync(scopeRoot, { recursive: true });
+        const priorHomeRule = join(fakeHome, '.gemini', 'antigravity-cli', 'rules', 'guard.md');
+        mkdirSync(join(priorHomeRule, '..'), { recursive: true });
+        writeFileSync(priorHomeRule, '# operator global guard\n');
+        const legacyDoubled = join(fakeHome, '.gemini', 'antigravity-cli', '.agents', 'rules', 'guard.md');
+        mkdirSync(join(legacyDoubled, '..'), { recursive: true });
+        writeFileSync(legacyDoubled, '# global guard v2\n');
+
+        const origHomeDir = getEnvVar('HOME_DIR');
+        setEnvVar('HOME_DIR', fakeHome);
+        spyOn(process.stderr, 'write').mockImplementation(() => true);
+
+        try {
+            await expect(
+                executeInstall(
+                    'demo',
+                    ['antigravity-cli'],
+                    { marketplacePath, global: true, dryRun: false, verbose: false, outputRoot: scopeRoot },
+                    {
+                        writeInstallManifest: () => {
+                            throw new Error('global receipt failure');
+                        },
+                    },
+                ),
+            ).rejects.toThrow('global receipt failure');
+
+            // Both the pre-existing home-rooted rule and retired legacy doubled rule are restored.
+            expect(readFileSync(priorHomeRule, 'utf-8')).toBe('# operator global guard\n');
+            expect(existsSync(legacyDoubled)).toBe(true);
+            expect(readFileSync(legacyDoubled, 'utf-8')).toBe('# global guard v2\n');
+        } finally {
+            if (origHomeDir === undefined) removeEnvVar('HOME_DIR');
+            else setEnvVar('HOME_DIR', origHomeDir);
+        }
+    });
+
+    it('0174: rolls back hermes skills/hooks and pi native hooks/agents on late receipt failure', async () => {
+        const { marketplacePath, pluginDir } = setupPluginDir();
+        writeFileSync(
+            join(pluginDir, 'hooks.json'),
+            JSON.stringify({
+                hooks: {
+                    PreToolUse: [
+                        { matcher: 'Bash', hooks: [{ type: 'command', command: 'superskill hook run demo check' }] },
+                    ],
+                },
+            }),
+        );
+        const outRoot = join(tmpDir, 'out-hermes-pi');
+        mkdirSync(outRoot, { recursive: true });
+        spyOn(process.stderr, 'write').mockImplementation(() => true);
+
+        await expect(
+            executeInstall(
+                'demo',
+                ['hermes', 'pi'],
+                { marketplacePath, global: false, dryRun: false, verbose: false, outputRoot: outRoot },
+                {
+                    writeInstallManifest: () => {
+                        throw new Error('hermes-pi receipt failed');
+                    },
+                },
+            ),
+        ).rejects.toThrow('hermes-pi receipt failed');
+
+        expect(existsSync(join(outRoot, '.hermes', 'hooks.json'))).toBe(false);
+        expect(existsSync(join(outRoot, '.hermes', 'skills', 'demo-a', 'SKILL.md'))).toBe(false);
+        expect(existsSync(join(outRoot, '.pi', 'agent', 'agents', 'demo-coder.md'))).toBe(false);
+        expect(existsSync(join(outRoot, '.pi', 'extensions', 'superskill-demo-check.ts'))).toBe(false);
     });
 });

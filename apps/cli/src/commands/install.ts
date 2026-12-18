@@ -42,8 +42,10 @@ import {
     ghAuthTokenFromCli,
     INSTALL_TARGETS,
     type InstallManifestV1,
+    type InstallSnapshot,
     type InstallTarget,
     installManifestPath,
+    installTransactionsDir,
     isClaudeImportStyle,
     isInstallTarget,
     isRuntimeRequirement,
@@ -60,6 +62,7 @@ import {
     mapPluginToRulesync,
     materializeRepoSubdir,
     measureAlwaysOnDescriptions,
+    type PlanTransactionPathInput,
     parseGitHubRepoUrl,
     parseRuntimeRequires,
     planGrokBotInstall,
@@ -67,6 +70,7 @@ import {
     type RepoTree,
     RUNTIME_REQUIREMENT_GRAMMAR,
     type RuntimeRequirement,
+    recoverPendingTransactions,
     renderCursorPluginManifest,
     resolveMarketplaceRegistration,
     resolvePlugin,
@@ -80,6 +84,7 @@ import {
     TARGET_TO_RULESYNC_HOOKS,
     TARGETS,
     type Target,
+    type TransactionSourceIdentity,
     translateSlashCommands,
     writeInstallManifest,
 } from '@gobing-ai/superskill-core';
@@ -95,6 +100,15 @@ import {
     readCanonicalHooks,
     writeHooksForTarget,
 } from '../hooks';
+import {
+    absoluteFilesFromNativeDispatch,
+    formatInstallFailureDetails,
+    NATIVE_HOST_TARGETS,
+    nativeFileMapsEqual,
+    planInstallMutations,
+    snapshotObservableNativeFiles,
+    withInstallMutationGuards,
+} from '../install-transaction';
 import { generateOmpHookModules, type OmpHookResult } from '../omp-hooks';
 import {
     emitPiNativeHooks,
@@ -1006,22 +1020,30 @@ export async function executeInstall(
                         // Receipt write lives inside the emit rollback scope (R6): a
                         // manifest failure restores prior Bot workflows/canonicals.
                         finalize: (installed) =>
-                            writeInstallManifest(botSandRoot.dataRoot, 'grok-bot', plugin, {
-                                schemaVersion: 1,
+                            (dependencies.writeInstallManifest ?? writeInstallManifest)(
+                                botSandRoot.dataRoot,
+                                'grok-bot',
                                 plugin,
-                                target: 'grok-bot',
-                                channel: resolution.channel,
-                                upstreamVersion: resolution.upstreamVersion,
-                                ...(resolution.marketplaceLocator !== undefined
-                                    ? { marketplaceLocator: resolution.marketplaceLocator }
-                                    : {}),
-                                ...(resolvedRef !== undefined ? { resolvedRef } : {}),
-                                installedAt: nowIso,
-                                superskillVersion: cliVersion,
-                                installed,
-                                upstream: snapshotFiles(pluginRoot, listRegularFilesUnder(pluginRoot)),
-                                grokBot: { materialize: botMaterialize, ...grokBotFilterRecord(botProvides, botUnmet) },
-                            }),
+                                {
+                                    schemaVersion: 1,
+                                    plugin,
+                                    target: 'grok-bot',
+                                    channel: resolution.channel,
+                                    upstreamVersion: resolution.upstreamVersion,
+                                    ...(resolution.marketplaceLocator !== undefined
+                                        ? { marketplaceLocator: resolution.marketplaceLocator }
+                                        : {}),
+                                    ...(resolvedRef !== undefined ? { resolvedRef } : {}),
+                                    installedAt: nowIso,
+                                    superskillVersion: cliVersion,
+                                    installed,
+                                    upstream: snapshotFiles(pluginRoot, listRegularFilesUnder(pluginRoot)),
+                                    grokBot: {
+                                        materialize: botMaterialize,
+                                        ...grokBotFilterRecord(botProvides, botUnmet),
+                                    },
+                                },
+                            ),
                         // R9 (task 0130): registration handoff runs inside the emit
                         // transaction/rollback boundary, before the receipt and final echo.
                         postActions: (write) => {
@@ -1086,21 +1108,14 @@ export async function executeInstall(
             targetInputRoots.set(target, targetInputRoot);
         }
 
-        // Step 4: Run rulesync for supported targets. omp and grok install natively
-        // (marketplace add + plugin install — see dispatch loop); hermes reuses
-        // opencode's rulesync output (see ADR-010).
-        // Only request features the mapper actually produced — requesting 'mcp' when
+        // Step 4: Prepare rulesync features and shared dispatch metadata.
+        // omp and grok install natively (marketplace add + plugin install — see dispatch loop);
+        // hermes reuses opencode's rulesync output (see ADR-010).
         const rulesyncFeatures: Array<'skills' | 'mcp'> = [];
         if (mapResult.skills + mapResult.commands + mapResult.subagents > 0) rulesyncFeatures.push('skills');
         if (mapResult.mcp) rulesyncFeatures.push('mcp');
-        const rulesyncTargets = execTargets.filter(
-            (t) => t !== 'claude' && t !== 'hermes' && t !== 'omp' && t !== 'grok',
-        );
-        if (execTargets.includes('hermes') && !execTargets.includes('opencode')) {
-            if (!targetInputRoots.has('opencode')) {
-                targetInputRoots.set('opencode', prepareTargetRulesyncInput(outputDir, 'opencode', plugin));
-            }
-            rulesyncTargets.push('opencode');
+        if (execTargets.includes('hermes') && !execTargets.includes('opencode') && !targetInputRoots.has('opencode')) {
+            targetInputRoots.set('opencode', prepareTargetRulesyncInput(outputDir, 'opencode', plugin));
         }
         const resultCounts: InstallResultCounts = {
             skillsCount: 0,
@@ -1108,16 +1123,6 @@ export async function executeInstall(
             subagentsCount: 0,
             hooksCount: 0,
         };
-
-        // R4/R5 (task 0114): plugin-scoped --prune on flattened skills dests — runs BEFORE
-        // rulesync writes so it is true clean-before-write. Removes orphaned `<plugin>-*`
-        // dest skill dirs and replaces remaining ones so intra-dir leftovers disappear.
-        // Native dests (claude/omp/grok) own their own trees (pruned by host plugin CLIs).
-        // Shared skills roots stay multi-plugin: only dirs matching `^<plugin>-` are touched.
-        if (options.prune) {
-            const outputRootPre = options.outputRoot ?? (options.global ? resolveHomeDir() : process.cwd());
-            prunePluginDestSkills(outputDir, plugin, execTargets, outputRootPre, options);
-        }
 
         // R6 dual-path hygiene: Grok loads both native plugins (/plugin:cmd) and
         // ~/.agents skills (/plugin-cmd). Warn only when both are actually installed.
@@ -1134,109 +1139,6 @@ export async function executeInstall(
             );
         }
 
-        if (rulesyncTargets.length > 0) {
-            // R2: pre-create per-target skills parent dirs before rulesync writes.
-            // rulesync mkdirs the leaf non-recursively; in project mode from a clean
-            // cwd the parent may not exist → ENOENT. TARGET_SKILLS_RELDIR holds the
-            // PROJECT-mode reldirs, so this only applies when rulesync uses the
-            // project-mode layout: real project installs (!global), or any install
-            // with an explicit outputRoot override (which forces rulesync global:false,
-            // see runRulesync). A real global install writes to $HOME with different
-            // global reldirs where parents already exist — skip it there to avoid
-            // creating empty junk dirs. Non-dry-run only (dry-run writes nothing).
-            const usesProjectLayout = !options.global || options.outputRoot !== undefined;
-            if (!options.dryRun && usesProjectLayout) {
-                const rulesyncRoot = options.outputRoot ?? process.cwd();
-                for (const target of rulesyncTargets) {
-                    const reldir = TARGET_SKILLS_RELDIR[target];
-                    if (reldir) mkdirSync(join(rulesyncRoot, reldir), { recursive: true });
-                }
-            }
-            if (options.verbose) echo(`Running rulesync for ${rulesyncTargets.join(', ')}...`);
-            if (rulesyncFeatures.length > 0) {
-                for (const target of rulesyncTargets) {
-                    // Commands: opencode is the only rulesync target whose commands-as-skills
-                    // adaptation yields no native slash form — codex/pi/antigravity slash-expose the
-                    // skill as /plugin-cmd via ~/.agents/skills, while opencode ignores
-                    // `disable-model-invocation` and reads slash commands only from
-                    // ~/.config/opencode/commands/. So it alone receives the canonical commands/
-                    // tree the mapper now writes.
-                    const targetFeatures =
-                        target === 'opencode' ? [...rulesyncFeatures, 'commands' as const] : rulesyncFeatures;
-                    const result = await runRulesyncImpl(
-                        [target],
-                        targetFeatures,
-                        targetInputRoots.get(target) ?? outputDir,
-                        {
-                            global: options.global,
-                            dryRun: options.dryRun,
-                            verbose: options.verbose,
-                            outputRoot: options.outputRoot,
-                        },
-                    );
-                    resultCounts.skillsCount += result.skillsCount;
-                    resultCounts.commandsCount += result.commandsCount;
-                    resultCounts.subagentsCount += result.subagentsCount;
-                    resultCounts.hooksCount += result.hooksCount;
-                    addReceiptFiles(
-                        target,
-                        expandInstallPaths(outputRoot, [
-                            ...result.skillsPaths,
-                            ...result.commandsPaths,
-                            ...result.subagentsPaths,
-                            ...result.hooksPaths,
-                            ...result.mcpPaths,
-                            ...result.rulesPaths,
-                        ]),
-                    );
-                    // Per-target summary surfaces the targets that were previously silent on success.
-                    // Count actual installed skills outside dry-run; rulesync's diff count can be zero on reinstall.
-                    if (options.verbose) {
-                        const reldir = options.global
-                            ? (TARGET_GLOBAL_SKILLS_RELDIR[target] ?? TARGET_SKILLS_RELDIR[target])
-                            : TARGET_SKILLS_RELDIR[target];
-                        if (reldir) {
-                            const skillsDir = options.global
-                                ? join(resolveHomeDir(), reldir)
-                                : join(process.cwd(), reldir);
-                            const total = options.dryRun ? result.skillsCount : countSkillsInDir(skillsDir);
-                            echo(`  ${target}: ${total} skill(s) at ${skillsDir}`);
-                        }
-                    }
-                }
-            }
-            // Hooks-only pass: route through TARGET_TO_RULESYNC_HOOKS so Antigravity gets native hook
-            // output. Only runs when the plugin actually produced a canonical hooks.json (mapResult.hooks).
-            if (mapResult.hooks && !hooksBlockedByCliVersion) {
-                for (const target of rulesyncTargets) {
-                    if (!TARGET_TO_RULESYNC_HOOKS[target]) continue; // pi handled via surrogate shim below
-                    // Per-target gate: drop hooks this target can't enforce (e.g. the cc/anti-hallucination
-                    // Stop hook on opencode) and append `--profile <p>` for non-default profiles
-                    // (antigravity-cli/ide → deny). Hooks with no target policy pass through unchanged.
-                    writeHooksForTarget(rulesyncSourceRoot(targetInputRoots.get(target), outputDir), target);
-                    const hookResult = await runRulesyncImpl(
-                        [target],
-                        ['hooks'],
-                        targetInputRoots.get(target) ?? outputDir,
-                        {
-                            global: options.global,
-                            dryRun: options.dryRun,
-                            verbose: options.verbose,
-                            outputRoot: options.outputRoot,
-                            targetMap: TARGET_TO_RULESYNC_HOOKS,
-                        },
-                    );
-                    resultCounts.hooksCount += hookResult.hooksCount;
-                    addReceiptFiles(target, expandInstallPaths(outputRoot, hookResult.hooksPaths));
-                }
-            }
-            if (options.verbose) {
-                echo(
-                    `  Skills written: ${resultCounts.skillsCount}, Commands: ${resultCounts.commandsCount}, Subagents: ${resultCounts.subagentsCount}, Hooks: ${resultCounts.hooksCount}`,
-                );
-            }
-        }
-        // Step 4: Dispatch non-rulesync targets + emit hooks for uncovered targets
         const marketplaceName = resolution.marketplaceName ?? 'superskill';
         const marketplaceRoot = resolution.marketplaceRoot ?? process.cwd();
         const registration = resolveMarketplaceRegistration(
@@ -1245,331 +1147,765 @@ export async function executeInstall(
             options.marketplaceSource ?? 'directory',
         );
         const hookEmitResults: EmitHooksResult[] = [];
-        for (const target of targets) {
-            // A host CLI that is absent was already named above; its dispatch would only fail.
-            if (skippedTargets.has(target)) continue;
+        const scopeRoot = resolve(outputRoot);
+        const homeRoot = resolve(resolveHomeDir());
+        const hasOpencodeInRun = installedTargets.includes('opencode');
 
-            if (target === 'claude') {
-                if (options.verbose) echo('Claude Code: registering marketplace and installing plugin...');
-                if (!options.dryRun) {
-                    // Clear the plugin cache keyed on the resolved marketplace name (Refinement #5).
-                    // marketplace add is idempotent, so this is defensive — but bound it to the
-                    // correct name so we never rm -rf the wrong directory.
-                    const cacheDir = join(resolveHomeDir(), '.claude', 'plugins', 'cache', marketplaceName);
-                    if (existsSync(cacheDir)) rmSync(cacheDir, { recursive: true, force: true });
-                    await runClaudeInstallImpl(registration, marketplaceName, plugin, options.global);
-                    for (const root of new Set([resolveHomeDir(), outputRoot])) {
-                        const claudeCache = join(root, '.claude', 'plugins', 'cache', marketplaceName, plugin);
-                        if (existsSync(claudeCache)) addReceiptFiles(target, listRegularFilesUnder(claudeCache));
-                    }
-                    const claudeScoped = join(outputRoot, '.claude', 'plugins');
-                    if (existsSync(claudeScoped)) addReceiptFiles(target, pluginPrefixedEntries(claudeScoped, plugin));
-                }
+        const observeClaudeFiles = (): string[] => {
+            const files: string[] = [];
+            for (const root of new Set([resolveHomeDir(), outputRoot])) {
+                const claudeCache = join(root, '.claude', 'plugins', 'cache', marketplaceName, plugin);
+                if (existsSync(claudeCache)) files.push(...listRegularFilesUnder(claudeCache));
             }
+            const claudeScoped = join(outputRoot, '.claude', 'plugins');
+            if (existsSync(claudeScoped)) files.push(...pluginPrefixedEntries(claudeScoped, plugin));
+            return files;
+        };
 
-            if (target === 'hermes') {
-                const srcTarget = 'opencode';
-                const dest = join(outputRoot, '.hermes', 'skills');
-                if (options.verbose) echo(`Copying to Hermes (via opencode rulesync): ${dest}...`);
-                if (!options.dryRun) {
-                    const copied = copyDirectory(
-                        join(rulesyncSourceRoot(targetInputRoots.get(srcTarget), outputDir), 'skills'),
-                        dest,
-                    );
-                    addReceiptFiles(
-                        target,
-                        copied.filter((file) => isPluginOwnedPath(file, plugin, dest)),
-                    );
-                }
-                // Rung (c): copy-step — hermes hooks via canonical hooks.json copy (design §1.2, §2.1).
-                // Skipped when the CLI is below the plugin's minCliVersion (hooks would fail-open at runtime).
-                if (!hooksBlockedByCliVersion) {
-                    const hookResult = emitHermesHooks(
-                        rulesyncSourceRoot(targetInputRoots.get(srcTarget), outputDir),
-                        outputRoot,
-                        { dryRun: options.dryRun, global: options.global },
-                        plugin,
-                    );
-                    hookEmitResults.push(hookResult);
-                    if (hookResult.path) addReceiptFiles(target, expandInstallPaths(outputRoot, [hookResult.path]));
-                    if (options.verbose) echo(`  ${hookResult.message}`);
-                } else if (options.verbose) {
-                    echo('  Hermes hooks: skipped (CLI below plugin minCliVersion)');
-                }
-            }
-
-            if (target === 'omp') {
-                // OMP native install: omp supports Claude Code marketplace plugins directly
-                // via its claude-plugins provider. We register the local marketplace, install
-                // the plugin, then post-process the cached install path: copy the manifest,
-                // generate JS hook modules (hooks/pre/ + hooks/post/), and translate slash
-                // commands to OMP dialect. See task 0073.
-                if (options.verbose) echo('OMP: registering marketplace and installing plugin...');
-                if (!options.dryRun) {
-                    await runOmpInstallImpl(registration, marketplaceName, plugin, options.global);
-                    const probe = resolveOmpInstall(marketplaceName, plugin, options.global);
-                    const installPath = probe.installPath;
-                    if (installPath) {
-                        const hookResult = postInstallOmp(pluginRoot, installPath, outputDir, plugin, {
-                            ...options,
-                            skipHooks: hooksBlockedByCliVersion,
-                        });
-                        addReceiptFiles(target, listRegularFilesUnder(installPath));
-                        addReceiptFiles(target, hookResult.files);
-                        if (options.verbose) echo(`  ${hookResult.message}`);
-                    } else {
-                        // Task 0141 R1/R3: an empty omp resolution explains itself — name every
-                        // consulted root and what the host wrote there before the frozen inventory
-                        // error fires in the provenance step below.
-                        echo(describeEmptyOmpResolution(marketplaceName, plugin, options.global, probe));
-                    }
-                }
-            }
-
-            if (target === 'grok') {
-                // Grok native install (task 0078): Claude-format plugin package via
-                // `grok plugin marketplace add` + `grok plugin install <path> --trust`.
-                // No command→skill adapt, no slash-dialect rewrite, no OMP hook JS —
-                // Grok consumes hooks/hooks.json and /plugin:command natively.
-                if (options.verbose) echo('Grok: registering marketplace and installing plugin...');
-                if (!options.dryRun) {
-                    await runGrokInstallImpl(registration, marketplaceName, plugin, pluginRoot);
-                    const grokInstallPath = await resolveGrokInstallPath(plugin, executor);
-                    if (grokInstallPath) addReceiptFiles(target, listRegularFilesUnder(grokInstallPath));
-                    if (options.verbose) {
-                        if (grokInstallPath) {
-                            echo(`  Grok install path: ${grokInstallPath}`);
-                        } else {
-                            echo('  Grok install path not found via plugin list — install may still have succeeded');
-                        }
-                    }
-                }
-            }
-
-            // Pi reaches generate() but rulesync emits no hooks for it (hooks column blank, §1 table).
-            // A plugin's own Pi extensions (plugin.json `extensions.pi`) win; otherwise its hooks.json
-            // becomes generated native Pi extension modules (ADR-039, pi-hooks.ts).
-            if (target === 'pi') {
-                // Try reading platform extensions from plugin.json first
-                // Format: { "extensions": { "pi": ["./hooks/pi/guard-extension.ts"], ... } }
-                const pluginManifestPath = join(pluginRoot, 'plugin.json');
-                let piExtensions: string[] | undefined;
-                if (existsSync(pluginManifestPath)) {
+        const runUnitTargets = async (
+            unitTargets: Target[],
+            unitContext: {
+                ownsSharedScripts: boolean;
+                tx?: FilesystemTransaction;
+                reconciledNative?: ReadonlyMap<
+                    string,
+                    ReturnType<typeof recoverPendingTransactions>['reconciledNativeDispatches'] extends Map<
+                        string,
+                        infer V
+                    >
+                        ? V
+                        : never
+                >;
+            },
+        ): Promise<PlanTransactionPathInput[]> => {
+            const extraLocalWritten: PlanTransactionPathInput[] = [];
+            const recordExtraLocal = (target: Target, files: readonly string[]): void => {
+                if (!unitContext.tx) return;
+                const realScope = existsSync(scopeRoot) ? realpathSync(scopeRoot) : scopeRoot;
+                for (const file of files) {
+                    const abs = resolve(file);
+                    if (!existsSync(abs)) continue;
                     try {
-                        const manifest = JSON.parse(readFileSync(pluginManifestPath, 'utf-8')) as Record<
-                            string,
-                            unknown
-                        >;
-                        const platformExtensions = manifest.extensions as Record<string, unknown> | undefined;
-                        if (platformExtensions?.pi && Array.isArray(platformExtensions.pi)) {
-                            piExtensions = platformExtensions.pi as string[];
-                        }
-                    } catch {
-                        // Unparseable plugin.json — ignore, fall through to emitPiNativeHooks
-                    }
-                }
-
-                const declared = (piExtensions ?? []).filter((ext): ext is string => typeof ext === 'string');
-                // A declared path whose source file is gone is not provided. Missing sources
-                // used to keep the old package entry, so a dropped extension kept running.
-                const provided = declared.filter((ext) => {
-                    try {
-                        return lstatSync(join(pluginRoot, ext)).isFile();
-                    } catch {
-                        return false;
-                    }
-                });
-                const desiredBasenames = provided.map((ext) => basename(ext));
-
-                if (provided.length > 0) {
-                    // Install Pi extensions natively — no @vahor/pi-hooks dependency.
-                    // Declared extensions replace generated hook modules for this plugin.
-                    const piPluginsDir = join(outputRoot, '.pi', 'agent', 'plugins', plugin);
-                    if (!options.dryRun) {
-                        mkdirSync(piPluginsDir, { recursive: true });
-                        // Bundle each extension into a single self-contained file.
-                        // Pi loads extensions as single files; a raw copy drops sibling
-                        // modules referenced via relative imports (e.g. ../agent-hint)
-                        // and the import dangles at runtime. Bundling inlines relative
-                        // imports while keeping the Pi host SDK and node builtins external.
-                        // Output keeps the declared basename (naming: '[name].ts') so the
-                        // generated package.json ref stays valid and Bun loads it as ESM
-                        // (.ts is always ESM under Bun, regardless of package.json "type").
-                        for (const ext of provided) {
-                            const source = join(pluginRoot, ext);
-                            const result = await Bun.build({
-                                entrypoints: [source],
-                                target: 'bun',
-                                format: 'esm',
-                                outdir: piPluginsDir,
-                                naming: '[name].ts',
-                                external: ['@earendil-works/pi-coding-agent'],
+                        const st = lstatSync(abs);
+                        if (st.isSymbolicLink() || !st.isFile()) continue;
+                        const realFile = realpathSync(abs);
+                        if (isUnderRoot(realScope, realFile)) {
+                            extraLocalWritten.push({
+                                path: realFile,
+                                rootKind: 'scope',
+                                targets: [target],
+                                operation: 'write',
+                                entryKind: 'file',
                             });
-                            if (!result.success) {
-                                const logs = result.logs.map(String).join('\n');
-                                throw new Error(`Failed to bundle Pi extension ${ext}${logs ? `:\n${logs}` : ''}`);
+                        }
+                    } catch {
+                        // Ignore unreadable entries here; provenance verification enforces completeness.
+                    }
+                }
+            };
+
+            const unitRulesyncTargets = unitTargets.filter(
+                (t) => t !== 'claude' && t !== 'hermes' && t !== 'omp' && t !== 'grok',
+            );
+            if (unitTargets.includes('hermes') && !hasOpencodeInRun && !unitRulesyncTargets.includes('opencode')) {
+                unitRulesyncTargets.push('opencode');
+            }
+
+            // R4/R5 (task 0114): plugin-scoped --prune on flattened skills dests — runs BEFORE
+            // rulesync writes so it is true clean-before-write.
+            if (options.prune) {
+                const outputRootPre = options.outputRoot ?? (options.global ? resolveHomeDir() : process.cwd());
+                prunePluginDestSkills(outputDir, plugin, unitTargets, outputRootPre, options);
+            }
+
+            if (unitRulesyncTargets.length > 0) {
+                const usesProjectLayout = !options.global || options.outputRoot !== undefined;
+                if (!options.dryRun && usesProjectLayout) {
+                    const rulesyncRoot = options.outputRoot ?? process.cwd();
+                    for (const target of unitRulesyncTargets) {
+                        const reldir = TARGET_SKILLS_RELDIR[target];
+                        if (reldir) mkdirSync(join(rulesyncRoot, reldir), { recursive: true });
+                    }
+                }
+                if (options.verbose) echo(`Running rulesync for ${unitRulesyncTargets.join(', ')}...`);
+                if (rulesyncFeatures.length > 0) {
+                    for (const target of unitRulesyncTargets) {
+                        const targetFeatures =
+                            target === 'opencode' ? [...rulesyncFeatures, 'commands' as const] : rulesyncFeatures;
+                        const result = await runRulesyncImpl(
+                            [target],
+                            targetFeatures,
+                            targetInputRoots.get(target) ?? outputDir,
+                            {
+                                global: options.global,
+                                dryRun: options.dryRun,
+                                verbose: options.verbose,
+                                outputRoot: options.outputRoot,
+                            },
+                        );
+                        resultCounts.skillsCount += result.skillsCount;
+                        resultCounts.commandsCount += result.commandsCount;
+                        resultCounts.subagentsCount += result.subagentsCount;
+                        resultCounts.hooksCount += result.hooksCount;
+                        const expanded = expandInstallPaths(outputRoot, [
+                            ...result.skillsPaths,
+                            ...result.commandsPaths,
+                            ...result.subagentsPaths,
+                            ...result.hooksPaths,
+                            ...result.mcpPaths,
+                            ...result.rulesPaths,
+                        ]);
+                        addReceiptFiles(target, expanded);
+                        recordExtraLocal(target, expanded);
+                        if (options.verbose) {
+                            const reldir = options.global
+                                ? (TARGET_GLOBAL_SKILLS_RELDIR[target] ?? TARGET_SKILLS_RELDIR[target])
+                                : TARGET_SKILLS_RELDIR[target];
+                            if (reldir) {
+                                const skillsDir = options.global
+                                    ? join(resolveHomeDir(), reldir)
+                                    : join(process.cwd(), reldir);
+                                const total = options.dryRun ? result.skillsCount : countSkillsInDir(skillsDir);
+                                echo(`  ${target}: ${total} skill(s) at ${skillsDir}`);
                             }
                         }
-                        // Ownership is the previous package.json. Reconcile before rewriting it,
-                        // and only after every bundle succeeded, so a failed bundle keeps the old set.
-                        reconcileOwnedPiPackage(outputRoot, plugin, desiredBasenames, options);
-                        const pkgJson = {
-                            name: plugin,
-                            version: '0.1.0',
-                            private: true,
-                            pi: { extensions: desiredBasenames.map((name) => `./${name}`) },
-                        };
-                        writeFileSync(join(piPluginsDir, 'package.json'), `${JSON.stringify(pkgJson, null, 2)}\n`);
-                        addReceiptFiles(target, listRegularFilesUnder(piPluginsDir));
-                        // Register in Pi's settings.json packages
-                        const piSettingsPath = join(outputRoot, '.pi', 'agent', 'settings.json');
+                    }
+                }
+                if (mapResult.hooks && !hooksBlockedByCliVersion) {
+                    for (const target of unitRulesyncTargets) {
+                        if (!TARGET_TO_RULESYNC_HOOKS[target]) continue;
+                        writeHooksForTarget(rulesyncSourceRoot(targetInputRoots.get(target), outputDir), target);
+                        const hookResult = await runRulesyncImpl(
+                            [target],
+                            ['hooks'],
+                            targetInputRoots.get(target) ?? outputDir,
+                            {
+                                global: options.global,
+                                dryRun: options.dryRun,
+                                verbose: options.verbose,
+                                outputRoot: options.outputRoot,
+                                targetMap: TARGET_TO_RULESYNC_HOOKS,
+                            },
+                        );
+                        resultCounts.hooksCount += hookResult.hooksCount;
+                        const expandedHooks = expandInstallPaths(outputRoot, hookResult.hooksPaths);
+                        addReceiptFiles(target, expandedHooks);
+                        recordExtraLocal(target, expandedHooks);
+                    }
+                }
+                if (options.verbose) {
+                    echo(
+                        `  Skills written: ${resultCounts.skillsCount}, Commands: ${resultCounts.commandsCount}, Subagents: ${resultCounts.subagentsCount}, Hooks: ${resultCounts.hooksCount}`,
+                    );
+                }
+            }
+
+            for (const target of unitTargets) {
+                if (target === 'claude') {
+                    if (options.verbose) echo('Claude Code: registering marketplace and installing plugin...');
+                    if (!options.dryRun) {
+                        const reconciled = unitContext.reconciledNative?.get('claude');
+                        if (reconciled) {
+                            unitContext.tx?.recordNativeDispatch(reconciled);
+                            addReceiptFiles(target, absoluteFilesFromNativeDispatch(reconciled, scopeRoot, homeRoot));
+                            echo('claude: reconciled completed native dispatch from recovery journal.');
+                        } else {
+                            const cacheDir = join(resolveHomeDir(), '.claude', 'plugins', 'cache', marketplaceName);
+                            if (existsSync(cacheDir)) rmSync(cacheDir, { recursive: true, force: true });
+                            const preObserved = snapshotObservableNativeFiles(
+                                observeClaudeFiles(),
+                                scopeRoot,
+                                homeRoot,
+                            );
+                            const attemptedAt = new Date().toISOString();
+                            unitContext.tx?.recordNativeDispatch({
+                                target: 'claude',
+                                status: 'attempted',
+                                attemptedAt,
+                            });
+                            try {
+                                await runClaudeInstallImpl(registration, marketplaceName, plugin, options.global);
+                            } catch (err) {
+                                const postObserved = snapshotObservableNativeFiles(
+                                    observeClaudeFiles(),
+                                    scopeRoot,
+                                    homeRoot,
+                                );
+                                const changed = !nativeFileMapsEqual(
+                                    preObserved?.observableFiles,
+                                    postObserved?.observableFiles,
+                                );
+                                unitContext.tx?.recordNativeDispatch({
+                                    target: 'claude',
+                                    status: changed ? 'unknown' : 'failed',
+                                    attemptedAt,
+                                    completedAt: new Date().toISOString(),
+                                    error: err instanceof Error ? err.message : String(err),
+                                    ...(postObserved
+                                        ? {
+                                              observableRoot: postObserved.observableRoot,
+                                              observableFiles: postObserved.observableFiles,
+                                          }
+                                        : {}),
+                                });
+                                throw err;
+                            }
+                            const observedFiles = observeClaudeFiles();
+                            const postObserved = snapshotObservableNativeFiles(observedFiles, scopeRoot, homeRoot);
+                            if (postObserved) {
+                                addReceiptFiles(target, postObserved.absoluteFiles);
+                                unitContext.tx?.recordNativeDispatch({
+                                    target: 'claude',
+                                    status: 'completed',
+                                    attemptedAt,
+                                    completedAt: new Date().toISOString(),
+                                    observableRoot: postObserved.observableRoot,
+                                    observableFiles: postObserved.observableFiles,
+                                });
+                            } else {
+                                unitContext.tx?.recordNativeDispatch({
+                                    target: 'claude',
+                                    status: 'unknown',
+                                    attemptedAt,
+                                    completedAt: new Date().toISOString(),
+                                    error: 'Native claude installer exited 0 with no observable native receipt files',
+                                });
+                            }
+                        }
+                    }
+                }
+
+                if (target === 'hermes') {
+                    const srcTarget = 'opencode';
+                    const dest = join(outputRoot, '.hermes', 'skills');
+                    if (options.verbose) echo(`Copying to Hermes (via opencode rulesync): ${dest}...`);
+                    if (!options.dryRun) {
+                        const copied = copyDirectory(
+                            join(rulesyncSourceRoot(targetInputRoots.get(srcTarget), outputDir), 'skills'),
+                            dest,
+                        );
+                        const owned = copied.filter((file) => isPluginOwnedPath(file, plugin, dest));
+                        addReceiptFiles(target, owned);
+                        recordExtraLocal(target, owned);
+                    }
+                    if (!hooksBlockedByCliVersion) {
+                        const hookResult = emitHermesHooks(
+                            rulesyncSourceRoot(targetInputRoots.get(srcTarget), outputDir),
+                            outputRoot,
+                            { dryRun: options.dryRun, global: options.global },
+                            plugin,
+                        );
+                        hookEmitResults.push(hookResult);
+                        if (hookResult.path) {
+                            const expanded = expandInstallPaths(outputRoot, [hookResult.path]);
+                            addReceiptFiles(target, expanded);
+                            recordExtraLocal(target, expanded);
+                        }
+                        if (options.verbose) echo(`  ${hookResult.message}`);
+                    } else if (options.verbose) {
+                        echo('  Hermes hooks: skipped (CLI below plugin minCliVersion)');
+                    }
+                }
+
+                if (target === 'omp') {
+                    if (options.verbose) echo('OMP: registering marketplace and installing plugin...');
+                    if (!options.dryRun) {
+                        const reconciled = unitContext.reconciledNative?.get('omp');
+                        if (reconciled) {
+                            unitContext.tx?.recordNativeDispatch(reconciled);
+                            addReceiptFiles(target, absoluteFilesFromNativeDispatch(reconciled, scopeRoot, homeRoot));
+                            echo('omp: reconciled completed native dispatch from recovery journal.');
+                        } else {
+                            const preProbe = resolveOmpInstall(marketplaceName, plugin, options.global);
+                            const preObserved = preProbe.installPath
+                                ? snapshotObservableNativeFiles(
+                                      listRegularFilesUnder(preProbe.installPath),
+                                      scopeRoot,
+                                      homeRoot,
+                                  )
+                                : undefined;
+                            const attemptedAt = new Date().toISOString();
+                            unitContext.tx?.recordNativeDispatch({
+                                target: 'omp',
+                                status: 'attempted',
+                                attemptedAt,
+                            });
+                            try {
+                                await runOmpInstallImpl(registration, marketplaceName, plugin, options.global);
+                            } catch (err) {
+                                const postProbe = resolveOmpInstall(marketplaceName, plugin, options.global);
+                                const postObserved = postProbe.installPath
+                                    ? snapshotObservableNativeFiles(
+                                          listRegularFilesUnder(postProbe.installPath),
+                                          scopeRoot,
+                                          homeRoot,
+                                      )
+                                    : undefined;
+                                const changed = !nativeFileMapsEqual(
+                                    preObserved?.observableFiles,
+                                    postObserved?.observableFiles,
+                                );
+                                unitContext.tx?.recordNativeDispatch({
+                                    target: 'omp',
+                                    status: changed ? 'unknown' : 'failed',
+                                    attemptedAt,
+                                    completedAt: new Date().toISOString(),
+                                    error: err instanceof Error ? err.message : String(err),
+                                    ...(postObserved
+                                        ? {
+                                              observableRoot: postObserved.observableRoot,
+                                              observableFiles: postObserved.observableFiles,
+                                          }
+                                        : {}),
+                                });
+                                throw err;
+                            }
+                            const probe = resolveOmpInstall(marketplaceName, plugin, options.global);
+                            const installPath = probe.installPath;
+                            if (installPath) {
+                                const hookResult = postInstallOmp(pluginRoot, installPath, outputDir, plugin, {
+                                    ...options,
+                                    skipHooks: hooksBlockedByCliVersion,
+                                });
+                                const ompFiles = [...listRegularFilesUnder(installPath), ...hookResult.files];
+                                addReceiptFiles(target, ompFiles);
+                                const postObserved = snapshotObservableNativeFiles(ompFiles, scopeRoot, homeRoot);
+                                unitContext.tx?.recordNativeDispatch({
+                                    target: 'omp',
+                                    status: postObserved ? 'completed' : 'unknown',
+                                    attemptedAt,
+                                    completedAt: new Date().toISOString(),
+                                    ...(postObserved
+                                        ? {
+                                              observableRoot: postObserved.observableRoot,
+                                              observableFiles: postObserved.observableFiles,
+                                          }
+                                        : { error: 'OMP install path contained no observable regular files' }),
+                                });
+                                if (options.verbose) echo(`  ${hookResult.message}`);
+                            } else {
+                                unitContext.tx?.recordNativeDispatch({
+                                    target: 'omp',
+                                    status: 'unknown',
+                                    attemptedAt,
+                                    completedAt: new Date().toISOString(),
+                                    error: 'OMP native installer exited 0 with no resolvable install receipt',
+                                });
+                                echo(describeEmptyOmpResolution(marketplaceName, plugin, options.global, probe));
+                            }
+                        }
+                    }
+                }
+
+                if (target === 'grok') {
+                    if (options.verbose) echo('Grok: registering marketplace and installing plugin...');
+                    if (!options.dryRun) {
+                        const reconciled = unitContext.reconciledNative?.get('grok');
+                        if (reconciled) {
+                            unitContext.tx?.recordNativeDispatch(reconciled);
+                            addReceiptFiles(target, absoluteFilesFromNativeDispatch(reconciled, scopeRoot, homeRoot));
+                            echo('grok: reconciled completed native dispatch from recovery journal.');
+                        } else {
+                            const prePath = await resolveGrokInstallPath(plugin, executor);
+                            const preObserved = prePath
+                                ? snapshotObservableNativeFiles(listRegularFilesUnder(prePath), scopeRoot, homeRoot)
+                                : undefined;
+                            const attemptedAt = new Date().toISOString();
+                            unitContext.tx?.recordNativeDispatch({
+                                target: 'grok',
+                                status: 'attempted',
+                                attemptedAt,
+                            });
+                            try {
+                                await runGrokInstallImpl(registration, marketplaceName, plugin, pluginRoot);
+                            } catch (err) {
+                                const postPath = await resolveGrokInstallPath(plugin, executor);
+                                const postObserved = postPath
+                                    ? snapshotObservableNativeFiles(
+                                          listRegularFilesUnder(postPath),
+                                          scopeRoot,
+                                          homeRoot,
+                                      )
+                                    : undefined;
+                                const changed = !nativeFileMapsEqual(
+                                    preObserved?.observableFiles,
+                                    postObserved?.observableFiles,
+                                );
+                                unitContext.tx?.recordNativeDispatch({
+                                    target: 'grok',
+                                    status: changed ? 'unknown' : 'failed',
+                                    attemptedAt,
+                                    completedAt: new Date().toISOString(),
+                                    error: err instanceof Error ? err.message : String(err),
+                                    ...(postObserved
+                                        ? {
+                                              observableRoot: postObserved.observableRoot,
+                                              observableFiles: postObserved.observableFiles,
+                                          }
+                                        : {}),
+                                });
+                                throw err;
+                            }
+                            const grokInstallPath = await resolveGrokInstallPath(plugin, executor);
+                            if (grokInstallPath) {
+                                const grokFiles = listRegularFilesUnder(grokInstallPath);
+                                addReceiptFiles(target, grokFiles);
+                                const postObserved = snapshotObservableNativeFiles(grokFiles, scopeRoot, homeRoot);
+                                unitContext.tx?.recordNativeDispatch({
+                                    target: 'grok',
+                                    status: postObserved ? 'completed' : 'unknown',
+                                    attemptedAt,
+                                    completedAt: new Date().toISOString(),
+                                    ...(postObserved
+                                        ? {
+                                              observableRoot: postObserved.observableRoot,
+                                              observableFiles: postObserved.observableFiles,
+                                          }
+                                        : { error: 'Grok install path contained no observable regular files' }),
+                                });
+                            } else {
+                                unitContext.tx?.recordNativeDispatch({
+                                    target: 'grok',
+                                    status: 'unknown',
+                                    attemptedAt,
+                                    completedAt: new Date().toISOString(),
+                                    error: 'Grok native installer exited 0 but plugin list returned no install path',
+                                });
+                            }
+                            if (options.verbose) {
+                                if (grokInstallPath) {
+                                    echo(`  Grok install path: ${grokInstallPath}`);
+                                } else {
+                                    echo(
+                                        '  Grok install path not found via plugin list — install may still have succeeded',
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (target === 'pi') {
+                    const pluginManifestPath = join(pluginRoot, 'plugin.json');
+                    let piExtensions: string[] | undefined;
+                    if (existsSync(pluginManifestPath)) {
                         try {
-                            const existing = existsSync(piSettingsPath)
-                                ? (JSON.parse(readFileSync(piSettingsPath, 'utf-8')) as Record<string, unknown>)
-                                : {};
-                            const packages = (existing.packages as string[]) ?? [];
-                            const piAgentDir = join(outputRoot, '.pi', 'agent');
-                            const packageRef = relative(piAgentDir, piPluginsDir);
-                            if (!packages.includes(packageRef)) {
-                                packages.push(packageRef);
-                                existing.packages = packages;
-                                writeFileSync(piSettingsPath, `${JSON.stringify(existing, null, 2)}\n`);
+                            const manifest = JSON.parse(readFileSync(pluginManifestPath, 'utf-8')) as Record<
+                                string,
+                                unknown
+                            >;
+                            const platformExtensions = manifest.extensions as Record<string, unknown> | undefined;
+                            if (platformExtensions?.pi && Array.isArray(platformExtensions.pi)) {
+                                piExtensions = platformExtensions.pi as string[];
                             }
                         } catch {
-                            // settings.json read/write failure — non-fatal
+                            // Unparseable plugin.json — ignore, fall through to emitPiNativeHooks
                         }
-                        prunePiHookModules(piExtensionsDir(outputRoot, options.global), plugin);
-                        prunePiShimHooks(outputRoot, options.global, plugin);
-                        if (options.verbose) echo(`  Pi extensions: installed to ${piPluginsDir}`);
+                    }
+
+                    const declared = (piExtensions ?? []).filter((ext): ext is string => typeof ext === 'string');
+                    const provided = declared.filter((ext) => {
+                        try {
+                            return lstatSync(join(pluginRoot, ext)).isFile();
+                        } catch {
+                            return false;
+                        }
+                    });
+                    const desiredBasenames = provided.map((ext) => basename(ext));
+
+                    if (provided.length > 0) {
+                        const piPluginsDir = join(outputRoot, '.pi', 'agent', 'plugins', plugin);
+                        if (!options.dryRun) {
+                            mkdirSync(piPluginsDir, { recursive: true });
+                            for (const ext of provided) {
+                                const source = join(pluginRoot, ext);
+                                const result = await Bun.build({
+                                    entrypoints: [source],
+                                    target: 'bun',
+                                    format: 'esm',
+                                    outdir: piPluginsDir,
+                                    naming: '[name].ts',
+                                    external: ['@earendil-works/pi-coding-agent'],
+                                });
+                                if (!result.success) {
+                                    const logs = result.logs.map(String).join('\n');
+                                    throw new Error(`Failed to bundle Pi extension ${ext}${logs ? `:\n${logs}` : ''}`);
+                                }
+                            }
+                            reconcileOwnedPiPackage(outputRoot, plugin, desiredBasenames, options);
+                            const pkgJson = {
+                                name: plugin,
+                                version: '0.1.0',
+                                private: true,
+                                pi: { extensions: desiredBasenames.map((name) => `./${name}`) },
+                            };
+                            writeFileSync(join(piPluginsDir, 'package.json'), `${JSON.stringify(pkgJson, null, 2)}\n`);
+                            const bundledFiles = listRegularFilesUnder(piPluginsDir);
+                            addReceiptFiles(target, bundledFiles);
+                            recordExtraLocal(target, bundledFiles);
+                            const piSettingsPath = join(outputRoot, '.pi', 'agent', 'settings.json');
+                            try {
+                                const existing = existsSync(piSettingsPath)
+                                    ? (JSON.parse(readFileSync(piSettingsPath, 'utf-8')) as Record<string, unknown>)
+                                    : {};
+                                const packages = (existing.packages as string[]) ?? [];
+                                const piAgentDir = join(outputRoot, '.pi', 'agent');
+                                const packageRef = relative(piAgentDir, piPluginsDir);
+                                if (!packages.includes(packageRef)) {
+                                    packages.push(packageRef);
+                                    existing.packages = packages;
+                                    writeFileSync(piSettingsPath, `${JSON.stringify(existing, null, 2)}\n`);
+                                }
+                            } catch {
+                                // settings.json read/write failure — non-fatal
+                            }
+                            prunePiHookModules(piExtensionsDir(outputRoot, options.global), plugin);
+                            prunePiShimHooks(outputRoot, options.global, plugin);
+                            if (options.verbose) echo(`  Pi extensions: installed to ${piPluginsDir}`);
+                        } else {
+                            reconcileOwnedPiPackage(outputRoot, plugin, desiredBasenames, options);
+                        }
+                    } else if (!hooksBlockedByCliVersion) {
+                        reconcileOwnedPiPackage(outputRoot, plugin, [], options);
+                        const hookResult = emitPiNativeHooks(
+                            rulesyncSourceRoot(targetInputRoots.get('pi'), outputDir),
+                            outputRoot,
+                            { dryRun: options.dryRun, global: options.global },
+                            plugin,
+                        );
+                        hookEmitResults.push(hookResult);
+                        if (!options.dryRun && hookResult.files.length > 0) {
+                            addReceiptFiles(target, hookResult.files);
+                            recordExtraLocal(target, hookResult.files);
+                        }
+                        if (options.verbose) echo(`  ${hookResult.message}`);
                     } else {
-                        reconcileOwnedPiPackage(outputRoot, plugin, desiredBasenames, options);
+                        reconcileOwnedPiPackage(outputRoot, plugin, [], options);
+                        if (options.verbose) echo('  Pi hooks: skipped (CLI below plugin minCliVersion)');
                     }
-                } else if (!hooksBlockedByCliVersion) {
-                    // The plugin no longer ships extensions.pi. Drop the package entry we own
-                    // before installing native modules, or the old extension runs beside them.
-                    reconcileOwnedPiPackage(outputRoot, plugin, [], options);
-                    const hookResult = emitPiNativeHooks(
-                        rulesyncSourceRoot(targetInputRoots.get('pi'), outputDir),
-                        outputRoot,
-                        { dryRun: options.dryRun, global: options.global },
-                        plugin,
-                    );
-                    hookEmitResults.push(hookResult);
-                    if (!options.dryRun && hookResult.files.length > 0) addReceiptFiles(target, hookResult.files);
-                    if (options.verbose) echo(`  ${hookResult.message}`);
-                } else {
-                    reconcileOwnedPiPackage(outputRoot, plugin, [], options);
-                    if (options.verbose) echo('  Pi hooks: skipped (CLI below plugin minCliVersion)');
+
+                    const agentsDir = join(pluginRoot, 'agents');
+                    if (configuredFeatures.has('subagents') && existsSync(agentsDir) && !options.dryRun) {
+                        const piAgentsDir = join(outputRoot, '.pi', 'agent', 'agents');
+                        mkdirSync(piAgentsDir, { recursive: true });
+                        for (const entry of readdirSync(agentsDir)) {
+                            if (!entry.endsWith('.md')) continue;
+                            const agentName = entry.replace(/\.md$/, '');
+                            const expectedName = `${plugin}-${agentName}`;
+                            const source = readFileSync(join(agentsDir, entry), 'utf-8');
+                            const skillExists = (bare: string) => existsSync(join(pluginRoot, 'skills', bare));
+                            const adapted = adaptSubagentToPi(source, expectedName, plugin, skillExists);
+                            const agentOut = join(piAgentsDir, `${expectedName}.md`);
+                            writeFileSync(agentOut, adapted);
+                            addReceiptFiles(target, [agentOut]);
+                            recordExtraLocal(target, [agentOut]);
+                        }
+                        if (options.verbose) echo(`  Pi agents: dispatched to ${piAgentsDir}`);
+                    }
                 }
 
-                // Pi native agent dispatch: adapt each subagent to Pi format → ~/.pi/agent/agents/
-                const agentsDir = join(pluginRoot, 'agents');
-                if (configuredFeatures.has('subagents') && existsSync(agentsDir) && !options.dryRun) {
-                    const piAgentsDir = join(outputRoot, '.pi', 'agent', 'agents');
-                    mkdirSync(piAgentsDir, { recursive: true });
-                    for (const entry of readdirSync(agentsDir)) {
-                        if (!entry.endsWith('.md')) continue;
-                        const agentName = entry.replace(/\.md$/, '');
-                        const expectedName = `${plugin}-${agentName}`;
-                        const source = readFileSync(join(agentsDir, entry), 'utf-8');
-                        const skillExists = (bare: string) => existsSync(join(pluginRoot, 'skills', bare));
-                        const adapted = adaptSubagentToPi(source, expectedName, plugin, skillExists);
-                        writeFileSync(join(piAgentsDir, `${expectedName}.md`), adapted);
-                        addReceiptFiles(target, [join(piAgentsDir, `${expectedName}.md`)]);
-                    }
-                    if (options.verbose) echo(`  Pi agents: dispatched to ${piAgentsDir}`);
-                }
-            }
-
-            // Codex native agent dispatch: adapt each subagent to Codex TOML -> ~/.codex/agents/
-            // Mirrors the Pi dual-emit (task 0111). Discovery of the ~/.codex/agents dir
-            // convention is verified on codex-cli 0.147.0 (task 0112 - scratch-home probe).
-            if (target === 'codex') {
-                const agentsDir = join(pluginRoot, 'agents');
-                if (configuredFeatures.has('subagents') && existsSync(agentsDir) && !options.dryRun) {
-                    const codexAgentsDir = join(outputRoot, '.codex', 'agents');
-                    mkdirSync(codexAgentsDir, { recursive: true });
-                    for (const entry of readdirSync(agentsDir)) {
-                        if (!entry.endsWith('.md')) continue;
-                        const agentName = entry.replace(/\.md$/, '');
-                        const expectedName = `${plugin}-${agentName}`;
-                        const source = readFileSync(join(agentsDir, entry), 'utf-8');
-                        const adapted = adaptSubagentToCodex(source, expectedName, plugin);
-                        writeFileSync(join(codexAgentsDir, `${expectedName}.toml`), adapted);
-                        addReceiptFiles(target, [join(codexAgentsDir, `${expectedName}.toml`)]);
-                    }
-                    if (options.verbose) echo(`  Codex agents: dispatched to ${codexAgentsDir}`);
-                }
-            }
-        }
-
-        // Step 5: Magents (main-agent configs).
-        // Plugin-shipped magents are staged by mapPluginToRulesync from `<pluginRoot>/magents`
-        // (ADR-041 — the plugin tree is the only discovery root).
-        // Magents optional: plugins without magents/ (and no --magent) no-op cleanly.
-        // Skipped native targets (missing host CLI) get no magent or rules writes.
-        const magentFiles = emitMagents(plugin, installedTargets, outputDir, outputRoot, options);
-        for (const [target, files] of magentFiles) {
-            addReceiptFiles(target, files);
-        }
-        // Plugin-level rules optional: plugins without rules/ no-op cleanly.
-        const ruleFilesWritten = emitPluginRules(pluginRoot, installedTargets, outputRoot, options);
-        for (const [target, files] of ruleFilesWritten) {
-            addReceiptFiles(target, files);
-        }
-        // Plugin-level scripts → shared agents scripts root for rulesync + hermes only.
-        // Native class (claude/omp/grok) already receives scripts/ via host plugin install (R3-B / R6);
-        // do not invent ~/.agents/scripts as a required second tree for native-only installs (AC5).
-        const needsSharedScriptsRoot = installedTargets.some((t) => t !== 'claude' && t !== 'omp' && t !== 'grok');
-        if (needsSharedScriptsRoot) {
-            const scriptCount = stagePluginScripts(outputDir, plugin, outputRoot, options, mapResult.scripts, {
-                resolution,
-                resolvedRef,
-                installedAt,
-            });
-            if (scriptCount > 0 && !options.dryRun) {
-                const scriptDest = join(outputRoot, '.agents', 'scripts', plugin);
-                const scriptFiles = listRegularFilesUnder(scriptDest);
-                for (const target of installedTargets) {
-                    if (target !== 'claude' && target !== 'omp' && target !== 'grok') {
-                        addReceiptFiles(target, scriptFiles);
+                if (target === 'codex') {
+                    const agentsDir = join(pluginRoot, 'agents');
+                    if (configuredFeatures.has('subagents') && existsSync(agentsDir) && !options.dryRun) {
+                        const codexAgentsDir = join(outputRoot, '.codex', 'agents');
+                        mkdirSync(codexAgentsDir, { recursive: true });
+                        for (const entry of readdirSync(agentsDir)) {
+                            if (!entry.endsWith('.md')) continue;
+                            const agentName = entry.replace(/\.md$/, '');
+                            const expectedName = `${plugin}-${agentName}`;
+                            const source = readFileSync(join(agentsDir, entry), 'utf-8');
+                            const adapted = adaptSubagentToCodex(source, expectedName, plugin);
+                            const agentOut = join(codexAgentsDir, `${expectedName}.toml`);
+                            writeFileSync(agentOut, adapted);
+                            addReceiptFiles(target, [agentOut]);
+                            recordExtraLocal(target, [agentOut]);
+                        }
+                        if (options.verbose) echo(`  Codex agents: dispatched to ${codexAgentsDir}`);
                     }
                 }
             }
-        } else if (options.verbose && mapResult.scripts > 0) {
-            echo('  Plugin scripts: native targets include scripts/ via host plugin install (no shared-root stage)');
-        }
 
-        // No silent drop (design §6 exit #2): surface hook emission results for uncovered targets
-        // in non-verbose mode. Verbose mode already echoes each result at the dispatch site
-        // (the `if (options.verbose) echo(...)` blocks above for hermes/omp/pi), so we skip the
-        // unconditional re-echo here when --verbose is on — otherwise pi/omp/hermes each appear
-        // twice in the output.
-        if (!options.verbose) {
-            for (const result of hookEmitResults) {
-                echo(result.message);
+            // Step 5: Magents, plugin rules, and shared scripts for this commit unit.
+            const magentFiles = emitMagents(plugin, unitTargets, outputDir, outputRoot, options);
+            for (const [target, files] of magentFiles) {
+                addReceiptFiles(target, files);
+                recordExtraLocal(target, files);
             }
-        }
+            const ruleFilesWritten = emitPluginRules(pluginRoot, unitTargets, outputRoot, options);
+            for (const [target, files] of ruleFilesWritten) {
+                addReceiptFiles(target, files);
+                recordExtraLocal(target, files);
+            }
+            if (unitContext.ownsSharedScripts) {
+                const scriptCount = stagePluginScripts(outputDir, plugin, outputRoot, options, mapResult.scripts, {
+                    resolution,
+                    resolvedRef,
+                    installedAt,
+                });
+                if (scriptCount > 0 && !options.dryRun) {
+                    const scriptDest = join(outputRoot, '.agents', 'scripts', plugin);
+                    const scriptFiles = listRegularFilesUnder(scriptDest);
+                    for (const target of unitTargets) {
+                        if (!NATIVE_HOST_TARGETS.has(target)) {
+                            addReceiptFiles(target, scriptFiles);
+                            recordExtraLocal(target, scriptFiles);
+                        }
+                    }
+                }
+            }
+            return extraLocalWritten;
+        };
+
+        const needsSharedScriptsRoot = installedTargets.some((t) => !NATIVE_HOST_TARGETS.has(t));
 
         if (options.dryRun) {
-            // F2 (task 0127 R2): dry-run suppresses target writes. The isolated staging tree is an
-            // internal intermediate that is always cleaned up — it is never left refreshed on disk.
+            await runUnitTargets(installedTargets, { ownsSharedScripts: needsSharedScriptsRoot });
+            if (!needsSharedScriptsRoot && options.verbose && mapResult.scripts > 0) {
+                echo(
+                    '  Plugin scripts: native targets include scripts/ via host plugin install (no shared-root stage)',
+                );
+            }
+            if (!options.verbose) {
+                for (const result of hookEmitResults) {
+                    echo(result.message);
+                }
+            }
+            // F2 (task 0127 R2): dry-run suppresses target writes, guards, and journals.
             echo('[DRY-RUN] No files were written to install targets.');
         } else {
-            writeInstallProvenance({
-                plugin,
-                targets: installedTargets,
-                outputRoot,
-                pluginRoot,
-                resolution,
-                resolvedRef,
-                receipts,
-                addReceiptFiles,
-                mappedSkillNames,
-                useGlobalSkillsLayout: options.global && options.outputRoot === undefined,
-                writer: dependencies.writeInstallManifest ?? writeInstallManifest,
-                nowIso: installedAt,
-            });
+            if (installedTargets.length > 0) {
+                const upstreamFiles = listRegularFilesUnder(pluginRoot);
+                if (upstreamFiles.length === 0) {
+                    throw new Error(`Install provenance inventory is empty for upstream plugin root: ${pluginRoot}`);
+                }
+                const upstream = snapshotFiles(pluginRoot, upstreamFiles);
+                const sourceIdentity: TransactionSourceIdentity = {
+                    plugin,
+                    channel: resolution.channel,
+                    upstreamVersion: resolution.upstreamVersion,
+                    upstreamCanonicalHash: upstream.canonicalHash,
+                    ...(resolution.marketplaceLocator !== undefined
+                        ? { marketplaceLocator: resolution.marketplaceLocator }
+                        : {}),
+                    ...(resolvedRef !== undefined ? { resolvedRef } : {}),
+                };
+                const mutationPlan = planInstallMutations({
+                    plugin,
+                    pluginRoot,
+                    outputDir,
+                    targets: installedTargets,
+                    targetInputRoots,
+                    scopeRoot,
+                    homeRoot,
+                    options,
+                    configuredFeatures,
+                    mapResult,
+                    hooksBlockedByCliVersion,
+                    mappedSkillNames,
+                });
+
+                await withInstallMutationGuards(scopeRoot, homeRoot, mutationPlan.hasAnyHomePaths, async () => {
+                    const recovery = recoverPendingTransactions({
+                        scopeRoot,
+                        homeRoot,
+                        plugin,
+                        targets: installedTargets,
+                        plannedPaths: mutationPlan.allPlannedPaths,
+                        source: sourceIdentity,
+                    });
+                    const committedTargets: Target[] = [];
+                    const remainingTargetsByJournal = new Map<string, Set<string>>();
+                    for (const [journalPath, targetsForJournal] of recovery.supersededJournalTargets) {
+                        remainingTargetsByJournal.set(journalPath, new Set(targetsForJournal));
+                    }
+
+                    for (const unit of mutationPlan.commitUnits) {
+                        const tx = new FilesystemTransaction({
+                            transactionsDir: installTransactionsDir(scopeRoot),
+                            source: sourceIdentity,
+                            targets: unit.targets,
+                            scopeRoot,
+                            homeRoot,
+                        });
+                        let backupsSnapshotted = false;
+                        try {
+                            for (const plannedEntry of unit.plannedPaths) {
+                                tx.planPath(plannedEntry);
+                            }
+                            tx.prepare();
+                            tx.snapshotBackups();
+                            backupsSnapshotted = true;
+
+                            const extraWritten = await runUnitTargets(unit.targets, {
+                                ownsSharedScripts: unit.ownsSharedScripts,
+                                tx,
+                                reconciledNative: recovery.reconciledNativeDispatches,
+                            });
+                            tx.markApplied(extraWritten);
+                            writeInstallProvenance({
+                                plugin,
+                                targets: unit.targets,
+                                outputRoot,
+                                pluginRoot,
+                                resolution,
+                                resolvedRef,
+                                receipts,
+                                addReceiptFiles,
+                                mappedSkillNames,
+                                useGlobalSkillsLayout: options.global && options.outputRoot === undefined,
+                                writer: dependencies.writeInstallManifest ?? writeInstallManifest,
+                                nowIso: installedAt,
+                                upstream,
+                                onReceiptWritten: (manifestPath) => tx.recordReceiptWritten(manifestPath),
+                            });
+                            const unitTargetSet = new Set<string>(unit.targets);
+                            const unitSuperseded: string[] = [];
+                            for (const [journalPath, pendingTargets] of remainingTargetsByJournal) {
+                                const remainingAfterUnit = [...pendingTargets].filter((t) => !unitTargetSet.has(t));
+                                if (remainingAfterUnit.length === 0) {
+                                    unitSuperseded.push(journalPath);
+                                }
+                            }
+                            tx.markCommitted(unitSuperseded);
+                            for (const journalPath of unitSuperseded) {
+                                remainingTargetsByJournal.delete(journalPath);
+                            }
+                            for (const pendingTargets of remainingTargetsByJournal.values()) {
+                                for (const target of unit.targets) pendingTargets.delete(target);
+                            }
+                            committedTargets.push(...unit.targets);
+                        } catch (err) {
+                            const causeMessage = err instanceof Error ? err.message : String(err);
+                            const rollback = backupsSnapshotted
+                                ? tx.rollbackDurable(causeMessage)
+                                : (() => {
+                                      tx.abortPrepared();
+                                      return { restoredPaths: [], failedPaths: [], nativeDispatches: [] };
+                                  })();
+                            const { diagnosticLines, combinedErrorMessage } = formatInstallFailureDetails({
+                                causeMessage,
+                                failedUnitTargets: unit.targets,
+                                committedTargets,
+                                rollback,
+                            });
+                            for (const line of diagnosticLines) echoError(line);
+                            throw new Error(combinedErrorMessage);
+                        }
+                    }
+                });
+
+                if (!needsSharedScriptsRoot && options.verbose && mapResult.scripts > 0) {
+                    echo(
+                        '  Plugin scripts: native targets include scripts/ via host plugin install (no shared-root stage)',
+                    );
+                }
+            }
+
+            if (!options.verbose) {
+                for (const result of hookEmitResults) {
+                    echo(result.message);
+                }
+            }
             const suffix = skippedTargets.size > 0 ? ` (skipped: ${[...skippedTargets].join(', ')})` : '';
             // grok-bot is partitioned out of installedTargets, but a throw above means
             // reaching this line installed it. Count it in the summary.
@@ -3349,12 +3685,17 @@ function writeInstallProvenance(args: {
     useGlobalSkillsLayout: boolean;
     writer: typeof writeInstallManifest;
     nowIso: string;
+    upstream?: InstallSnapshot;
+    onReceiptWritten?: (manifestPath: string) => void;
 }): void {
-    const upstreamFiles = listRegularFilesUnder(args.pluginRoot);
-    if (upstreamFiles.length === 0) {
-        throw new Error(`Install provenance inventory is empty for upstream plugin root: ${args.pluginRoot}`);
+    let upstream = args.upstream;
+    if (!upstream) {
+        const upstreamFiles = listRegularFilesUnder(args.pluginRoot);
+        if (upstreamFiles.length === 0) {
+            throw new Error(`Install provenance inventory is empty for upstream plugin root: ${args.pluginRoot}`);
+        }
+        upstream = snapshotFiles(args.pluginRoot, upstreamFiles);
     }
-    const upstream = snapshotFiles(args.pluginRoot, upstreamFiles);
     for (const target of args.targets) {
         args.addReceiptFiles(
             target,
@@ -3421,7 +3762,10 @@ function writeInstallProvenance(args: {
             upstream,
             ...(installedRoot !== undefined ? { installedRoot } : {}),
         };
-        args.writer(args.outputRoot, target, args.plugin, manifest);
+        const writtenPath = args.writer(args.outputRoot, target, args.plugin, manifest);
+        if (typeof writtenPath === 'string' && existsSync(writtenPath)) {
+            args.onReceiptWritten?.(writtenPath);
+        }
     }
 }
 

@@ -2,11 +2,11 @@
 schema_version: 1
 id: "G5"
 name: "Skill lifecycle integrity and evidence-based compatibility"
-status: backlog
+status: active
 priority: P2
 tags: []
 created_at: "2026-12-17T23:33:26.297Z"
-updated_at: "2026-12-17T23:33:48.002Z"
+updated_at: "2026-12-18T00:51:46.382Z"
 ---
 
 # G5: Skill lifecycle integrity and evidence-based compatibility
@@ -94,7 +94,7 @@ Feature: Skill lifecycle integrity and evidence-based compatibility
 | 0176 | Stage evolve proposal verification and reject concurrent source drift | todo |
 | 0175 | Protect local plugin edits and preserve install choices during update | todo |
 | 0177 | Prevent deterministic regressions in mixed prune evaluation | todo |
-| 0174 | Make plugin emission and provenance recoverable per target | todo |
+| 0174 | Make plugin emission and provenance recoverable per target | wip |
 | 0180 | Assess optional Spur experiment receipt for safe Superskill promotion | todo |
 | 0179 | Qualify replay evidence and add representative first-party skill cases | todo |
 <!-- END AUTO-GENERATED -->
@@ -102,3 +102,6 @@ Feature: Skill lifecycle integrity and evidence-based compatibility
 ## Notes
 
 ## History
+
+- 2026-12-18T00:51:46.382Z backlog → active (system)
+

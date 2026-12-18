@@ -16,14 +16,20 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { BlobSkill } from '../../src/skills-ecosystem/fetch';
 import {
+    assertSafeRootedPath,
     cleanAndCreateDir,
     copyDir,
     createSymlink,
     FilesystemTransaction,
     getCanonicalSkillsDir,
     installSkillCanonical,
+    installTransactionsDir,
     isPathSafe,
+    listTransactionJournals,
     pathsOverlap,
+    readTransactionJournal,
+    recoverPendingTransactions,
+    transactionJournalPath,
     writeBlobSkill,
 } from '../../src/skills-ecosystem/installer';
 import { sanitizeName } from '../../src/skills-ecosystem/sanitize';
@@ -285,6 +291,232 @@ describe('task 0146 regression coverage', () => {
             expect(readdirSync(testDir).filter((name) => name.includes('.superskill-backup-'))).toEqual([]);
         } finally {
             rmSync(testDir, { recursive: true, force: true });
+        }
+    });
+
+    it('durable journal writes prepared -> applied -> committed and cleans up backups only after commit', () => {
+        const scopeRoot = mkdtempSync(join(tmpdir(), 'durable-tx-commit-'));
+        const homeRoot = mkdtempSync(join(tmpdir(), 'durable-tx-home-'));
+        try {
+            const ruleFile = join(scopeRoot, '.agents', 'rules', 'a.md');
+            mkdirSync(join(ruleFile, '..'), { recursive: true });
+            writeFileSync(ruleFile, 'prior-rule');
+            const homeRule = join(homeRoot, '.claude', 'rules', 'h.md');
+            mkdirSync(join(homeRule, '..'), { recursive: true });
+            writeFileSync(homeRule, 'prior-home');
+
+            const tx = new FilesystemTransaction({
+                transactionsDir: installTransactionsDir(scopeRoot),
+                runId: 'run-commit-1',
+                source: { plugin: 'demo', channel: 'marketplace', upstreamVersion: '1.0.0' },
+                targets: ['antigravity-cli', 'claude'],
+                scopeRoot,
+                homeRoot,
+            });
+            tx.planPath({ path: ruleFile, rootKind: 'scope', targets: ['antigravity-cli'], operation: 'write' });
+            tx.planPath({ path: homeRule, rootKind: 'home', targets: ['claude'], operation: 'write' });
+            tx.prepare();
+
+            const jPath = transactionJournalPath(scopeRoot, 'run-commit-1');
+            expect(existsSync(jPath)).toBe(true);
+            expect(readTransactionJournal(jPath).phase).toBe('prepared');
+
+            tx.snapshotBackups();
+            const prepared = readTransactionJournal(jPath);
+            expect(prepared.plannedPaths.every((p) => p.backupPath !== null && existsSync(p.backupPath))).toBe(true);
+
+            writeFileSync(ruleFile, 'new-rule');
+            writeFileSync(homeRule, 'new-home');
+            tx.markApplied();
+            expect(readTransactionJournal(jPath).phase).toBe('applied');
+
+            tx.markCommitted();
+            expect(existsSync(jPath)).toBe(false);
+            expect(listTransactionJournals(scopeRoot)).toEqual([]);
+            expect(prepared.plannedPaths.every((p) => p.backupPath !== null && !existsSync(p.backupPath))).toBe(true);
+        } finally {
+            rmSync(scopeRoot, { recursive: true, force: true });
+            rmSync(homeRoot, { recursive: true, force: true });
+        }
+    });
+
+    it('rejects preimage drift before mutation, symlink escapes, and special files (FIFO)', () => {
+        const scopeRoot = mkdtempSync(join(tmpdir(), 'durable-tx-guards-'));
+        const outside = mkdtempSync(join(tmpdir(), 'durable-tx-outside-'));
+        try {
+            const targetFile = join(scopeRoot, '.agents', 'rules', 'drift.md');
+            mkdirSync(join(targetFile, '..'), { recursive: true });
+            writeFileSync(targetFile, 'v1');
+            const otherFile = join(scopeRoot, '.agents', 'rules', 'first.md');
+            writeFileSync(otherFile, 'first-v1');
+
+            // Mutate file between plan and snapshotBackups -> must refuse before mutation
+            // and leave zero partial backups or blocking prepared journals behind.
+            const tx = new FilesystemTransaction({
+                transactionsDir: installTransactionsDir(scopeRoot),
+                runId: 'drift-abort-run',
+                source: { plugin: 'demo', channel: 'marketplace', upstreamVersion: '1.0.0' },
+                targets: ['antigravity-cli'],
+                scopeRoot,
+            });
+            tx.planPath({ path: otherFile, rootKind: 'scope', targets: ['antigravity-cli'], operation: 'write' });
+            tx.planPath({ path: targetFile, rootKind: 'scope', targets: ['antigravity-cli'], operation: 'write' });
+            tx.prepare();
+
+            writeFileSync(targetFile, 'external-drift');
+            expect(() => tx.snapshotBackups()).toThrow(/Preimage changed before mutation/i);
+            expect(listTransactionJournals(scopeRoot)).toEqual([]);
+            expect(existsSync(join(installTransactionsDir(scopeRoot), 'drift-abort-run.backups'))).toBe(false);
+            expect(
+                recoverPendingTransactions({
+                    scopeRoot,
+                    plugin: 'demo',
+                    targets: ['antigravity-cli'],
+                    source: { plugin: 'demo', channel: 'marketplace', upstreamVersion: '1.0.0' },
+                }).recoveredJournals,
+            ).toEqual([]);
+
+            // Symlink escape refusal.
+            const outsideFile = join(outside, 'secret.txt');
+            writeFileSync(outsideFile, 'secret');
+            const linked = join(scopeRoot, '.agents', 'rules', 'link.md');
+            symlinkSync(outsideFile, linked);
+            expect(() => assertSafeRootedPath(scopeRoot, linked, 'scope')).toThrow(/symlink escape/i);
+            expect(() => assertSafeRootedPath(scopeRoot, outsideFile, 'scope')).toThrow(/outside scope root/i);
+
+            // Special file (FIFO) refusal when mkfifo is available on POSIX.
+            const fifoPath = join(scopeRoot, '.agents', 'rules', 'pipe.fifo');
+            const mkfifo = Bun.spawnSync(['mkfifo', fifoPath]);
+            if (mkfifo.exitCode === 0) {
+                expect(() => assertSafeRootedPath(scopeRoot, fifoPath, 'scope')).toThrow(/special file/i);
+            }
+        } finally {
+            rmSync(scopeRoot, { recursive: true, force: true });
+            rmSync(outside, { recursive: true, force: true });
+        }
+    });
+
+    it('cleans up leftover committed journals and fails loudly on corrupt journals during recovery', () => {
+        const scopeRoot = mkdtempSync(join(tmpdir(), 'durable-tx-recover-'));
+        try {
+            const ruleFile = join(scopeRoot, '.agents', 'rules', 'a.md');
+            mkdirSync(join(ruleFile, '..'), { recursive: true });
+            writeFileSync(ruleFile, 'v1');
+
+            // Create a committed journal manually (simulating crash right after commit, before cleanup).
+            const txDir = installTransactionsDir(scopeRoot);
+            mkdirSync(txDir, { recursive: true });
+            const staleBackup = join(txDir, 'committed-run.backups', '0000-a.md');
+            mkdirSync(join(staleBackup, '..'), { recursive: true });
+            writeFileSync(staleBackup, 'v0');
+            const committedPath = transactionJournalPath(scopeRoot, 'committed-run');
+            writeFileSync(
+                committedPath,
+                JSON.stringify({
+                    schemaVersion: 1,
+                    runId: 'committed-run',
+                    source: { plugin: 'demo', channel: 'marketplace', upstreamVersion: '1.0.0' },
+                    targets: ['antigravity-cli'],
+                    roots: { scopeRoot },
+                    plannedPaths: [
+                        {
+                            path: ruleFile,
+                            rootKind: 'scope',
+                            relativePath: '.agents/rules/a.md',
+                            targets: ['antigravity-cli'],
+                            operation: 'write',
+                            entryKind: 'file',
+                            priorExists: true,
+                            priorKind: 'file',
+                            priorHash: '0'.repeat(64),
+                            intendedHash: '1'.repeat(64),
+                            backupPath: staleBackup,
+                        },
+                    ],
+                    nativeDispatches: [],
+                    phase: 'committed',
+                    createdAt: '2026-01-01T00:00:00.000Z',
+                    updatedAt: '2026-01-01T00:00:00.000Z',
+                }),
+            );
+
+            const result = recoverPendingTransactions({
+                scopeRoot,
+                plugin: 'demo',
+                targets: ['antigravity-cli'],
+                source: { plugin: 'demo', channel: 'marketplace', upstreamVersion: '1.0.0' },
+            });
+            expect(result.recoveredJournals).toEqual([committedPath]);
+            expect(existsSync(committedPath)).toBe(false);
+            expect(existsSync(staleBackup)).toBe(false);
+
+            // Corrupt journal must fail loudly rather than be silently discarded.
+            const corruptPath = transactionJournalPath(scopeRoot, 'corrupt-run');
+            mkdirSync(txDir, { recursive: true });
+            writeFileSync(corruptPath, '{not-valid-json');
+            expect(() =>
+                recoverPendingTransactions({
+                    scopeRoot,
+                    plugin: 'demo',
+                    targets: ['antigravity-cli'],
+                    source: { plugin: 'demo', channel: 'marketplace', upstreamVersion: '1.0.0' },
+                }),
+            ).toThrow(/unreadable or corrupt/i);
+        } finally {
+            rmSync(scopeRoot, { recursive: true, force: true });
+        }
+    });
+
+    it('canonicalizes non-existent scopeRoot under a symlinked parent so markApplied and recordReceiptWritten match plannedIndex', () => {
+        const realParent = mkdtempSync(join(tmpdir(), 'durable-tx-real-parent-'));
+        const linkedParent = `${realParent}-link`;
+        symlinkSync(realParent, linkedParent);
+        try {
+            const scopeRoot = join(linkedParent, 'brand-new-scope');
+            expect(existsSync(scopeRoot)).toBe(false);
+
+            const rulePath = join(scopeRoot, '.agents', 'rules', 'r.md');
+            const receiptPath = join(
+                scopeRoot,
+                '.superskill',
+                'manifests',
+                'codex',
+                'demo',
+                '.superskill-manifest.json',
+            );
+            const tx = new FilesystemTransaction({
+                transactionsDir: installTransactionsDir(scopeRoot),
+                runId: 'symlink-parent-run',
+                source: { plugin: 'demo', channel: 'marketplace', upstreamVersion: '1.0.0' },
+                targets: ['codex'],
+                scopeRoot,
+            });
+            tx.planPath({ path: rulePath, rootKind: 'scope', targets: ['codex'], operation: 'write' });
+            tx.planPath({ path: receiptPath, rootKind: 'scope', targets: ['codex'], operation: 'receipt' });
+            tx.prepare();
+            tx.snapshotBackups();
+
+            mkdirSync(join(rulePath, '..'), { recursive: true });
+            writeFileSync(rulePath, '# rule\n');
+            // Pass the symlinked-parent spelling in extraWrittenPaths: must NOT duplicate plannedPaths.
+            tx.markApplied([{ path: rulePath, rootKind: 'scope', targets: ['codex'], operation: 'write' }]);
+            expect(tx.journal?.plannedPaths).toHaveLength(2);
+
+            mkdirSync(join(receiptPath, '..'), { recursive: true });
+            writeFileSync(receiptPath, '{"schemaVersion":1}\n');
+            tx.recordReceiptWritten(receiptPath);
+
+            const receiptEntry = tx.journal?.plannedPaths.find((p) => p.operation === 'receipt');
+            expect(receiptEntry?.intendedHash).toMatch(/^[0-9a-f]{64}$/);
+
+            const rollback = tx.rollbackDurable('simulated second-receipt error');
+            expect(rollback.failedPaths).toEqual([]);
+            expect(existsSync(rulePath)).toBe(false);
+            expect(existsSync(receiptPath)).toBe(false);
+            expect(listTransactionJournals(scopeRoot)).toEqual([]);
+        } finally {
+            rmSync(linkedParent, { force: true });
+            rmSync(realParent, { recursive: true, force: true });
         }
     });
 });

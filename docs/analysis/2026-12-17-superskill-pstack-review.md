@@ -1,6 +1,8 @@
 # Superskill and pstack architecture review
 
-Reviewed Superskill `67cb2e9`, the vendored pstack `0.15.51`, the installed Spur CLI `0.4.69`, and the sibling Spur checkout `d609b9bab9`. This is a decision document. The proposed changes are candidates for follow-up work.
+Confidence: HIGH — versions, commit hashes, and probe outcomes were verified against the local manifests and isolated runs cited inline.
+
+Reviewed Superskill `67cb2e9`, the vendored pstack `0.15.51` (`vendors/plugins/pstack/.claude-plugin/plugin.json:1`), the installed Spur CLI `@gobing-ai/spur@0.4.69`, and the sibling Spur checkout `d609b9bab9`. This is a decision document. The proposed changes are candidates for follow-up work.
 
 ## Recommendation
 
@@ -74,7 +76,7 @@ Sources for these decisions. [Mode and model defaults](../../vendors/plugins/pst
 
 ## Verification
 
-`bun run spur-check` passed on Bun 1.4.3. It ran Biome, workspace typechecks, 45 pre-check rules, 2,862 tests, and four post-check rules. Reported line coverage was 98.80% and function coverage was 99.61%. In an isolated copy of HEAD with existing dependencies, `bun run build` passed, the compiled binary reported `0.4.3`, and `unzip -tq` passed for the generated Codex archive. The five isolated probes above exercised the update, install, proposal gate, and pstack mapping paths. The two Claude install probes stubbed native dispatch. The proposal probes used temporary skill files and an in-memory database with scripted backends.
+`bun run spur-check` passed on Bun `1.4.3` (`package.json:5`). It ran Biome, workspace typechecks, 45 pre-check rules, 2,862 tests, and four post-check rules. Reported line coverage was 98.80% and function coverage was 99.61%. In an isolated copy of HEAD with existing dependencies, `bun run build` passed, the compiled binary reported `0.4.3` (`apps/cli/package.json:3`), and `unzip -tq` passed for the generated Codex archive. The five isolated probes above exercised the update, install, proposal gate, and pstack mapping paths. The two Claude install probes stubbed native dispatch. The proposal probes used temporary skill files and an in-memory database with scripted backends.
 
 Reproduction starting points for future regression tests:
 

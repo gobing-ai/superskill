@@ -365,7 +365,8 @@ describe('executeInstall pi package reconciliation', () => {
             rmSync(home, { recursive: true, force: true });
             rmSync(pluginRoot, { recursive: true, force: true });
         }
-    });
+        // WHY: Bun.build bundling an extension takes ~2.4-5.1s and exceeds light-gate's 5s default under load.
+    }, 20_000);
 
     it('still removes an owned Pi package when hook emission is blocked by minCliVersion', async () => {
         const home = mkdtempSync(join(tmpdir(), 'hook-run-plugin-pi-block-'));

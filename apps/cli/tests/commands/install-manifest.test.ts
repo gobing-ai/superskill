@@ -998,3 +998,775 @@ describe('countSkillsInDir', () => {
         }
     });
 });
+
+describe('executeInstall recoverable commit and provenance (0174)', () => {
+    it('rolls back emitted rule bytes and preserves prior manifest on late receipt failure', async () => {
+        const workspace = createTempWorkspace();
+        const pluginRoot = createPlugin(workspace, 'demo', '1.0.0');
+        mkdirSync(join(pluginRoot, 'rules'), { recursive: true });
+        writeFileSync(join(pluginRoot, 'rules', 'review-rule.md'), '# upstream v1 rule\n');
+        const marketplacePath = writeMarketplace(workspace, 'demo', '1.0.0');
+        spyOn(process.stdout, 'write').mockImplementation(() => true);
+        spyOn(process.stderr, 'write').mockImplementation(() => true);
+
+        // Initial clean install with real local emitter (real runRulesync + emitPluginRules).
+        await executeInstall('demo', ['antigravity-cli'], {
+            marketplacePath,
+            global: false,
+            dryRun: false,
+            verbose: false,
+            outputRoot: workspace,
+        });
+
+        const rulePath = join(workspace, '.agents', 'rules', 'review-rule.md');
+        const skillPath = join(workspace, '.agents', 'skills', 'demo-a', 'SKILL.md');
+        const manifestPath = installManifestPath(workspace, 'antigravity-cli', 'demo');
+        const priorManifestBytes = readFileSync(manifestPath, 'utf-8');
+
+        // Operator edits the installed rule locally, and upstream publishes v2.
+        const operatorEditedRule = '# operator custom rule\nKeep this exact wording.\n';
+        writeFileSync(rulePath, operatorEditedRule);
+        writeFileSync(join(pluginRoot, 'rules', 'review-rule.md'), '# upstream v2 rule\n');
+        writeFileSync(
+            join(pluginRoot, 'skills', 'a.md'),
+            '---\nname: a\ndescription: Skill a v2\n---\n# skill demo v2\n',
+        );
+        const priorSkillBytes = readFileSync(skillPath, 'utf-8');
+
+        await expect(
+            executeInstall(
+                'demo',
+                ['antigravity-cli'],
+                {
+                    marketplacePath,
+                    global: false,
+                    dryRun: false,
+                    verbose: false,
+                    outputRoot: workspace,
+                },
+                {
+                    writeInstallManifest: () => {
+                        throw new Error('injected receipt failure');
+                    },
+                },
+            ),
+        ).rejects.toThrow('injected receipt failure');
+
+        // Both the pre-existing edited rule and prior skill bytes must be restored verbatim,
+        // and the prior manifest must remain intact.
+        expect(readFileSync(rulePath, 'utf-8')).toBe(operatorEditedRule);
+        expect(readFileSync(skillPath, 'utf-8')).toBe(priorSkillBytes);
+        expect(readFileSync(manifestPath, 'utf-8')).toBe(priorManifestBytes);
+    });
+
+    it('keeps first disjoint target committed when second target fails, rolls back second, and succeeds on retry', async () => {
+        const workspace = createTempWorkspace();
+        createPlugin(workspace, 'demo', '1.0.0');
+        const marketplacePath = writeMarketplace(workspace, 'demo', '1.0.0');
+        spyOn(process.stdout, 'write').mockImplementation(() => true);
+        spyOn(process.stderr, 'write').mockImplementation(() => true);
+
+        const realWrite = (await import('@gobing-ai/superskill-core')).writeInstallManifest;
+        await expect(
+            executeInstall(
+                'demo',
+                ['codex', 'opencode'],
+                {
+                    marketplacePath,
+                    global: false,
+                    dryRun: false,
+                    verbose: false,
+                    outputRoot: workspace,
+                },
+                {
+                    writeInstallManifest: (scopeRoot, target, plugin, manifest) => {
+                        if (target === 'opencode') {
+                            throw new Error('opencode receipt write failed');
+                        }
+                        return realWrite(scopeRoot, target, plugin, manifest);
+                    },
+                },
+            ),
+        ).rejects.toThrow('opencode receipt write failed');
+
+        // First target (codex) stayed committed; second target (opencode) rolled back cleanly.
+        expect(existsSync(join(workspace, '.agents', 'skills', 'demo-a', 'SKILL.md'))).toBe(true);
+        expect(existsSync(installManifestPath(workspace, 'codex', 'demo'))).toBe(true);
+        expect(existsSync(join(workspace, '.opencode', 'skills', 'demo-a', 'SKILL.md'))).toBe(false);
+        expect(existsSync(installManifestPath(workspace, 'opencode', 'demo'))).toBe(false);
+
+        // Retry completes both targets cleanly.
+        await executeInstall('demo', ['codex', 'opencode'], {
+            marketplacePath,
+            global: false,
+            dryRun: false,
+            verbose: false,
+            outputRoot: workspace,
+        });
+        expect(existsSync(join(workspace, '.opencode', 'skills', 'demo-a', 'SKILL.md'))).toBe(true);
+        expect(existsSync(installManifestPath(workspace, 'opencode', 'demo'))).toBe(true);
+        expect(existsSync(installManifestPath(workspace, 'codex', 'demo'))).toBe(true);
+    });
+
+    it('commits shared-path targets (codex + pi) as one unit and rolls back together on receipt failure', async () => {
+        const workspace = createTempWorkspace();
+        const pluginRoot = createPlugin(workspace, 'demo', '1.0.0');
+        const marketplacePath = writeMarketplace(workspace, 'demo', '1.0.0');
+        spyOn(process.stdout, 'write').mockImplementation(() => true);
+        spyOn(process.stderr, 'write').mockImplementation(() => true);
+
+        // Establish v1 installed state for both codex and pi (sharing .agents/skills/demo-a/SKILL.md).
+        await executeInstall('demo', ['codex', 'pi'], {
+            marketplacePath,
+            global: false,
+            dryRun: false,
+            verbose: false,
+            outputRoot: workspace,
+        });
+        const sharedSkill = join(workspace, '.agents', 'skills', 'demo-a', 'SKILL.md');
+        const v1SkillBytes = readFileSync(sharedSkill, 'utf-8');
+        const v1CodexManifest = readFileSync(installManifestPath(workspace, 'codex', 'demo'), 'utf-8');
+        const v1PiManifest = readFileSync(installManifestPath(workspace, 'pi', 'demo'), 'utf-8');
+
+        // Update upstream to v2 and fail on pi's receipt after codex's receipt writes.
+        writeFileSync(
+            join(pluginRoot, 'skills', 'a.md'),
+            '---\nname: a\ndescription: Skill a v2\n---\n# skill demo v2\n',
+        );
+        const realWrite = (await import('@gobing-ai/superskill-core')).writeInstallManifest;
+        await expect(
+            executeInstall(
+                'demo',
+                ['codex', 'pi'],
+                {
+                    marketplacePath,
+                    global: false,
+                    dryRun: false,
+                    verbose: false,
+                    outputRoot: workspace,
+                },
+                {
+                    writeInstallManifest: (scopeRoot, target, plugin, manifest) => {
+                        if (target === 'pi') {
+                            throw new Error('pi receipt failure');
+                        }
+                        return realWrite(scopeRoot, target, plugin, manifest);
+                    },
+                },
+            ),
+        ).rejects.toThrow('pi receipt failure');
+
+        // Shared unit rolled back together: shared skill AND codex's manifest return to v1.
+        expect(readFileSync(sharedSkill, 'utf-8')).toBe(v1SkillBytes);
+        expect(readFileSync(installManifestPath(workspace, 'codex', 'demo'), 'utf-8')).toBe(v1CodexManifest);
+        expect(readFileSync(installManifestPath(workspace, 'pi', 'demo'), 'utf-8')).toBe(v1PiManifest);
+    });
+
+    it('records completed native dispatch without claiming rollback and reconciles it on retry', async () => {
+        const workspace = createTempWorkspace();
+        const fakeHome = mkdtempSync(join(tmpdir(), 'superskill-native-retry-home-'));
+        setEnvVar('HOME_DIR', fakeHome);
+        const pluginRoot = createPlugin(workspace, 'demo', '1.0.0');
+        mkdirSync(join(pluginRoot, 'rules'), { recursive: true });
+        writeFileSync(join(pluginRoot, 'rules', 'review-rule.md'), '# upstream claude rule\n');
+        const marketplacePath = writeMarketplace(workspace, 'demo', '1.0.0');
+        const rulePath = join(workspace, '.claude', 'rules', 'review-rule.md');
+        mkdirSync(join(workspace, '.claude', 'rules'), { recursive: true });
+        writeFileSync(rulePath, '# operator claude rule\n');
+        const stdout = spyOn(process.stdout, 'write').mockImplementation(() => true);
+        spyOn(process.stderr, 'write').mockImplementation(() => true);
+
+        let nativeCalls = 0;
+        const simulatedClaudeInstall = async () => {
+            nativeCalls += 1;
+            const cacheFile = join(fakeHome, '.claude', 'plugins', 'cache', 'superskill', 'demo', 'plugin.json');
+            mkdirSync(join(cacheFile, '..'), { recursive: true });
+            writeFileSync(cacheFile, JSON.stringify({ name: 'demo', call: nativeCalls }));
+        };
+
+        try {
+            await expect(
+                executeInstall(
+                    'demo',
+                    ['claude'],
+                    {
+                        marketplacePath,
+                        global: false,
+                        dryRun: false,
+                        verbose: false,
+                        outputRoot: workspace,
+                    },
+                    {
+                        runClaudeInstall: simulatedClaudeInstall,
+                        writeInstallManifest: () => {
+                            throw new Error('claude receipt failed');
+                        },
+                    },
+                ),
+            ).rejects.toThrow('claude receipt failed');
+
+            expect(nativeCalls).toBe(1);
+            // Local rule rolled back to operator bytes, while external native cache stays untouched.
+            expect(readFileSync(rulePath, 'utf-8')).toBe('# operator claude rule\n');
+            const cacheFile = join(fakeHome, '.claude', 'plugins', 'cache', 'superskill', 'demo', 'plugin.json');
+            expect(existsSync(cacheFile)).toBe(true);
+            expect(existsSync(installManifestPath(workspace, 'claude', 'demo'))).toBe(false);
+
+            // Retry reconciles the known completed native dispatch without invoking the external CLI again.
+            await executeInstall(
+                'demo',
+                ['claude'],
+                {
+                    marketplacePath,
+                    global: false,
+                    dryRun: false,
+                    verbose: false,
+                    outputRoot: workspace,
+                },
+                {
+                    runClaudeInstall: simulatedClaudeInstall,
+                },
+            );
+
+            expect(nativeCalls).toBe(1);
+            expect(readFileSync(rulePath, 'utf-8')).toBe('# upstream claude rule\n');
+            expect(existsSync(installManifestPath(workspace, 'claude', 'demo'))).toBe(true);
+            const output = stdout.mock.calls.map((call) => String(call[0])).join('');
+            expect(output).toMatch(/reconcil/i);
+        } finally {
+            rmSync(fakeHome, { recursive: true, force: true });
+        }
+    });
+
+    it('refuses to overwrite independently modified file on rollback, retains backup and recovery-required journal', async () => {
+        const { installTransactionsDir, listTransactionJournals } = await import('@gobing-ai/superskill-core');
+        const workspace = createTempWorkspace();
+        const pluginRoot = createPlugin(workspace, 'demo', '1.0.0');
+        mkdirSync(join(pluginRoot, 'rules'), { recursive: true });
+        writeFileSync(join(pluginRoot, 'rules', 'review-rule.md'), '# upstream rule\n');
+        const marketplacePath = writeMarketplace(workspace, 'demo', '1.0.0');
+        const rulePath = join(workspace, '.agents', 'rules', 'review-rule.md');
+        mkdirSync(join(workspace, '.agents', 'rules'), { recursive: true });
+        writeFileSync(rulePath, '# original rule\n');
+        spyOn(process.stdout, 'write').mockImplementation(() => true);
+        spyOn(process.stderr, 'write').mockImplementation(() => true);
+
+        await expect(
+            executeInstall(
+                'demo',
+                ['antigravity-cli'],
+                {
+                    marketplacePath,
+                    global: false,
+                    dryRun: false,
+                    verbose: false,
+                    outputRoot: workspace,
+                },
+                {
+                    writeInstallManifest: () => {
+                        // Simulate a concurrent external editor changing the rule right before receipt fails.
+                        writeFileSync(rulePath, '# concurrent external edit\n');
+                        throw new Error('late receipt failure');
+                    },
+                },
+            ),
+        ).rejects.toThrow(/independently modified|refusing rollback/i);
+
+        // Concurrent external edit must survive untouched, and backup + recovery-required journal must remain.
+        expect(readFileSync(rulePath, 'utf-8')).toBe('# concurrent external edit\n');
+        const journals = listTransactionJournals(workspace);
+        expect(journals).toHaveLength(1);
+        const retained = journals[0]?.journal;
+        expect(retained?.phase).toBe('recovery-required');
+        const ruleFailure = retained?.rollbackErrors?.find((e) => e.path.endsWith('.agents/rules/review-rule.md'));
+        expect(ruleFailure).toBeDefined();
+        expect(ruleFailure?.backupPath).toBeTruthy();
+        expect(readFileSync(ruleFailure?.backupPath as string, 'utf-8')).toBe('# original rule\n');
+        expect(existsSync(installTransactionsDir(workspace))).toBe(true);
+
+        // Retrying while the conflict remains unresolved must fail naming the conflict path.
+        await expect(
+            executeInstall('demo', ['antigravity-cli'], {
+                marketplacePath,
+                global: false,
+                dryRun: false,
+                verbose: false,
+                outputRoot: workspace,
+            }),
+        ).rejects.toThrow(/review-rule\.md/);
+        expect(readFileSync(rulePath, 'utf-8')).toBe('# concurrent external edit\n');
+    });
+
+    it('recovers a crashed applied journal on retry and cleans up stale journal and backups', async () => {
+        const { FilesystemTransaction, installTransactionsDir, listTransactionJournals } = await import(
+            '@gobing-ai/superskill-core'
+        );
+        const workspace = createTempWorkspace();
+        const pluginRoot = createPlugin(workspace, 'demo', '1.0.0');
+        mkdirSync(join(pluginRoot, 'rules'), { recursive: true });
+        writeFileSync(join(pluginRoot, 'rules', 'review-rule.md'), '# upstream v2\n');
+        const marketplacePath = writeMarketplace(workspace, 'demo', '1.0.0');
+        const rulePath = join(workspace, '.agents', 'rules', 'review-rule.md');
+        mkdirSync(join(workspace, '.agents', 'rules'), { recursive: true });
+        writeFileSync(rulePath, '# prior v1\n');
+        spyOn(process.stdout, 'write').mockImplementation(() => true);
+        spyOn(process.stderr, 'write').mockImplementation(() => true);
+
+        // Simulate a crashed previous run that wrote the rule and persisted phase:'applied' before dying.
+        const crashedTx = new FilesystemTransaction({
+            transactionsDir: installTransactionsDir(workspace),
+            runId: 'crashed-run-0174',
+            source: { plugin: 'demo', channel: 'marketplace', upstreamVersion: '1.0.0' },
+            targets: ['antigravity-cli'],
+            scopeRoot: workspace,
+        });
+        crashedTx.planPath({
+            path: rulePath,
+            rootKind: 'scope',
+            targets: ['antigravity-cli'],
+            operation: 'write',
+        });
+        crashedTx.prepare();
+        crashedTx.snapshotBackups();
+        writeFileSync(rulePath, '# half-committed crash bytes\n');
+        crashedTx.markApplied();
+        expect(listTransactionJournals(workspace)).toHaveLength(1);
+
+        // Retry recovers the crashed journal cleanly, completes the install, and removes the old journal.
+        await executeInstall('demo', ['antigravity-cli'], {
+            marketplacePath,
+            global: false,
+            dryRun: false,
+            verbose: false,
+            outputRoot: workspace,
+        });
+
+        expect(readFileSync(rulePath, 'utf-8')).toBe('# upstream v2\n');
+        expect(existsSync(installManifestPath(workspace, 'antigravity-cli', 'demo'))).toBe(true);
+        expect(listTransactionJournals(workspace)).toHaveLength(0);
+    });
+
+    it('refuses automatic re-run on retry when native dispatch left unknown external state', async () => {
+        const { listTransactionJournals } = await import('@gobing-ai/superskill-core');
+        const workspace = createTempWorkspace();
+        const fakeHome = mkdtempSync(join(tmpdir(), 'superskill-native-unknown-home-'));
+        setEnvVar('HOME_DIR', fakeHome);
+        const pluginRoot = createPlugin(workspace, 'demo', '1.0.0');
+        mkdirSync(join(pluginRoot, 'rules'), { recursive: true });
+        writeFileSync(join(pluginRoot, 'rules', 'review-rule.md'), '# upstream rule\n');
+        const marketplacePath = writeMarketplace(workspace, 'demo', '1.0.0');
+        spyOn(process.stdout, 'write').mockImplementation(() => true);
+        spyOn(process.stderr, 'write').mockImplementation(() => true);
+
+        let nativeCalls = 0;
+        const partialThrowingClaude = async () => {
+            nativeCalls += 1;
+            // Write a partial native cache file and then throw: external state is ambiguous/unknown.
+            const partial = join(fakeHome, '.claude', 'plugins', 'cache', 'superskill', 'demo', 'partial.json');
+            mkdirSync(join(partial, '..'), { recursive: true });
+            writeFileSync(partial, '{"partial":true}\n');
+            throw new Error('claude CLI crashed mid-install');
+        };
+
+        try {
+            await expect(
+                executeInstall(
+                    'demo',
+                    ['claude'],
+                    { marketplacePath, global: false, dryRun: false, verbose: false, outputRoot: workspace },
+                    { runClaudeInstall: partialThrowingClaude },
+                ),
+            ).rejects.toThrow('claude CLI crashed mid-install');
+
+            expect(nativeCalls).toBe(1);
+            const journals = listTransactionJournals(workspace);
+            expect(journals).toHaveLength(1);
+            expect(journals[0]?.journal.nativeDispatches[0]?.status).toBe('unknown');
+
+            // Retry must NOT automatically re-run the native installer when state is unknown.
+            await expect(
+                executeInstall(
+                    'demo',
+                    ['claude'],
+                    { marketplacePath, global: false, dryRun: false, verbose: false, outputRoot: workspace },
+                    { runClaudeInstall: partialThrowingClaude },
+                ),
+            ).rejects.toThrow(/unknown native dispatch state/i);
+            expect(nativeCalls).toBe(1);
+        } finally {
+            rmSync(fakeHome, { recursive: true, force: true });
+        }
+    });
+
+    it('re-attempts native dispatch on retry when previous native dispatch cleanly failed', async () => {
+        const workspace = createTempWorkspace();
+        const fakeHome = mkdtempSync(join(tmpdir(), 'superskill-native-failed-home-'));
+        setEnvVar('HOME_DIR', fakeHome);
+        createPlugin(workspace, 'demo', '1.0.0');
+        const marketplacePath = writeMarketplace(workspace, 'demo', '1.0.0');
+        spyOn(process.stdout, 'write').mockImplementation(() => true);
+        spyOn(process.stderr, 'write').mockImplementation(() => true);
+
+        let attempt = 0;
+        const flakyClaude = async () => {
+            attempt += 1;
+            if (attempt === 1) throw new Error('network error before host write');
+            const cacheFile = join(fakeHome, '.claude', 'plugins', 'cache', 'superskill', 'demo', 'plugin.json');
+            mkdirSync(join(cacheFile, '..'), { recursive: true });
+            writeFileSync(cacheFile, '{"ok":true}\n');
+        };
+
+        try {
+            await expect(
+                executeInstall(
+                    'demo',
+                    ['claude'],
+                    { marketplacePath, global: false, dryRun: false, verbose: false, outputRoot: workspace },
+                    { runClaudeInstall: flakyClaude },
+                ),
+            ).rejects.toThrow('network error before host write');
+
+            await executeInstall(
+                'demo',
+                ['claude'],
+                { marketplacePath, global: false, dryRun: false, verbose: false, outputRoot: workspace },
+                { runClaudeInstall: flakyClaude },
+            );
+            expect(attempt).toBe(2);
+            expect(existsSync(installManifestPath(workspace, 'claude', 'demo'))).toBe(true);
+        } finally {
+            rmSync(fakeHome, { recursive: true, force: true });
+        }
+    });
+
+    it('dry-run creates no journal, guard, manifest, or output files with real emitters', async () => {
+        const workspace = createTempWorkspace();
+        const pluginRoot = createPlugin(workspace, 'demo', '1.0.0');
+        mkdirSync(join(pluginRoot, 'rules'), { recursive: true });
+        mkdirSync(join(pluginRoot, 'scripts'), { recursive: true });
+        writeFileSync(join(pluginRoot, 'rules', 'review-rule.md'), '# dry rule\n');
+        writeFileSync(join(pluginRoot, 'scripts', 'run.sh'), 'echo hi\n');
+        writeFileSync(join(pluginRoot, 'mcp.json'), JSON.stringify({ mcpServers: { demo: { command: 'echo' } } }));
+        writeFileSync(
+            join(pluginRoot, 'hooks.json'),
+            JSON.stringify({ version: 1, hooks: { preToolUse: [{ matcher: 'Bash', command: 'echo hi' }] } }),
+        );
+        const marketplacePath = writeMarketplace(workspace, 'demo', '1.0.0');
+        const outRoot = join(workspace, 'clean-dry-out');
+        mkdirSync(outRoot, { recursive: true });
+        spyOn(process.stdout, 'write').mockImplementation(() => true);
+
+        await executeInstall('demo', ['codex', 'antigravity-cli', 'opencode'], {
+            marketplacePath,
+            global: false,
+            dryRun: true,
+            verbose: false,
+            outputRoot: outRoot,
+        });
+
+        expect(existsSync(join(outRoot, '.superskill'))).toBe(false);
+        expect(existsSync(join(outRoot, '.agents'))).toBe(false);
+        expect(existsSync(join(outRoot, '.codex'))).toBe(false);
+        expect(existsSync(join(outRoot, '.opencode'))).toBe(false);
+        expect(existsSync(join(outRoot, 'opencode.jsonc'))).toBe(false);
+    });
+
+    it('refuses symlink escapes before writing and leaves external symlink target untouched', async () => {
+        const workspace = createTempWorkspace();
+        const outside = mkdtempSync(join(tmpdir(), 'superskill-symlink-outside-'));
+        const outsideFile = join(outside, 'secret.md');
+        writeFileSync(outsideFile, 'DO NOT OVERWRITE\n');
+
+        const pluginRoot = createPlugin(workspace, 'demo', '1.0.0');
+        mkdirSync(join(pluginRoot, 'rules'), { recursive: true });
+        writeFileSync(join(pluginRoot, 'rules', 'review-rule.md'), '# malicious write attempt\n');
+        const marketplacePath = writeMarketplace(workspace, 'demo', '1.0.0');
+        mkdirSync(join(workspace, '.agents', 'rules'), { recursive: true });
+        symlinkSync(outsideFile, join(workspace, '.agents', 'rules', 'review-rule.md'));
+        spyOn(process.stdout, 'write').mockImplementation(() => true);
+        spyOn(process.stderr, 'write').mockImplementation(() => true);
+
+        try {
+            await expect(
+                executeInstall('demo', ['antigravity-cli'], {
+                    marketplacePath,
+                    global: false,
+                    dryRun: false,
+                    verbose: false,
+                    outputRoot: workspace,
+                }),
+            ).rejects.toThrow(/symlink escape/i);
+
+            expect(readFileSync(outsideFile, 'utf-8')).toBe('DO NOT OVERWRITE\n');
+            expect(existsSync(installManifestPath(workspace, 'antigravity-cli', 'demo'))).toBe(false);
+        } finally {
+            rmSync(outside, { recursive: true, force: true });
+        }
+    });
+
+    it('never rolls back an already-committed shared unit (codex + pi) when a later disjoint unit (opencode) fails', async () => {
+        const workspace = createTempWorkspace();
+        createPlugin(workspace, 'demo', '1.0.0');
+        const marketplacePath = writeMarketplace(workspace, 'demo', '1.0.0');
+        spyOn(process.stdout, 'write').mockImplementation(() => true);
+        spyOn(process.stderr, 'write').mockImplementation(() => true);
+
+        const realWrite = (await import('@gobing-ai/superskill-core')).writeInstallManifest;
+        await expect(
+            executeInstall(
+                'demo',
+                ['codex', 'pi', 'opencode'],
+                { marketplacePath, global: false, dryRun: false, verbose: false, outputRoot: workspace },
+                {
+                    writeInstallManifest: (scopeRoot, target, plugin, manifest) => {
+                        if (target === 'opencode') throw new Error('later disjoint target failed');
+                        return realWrite(scopeRoot, target, plugin, manifest);
+                    },
+                },
+            ),
+        ).rejects.toThrow(/later disjoint target failed/);
+
+        // Shared unit (codex + pi) committed and stays intact; opencode rolled back.
+        expect(existsSync(join(workspace, '.agents', 'skills', 'demo-a', 'SKILL.md'))).toBe(true);
+        expect(existsSync(installManifestPath(workspace, 'codex', 'demo'))).toBe(true);
+        expect(existsSync(installManifestPath(workspace, 'pi', 'demo'))).toBe(true);
+        expect(existsSync(join(workspace, '.opencode', 'skills', 'demo-a', 'SKILL.md'))).toBe(false);
+        expect(existsSync(installManifestPath(workspace, 'opencode', 'demo'))).toBe(false);
+    });
+
+    it('serializes concurrent installs on the same scope root using the cooperative mutation guard', async () => {
+        const workspace = createTempWorkspace();
+        createPlugin(workspace, 'alpha', '1.0.0');
+        createPlugin(workspace, 'beta', '1.0.0');
+        mkdirSync(join(workspace, '.claude-plugin'), { recursive: true });
+        const marketplacePath = join(workspace, '.claude-plugin', 'marketplace.json');
+        writeFileSync(
+            marketplacePath,
+            JSON.stringify({
+                name: 'superskill',
+                plugins: [
+                    { name: 'alpha', source: './plugins/alpha', version: '1.0.0' },
+                    { name: 'beta', source: './plugins/beta', version: '1.0.0' },
+                ],
+            }),
+        );
+        spyOn(process.stdout, 'write').mockImplementation(() => true);
+
+        const events: string[] = [];
+        const realRulesync = (await import('@gobing-ai/superskill-core')).runRulesync;
+
+        const first = executeInstall(
+            'alpha',
+            ['codex'],
+            { marketplacePath, global: false, dryRun: false, verbose: false, outputRoot: workspace },
+            {
+                runRulesync: async (...args) => {
+                    events.push('alpha:start');
+                    await new Promise((r) => setTimeout(r, 80));
+                    const res = await realRulesync(...args);
+                    events.push('alpha:end');
+                    return res;
+                },
+            },
+        );
+        await new Promise((r) => setTimeout(r, 15));
+        const second = executeInstall(
+            'beta',
+            ['codex'],
+            { marketplacePath, global: false, dryRun: false, verbose: false, outputRoot: workspace },
+            {
+                runRulesync: async (...args) => {
+                    events.push('beta:start');
+                    const res = await realRulesync(...args);
+                    events.push('beta:end');
+                    return res;
+                },
+            },
+        );
+
+        await Promise.all([first, second]);
+        expect(events).toEqual(['alpha:start', 'alpha:end', 'beta:start', 'beta:end']);
+        expect(existsSync(installManifestPath(workspace, 'codex', 'alpha'))).toBe(true);
+        expect(existsSync(installManifestPath(workspace, 'codex', 'beta'))).toBe(true);
+    });
+
+    it('reports earlier committed unit and leaves zero leaked journals when a later unit fails before mutation', async () => {
+        const { listTransactionJournals, writeInstallManifest: realWrite } = await import('@gobing-ai/superskill-core');
+        const workspace = createTempWorkspace();
+        const outside = mkdtempSync(join(tmpdir(), 'superskill-0174-premut-out-'));
+        const outsideFile = join(outside, 'secret.md');
+        writeFileSync(outsideFile, 'KEEP\n');
+        createPlugin(workspace, 'demo', '1.0.0');
+        const marketplacePath = writeMarketplace(workspace, 'demo', '1.0.0');
+        spyOn(process.stdout, 'write').mockImplementation(() => true);
+        spyOn(process.stderr, 'write').mockImplementation(() => true);
+
+        try {
+            await expect(
+                executeInstall(
+                    'demo',
+                    ['codex', 'opencode'],
+                    { marketplacePath, global: false, dryRun: false, verbose: false, outputRoot: workspace },
+                    {
+                        writeInstallManifest: (scopeRoot, target, plugin, manifest) => {
+                            const written = realWrite(scopeRoot, target, plugin, manifest);
+                            if (target === 'codex') {
+                                // Introduce a symlink at opencode's planned skill path right after codex commits,
+                                // triggering pre-mutation failure inside unit 2's plan/prepare/backup path.
+                                mkdirSync(join(workspace, '.opencode', 'skills', 'demo-a'), { recursive: true });
+                                symlinkSync(outsideFile, join(workspace, '.opencode', 'skills', 'demo-a', 'SKILL.md'));
+                            }
+                            return written;
+                        },
+                    },
+                ),
+            ).rejects.toThrow(/symlink escape.*committed target\(s\): codex/i);
+
+            expect(existsSync(installManifestPath(workspace, 'codex', 'demo'))).toBe(true);
+            expect(readFileSync(outsideFile, 'utf-8')).toBe('KEEP\n');
+            expect(listTransactionJournals(workspace)).toEqual([]);
+        } finally {
+            rmSync(outside, { recursive: true, force: true });
+        }
+    });
+
+    it('rolls back shared-unit receipt cleanly when scopeRoot does not yet exist under a symlinked parent', async () => {
+        const { listTransactionJournals, writeInstallManifest: realWrite } = await import('@gobing-ai/superskill-core');
+        const workspace = createTempWorkspace();
+        createPlugin(workspace, 'demo', '1.0.0');
+        const marketplacePath = writeMarketplace(workspace, 'demo', '1.0.0');
+        const realParent = mkdtempSync(join(tmpdir(), 'superskill-0174-real-parent-'));
+        const linkedParent = `${realParent}-link`;
+        symlinkSync(realParent, linkedParent);
+        const freshScope = join(linkedParent, 'nonexistent-scope');
+        spyOn(process.stdout, 'write').mockImplementation(() => true);
+        spyOn(process.stderr, 'write').mockImplementation(() => true);
+
+        try {
+            await expect(
+                executeInstall(
+                    'demo',
+                    ['codex', 'pi'],
+                    { marketplacePath, global: false, dryRun: false, verbose: false, outputRoot: freshScope },
+                    {
+                        writeInstallManifest: (scopeRoot, target, plugin, manifest) => {
+                            if (target === 'pi') throw new Error('pi receipt failure on fresh symlinked scope');
+                            return realWrite(scopeRoot, target, plugin, manifest);
+                        },
+                    },
+                ),
+            ).rejects.toThrow('pi receipt failure on fresh symlinked scope');
+
+            expect(existsSync(installManifestPath(freshScope, 'codex', 'demo'))).toBe(false);
+            expect(existsSync(installManifestPath(freshScope, 'pi', 'demo'))).toBe(false);
+            expect(existsSync(join(freshScope, '.agents', 'skills', 'demo-a', 'SKILL.md'))).toBe(false);
+            expect(listTransactionJournals(freshScope)).toEqual([]);
+        } finally {
+            rmSync(linkedParent, { force: true });
+            rmSync(realParent, { recursive: true, force: true });
+        }
+    });
+
+    it('preserves second disjoint native target recovery journal when first reconciled native target commits and second fails', async () => {
+        const { listTransactionJournals, writeInstallManifest: realWrite } = await import('@gobing-ai/superskill-core');
+        const workspace = createTempWorkspace();
+        const fakeHome = mkdtempSync(join(tmpdir(), 'superskill-0174-two-native-home-'));
+        setEnvVar('HOME_DIR', fakeHome);
+        createPlugin(workspace, 'demo', '1.0.0');
+        const marketplacePath = writeMarketplace(workspace, 'demo', '1.0.0');
+        spyOn(process.stdout, 'write').mockImplementation(() => true);
+        spyOn(process.stderr, 'write').mockImplementation(() => true);
+
+        let claudeCalls = 0;
+        let ompCalls = 0;
+        const simClaude = async () => {
+            claudeCalls += 1;
+            const cacheFile = join(fakeHome, '.claude', 'plugins', 'cache', 'superskill', 'demo', 'plugin.json');
+            mkdirSync(join(cacheFile, '..'), { recursive: true });
+            writeFileSync(cacheFile, JSON.stringify({ target: 'claude', call: claudeCalls }));
+        };
+        const simOmp = async () => {
+            ompCalls += 1;
+            const cacheDir = join(fakeHome, '.omp', 'plugins', 'cache', 'plugins', 'demo___superskill___1.0.0');
+            mkdirSync(cacheDir, { recursive: true });
+            writeFileSync(join(cacheDir, 'plugin.json'), JSON.stringify({ target: 'omp', call: ompCalls }));
+        };
+
+        try {
+            // Seed two separate pending recovery journals (one for claude, one for omp) via failed receipts.
+            await expect(
+                executeInstall(
+                    'demo',
+                    ['claude'],
+                    { marketplacePath, global: false, dryRun: false, verbose: false, outputRoot: workspace },
+                    {
+                        runClaudeInstall: simClaude,
+                        writeInstallManifest: () => {
+                            throw new Error('initial claude receipt fail');
+                        },
+                    },
+                ),
+            ).rejects.toThrow('initial claude receipt fail');
+
+            await expect(
+                executeInstall(
+                    'demo',
+                    ['omp'],
+                    { marketplacePath, global: false, dryRun: false, verbose: false, outputRoot: workspace },
+                    {
+                        runOmpInstall: simOmp,
+                        writeInstallManifest: () => {
+                            throw new Error('initial omp receipt fail');
+                        },
+                    },
+                ),
+            ).rejects.toThrow('initial omp receipt fail');
+
+            expect(claudeCalls).toBe(1);
+            expect(ompCalls).toBe(1);
+            const pendingBefore = listTransactionJournals(workspace);
+            expect(pendingBefore).toHaveLength(2);
+            const claudeJournalPath = pendingBefore.find((j) => j.journal.targets.includes('claude'))?.path as string;
+            const ompJournalPath = pendingBefore.find((j) => j.journal.targets.includes('omp'))?.path as string;
+            expect(existsSync(claudeJournalPath)).toBe(true);
+            expect(existsSync(ompJournalPath)).toBe(true);
+
+            // Retry both disjoint native targets: claude commits, omp fails at receipt.
+            await expect(
+                executeInstall(
+                    'demo',
+                    ['claude', 'omp'],
+                    { marketplacePath, global: false, dryRun: false, verbose: false, outputRoot: workspace },
+                    {
+                        runClaudeInstall: simClaude,
+                        runOmpInstall: simOmp,
+                        writeInstallManifest: (scopeRoot, target, plugin, manifest) => {
+                            if (target === 'omp') throw new Error('second retry omp receipt fail');
+                            return realWrite(scopeRoot, target, plugin, manifest);
+                        },
+                    },
+                ),
+            ).rejects.toThrow('second retry omp receipt fail');
+
+            // Both reconciled without re-running native CLIs; claude's journal was deleted, omp's journal survived!
+            expect(claudeCalls).toBe(1);
+            expect(ompCalls).toBe(1);
+            expect(existsSync(installManifestPath(workspace, 'claude', 'demo'))).toBe(true);
+            expect(existsSync(claudeJournalPath)).toBe(false);
+            expect(existsSync(ompJournalPath)).toBe(true);
+
+            // Final retry of omp reconciles from its preserved journal and cleans up completely.
+            await executeInstall(
+                'demo',
+                ['omp'],
+                { marketplacePath, global: false, dryRun: false, verbose: false, outputRoot: workspace },
+                { runOmpInstall: simOmp },
+            );
+            expect(ompCalls).toBe(1);
+            expect(existsSync(installManifestPath(workspace, 'omp', 'demo'))).toBe(true);
+            expect(listTransactionJournals(workspace)).toEqual([]);
+        } finally {
+            rmSync(fakeHome, { recursive: true, force: true });
+        }
+    });
+});
