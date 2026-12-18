@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { chdir, cwd } from 'node:process';
-import { hashBytes, type QualityReport } from '@gobing-ai/superskill-core';
+import { getEnvVar, hashBytes, type QualityReport, removeEnvVar, setEnvVar } from '@gobing-ai/superskill-core';
 import { createDbAdapter, type DbAdapter } from '@gobing-ai/ts-db';
 import type { ProposedChange, TrendEntry } from '../../src/operations/evolve';
 import {
@@ -3362,5 +3362,37 @@ cases:
         expect(r.rejectionReason).toContain('confirmed rubric loss');
         expect(r.rejectionReason).toContain('rubric-loss');
         expect(r.empirical?.cases?.[0]?.outcome).toBe('baseline');
+    });
+
+    it('handles mcpProjectHistory validation and empty-history snapshot cleanly', async () => {
+        await expect(
+            evolve('skill', 'widget', { adapter, mcpProjectHistory: true, analyze: true, json: true, prune: true }),
+        ).rejects.toThrow('--mcp-project-history does not accept --prune');
+        await expect(
+            evolve('skill', 'widget', { adapter, mcpProjectHistory: true, analyze: false, json: true }),
+        ).rejects.toThrow('--mcp-project-history requires --analyze --json');
+        await expect(
+            evolve('command', 'widget', { adapter, mcpProjectHistory: true, analyze: true, json: true }),
+        ).rejects.toThrow('--mcp-project-history supports only skill evaluations');
+
+        const skillFile = join(dir, 'skills', 'widget', 'SKILL.md');
+        mkdirSync(dirname(skillFile), { recursive: true });
+        writeFileSync(skillFile, '---\nname: widget\ndescription: widget\n---\n');
+        const prevRoots = getEnvVar('SUPERSKILL_MCP_PROJECT_ROOTS');
+        setEnvVar('SUPERSKILL_MCP_PROJECT_ROOTS', JSON.stringify([dir]));
+        try {
+            const res = await evolve('skill', skillFile, {
+                adapter,
+                mcpProjectHistory: true,
+                analyze: true,
+                json: true,
+                projectRoot: dir,
+            });
+            expect(res.baselineScore).toBe(0);
+            expect(res.changesApplied).toBe(0);
+        } finally {
+            if (prevRoots === undefined) removeEnvVar('SUPERSKILL_MCP_PROJECT_ROOTS');
+            else setEnvVar('SUPERSKILL_MCP_PROJECT_ROOTS', prevRoots);
+        }
     });
 });

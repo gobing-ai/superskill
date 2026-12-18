@@ -43,7 +43,7 @@
         ├── [done] **G41**: Restore skill package ([G41_restore-skill-package.md](./G41_restore-skill-package.md))
         ├── [done] **G42**: Restore skill migrate ([G42_restore-skill-migrate.md](./G42_restore-skill-migrate.md))
         └── [done] **G43**: Confirm/close the adapt gap inside install ([G43_confirm-close-the-adapt-gap-inside-install.md](./G43_confirm-close-the-adapt-gap-inside-install.md))
-    └── [active] **G5**: Skill lifecycle integrity and evidence-based compatibility ([G5_skill-lifecycle-integrity-and-evidence-based-compatibility.md](./G5_skill-lifecycle-integrity-and-evidence-based-compatibility.md))
+    └── [done] **G5**: Skill lifecycle integrity and evidence-based compatibility ([G5_skill-lifecycle-integrity-and-evidence-based-compatibility.md](./G5_skill-lifecycle-integrity-and-evidence-based-compatibility.md))
 [backlog] **H**: Plugin CC ([H_plugin-cc.md](./H_plugin-cc.md))
     ├── [done] **H1**: Portable plugin scripts via install-time staging ([H1_portable-plugin-scripts-via-install-time-staging.md](./H1_portable-plugin-scripts-via-install-time-staging.md))
     ├── [active] **H2**: CC plugin security and contract integrity ([H2_cc-plugin-security-and-contract-integrity.md](./H2_cc-plugin-security-and-contract-integrity.md))
