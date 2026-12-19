@@ -1556,7 +1556,7 @@ describe('H25 R3: shadow and standard local evaluation in runStopGuard', () => {
             const result = runStopGuard(undefined, stdinFailing, 'block', 'standard');
             const parsed = JSON.parse(result.output);
             expect(parsed.decision).toBe('block');
-            expect(parsed.reason).toContain(HOOK_FEEDBACK_TAG);
+            expect(parsed.reason).toContain('[anti-hallucination/v2]');
             expect(parsed.reason).toContain('contradicted-exact');
             expect(result.comparison?.verdicts[0].value).toBe('contradicted');
         } finally {
@@ -1634,7 +1634,7 @@ describe('R1/R2: evaluateResponse mode dispatch', () => {
         for (const mode of ['standard', 'strict'] as const) {
             const verdict = evaluateResponse(MODE_CLAIM, mode);
             expect(verdict.ok).toBe(false);
-            expect(verdict.reason.startsWith(HOOK_FEEDBACK_TAG)).toBe(true);
+            expect(verdict.reason.startsWith('[anti-hallucination/v2]')).toBe(true);
             expect(verdict.reason).toContain('missing-proof');
             expect(verdict.issues).toEqual(['missing-proof']);
         }

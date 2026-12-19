@@ -65,7 +65,7 @@ describe('validate_response.mjs portable twin', () => {
             expect(strict.status).toBe(1);
             const parsed = JSON.parse(strict.stdout.trim());
             expect(parsed.ok).toBe(false);
-            expect(parsed.reason).toContain('[anti-hallucination/v1]');
+            expect(parsed.reason).toContain('[anti-hallucination/v2]');
             expect(parsed.issues).toContain('missing-proof');
             expect(strict.stderr).toBe('');
         }

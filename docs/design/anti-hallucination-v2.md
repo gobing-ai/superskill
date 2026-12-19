@@ -66,7 +66,7 @@ Exact command, version and flag evidence must match the actual invocation and ou
 
 ## Error handling and outputs
 
-Normalize evidence failures to insufficient with stable machine reason; contradictions cite the exact failed claim and support a single concise repair. Shadow never changes v1 verdict. Standard/strict may block only a material contradicted or unresolved external claim with no adequate evidence; unsupported local assertions outside deterministic proof receive explicit unverified status at verification point. Preserve ADR-040 versioned feedback and host-native allow/block envelope; unknown or missing payload fails open. Never use fallback as a positive. No raw secret, transcript or tool output in diagnostics.
+Normalize evidence failures to insufficient with stable machine reason; contradictions cite the exact failed claim and support a single concise repair. Shadow never changes v1 verdict. Standard/strict may block only a material contradicted or unresolved external claim with no adequate evidence; unsupported local assertions outside deterministic proof receive explicit unverified status at verification point. Preserve ADR-040 versioned feedback and host-native allow/block envelope: v1 for basic/shadow and budget fallback, v2 for claim-scoped standard/strict blocks; unknown or missing payload fails open. Never use fallback as a positive. No raw secret, transcript or tool output in diagnostics.
 
 ## Implementation order and verification (plan — all four steps shipped 2026-12-18; outcome records below)
 

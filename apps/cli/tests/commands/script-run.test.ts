@@ -177,7 +177,7 @@ describe('cc/validate-response adapter', () => {
             expect(strict.code).toBe(1);
             const parsed = JSON.parse(strict.out.trim());
             expect(parsed.ok).toBe(false);
-            expect(parsed.reason).toContain('[anti-hallucination/v1]');
+            expect(parsed.reason).toContain('[anti-hallucination/v2]');
             expect(parsed.issues).toContain('missing-proof');
             expect(strict.err).toBe('');
         }

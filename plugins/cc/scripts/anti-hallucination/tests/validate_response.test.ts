@@ -41,7 +41,7 @@ describe('validateResponseText', () => {
         for (const mode of ['standard', 'strict'] as const) {
             const verdict = validateResponseText(violation, mode);
             expect(verdict.ok).toBe(false);
-            expect(verdict.reason).toContain('[anti-hallucination/v1]');
+            expect(verdict.reason).toContain('[anti-hallucination/v2]');
             expect(verdict.issues).toContain('missing-proof');
         }
     });

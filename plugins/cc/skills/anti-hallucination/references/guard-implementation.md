@@ -92,8 +92,9 @@ The guard writes the canonical Claude Stop JSON to stdout:
 ```
 
 `block` carries only `decision` + `reason` (Codex rejects `hookSpecificOutput` on Stop); `deny`
-retains the `AfterAgent` envelope. The reason is the exported `BLOCK_REASON_V1`, so a host can match
-`HOOK_FEEDBACK_TAG` (`[anti-hallucination/v1]`) instead of parsing prose.
+retains the `AfterAgent` envelope. Basic and shadow use `BLOCK_REASON_V1` with `HOOK_FEEDBACK_TAG` (`[anti-hallucination/v1]`).
+Standard and strict use `HOOK_FEEDBACK_TAG_V2` (`[anti-hallucination/v2]`) with a claim reason code.
+Budget exhaustion retains the v1 fallback. Hosts can match either tag.
 
 ## Hook Configuration
 

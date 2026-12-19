@@ -659,6 +659,7 @@ var SOURCE_PATTERNS = [
 ];
 var VERIFICATION_TOOL_PREFIXES = ["mcp__ref__", "mcp__grep__", "mcp__brave-search__"];
 var HOOK_FEEDBACK_TAG = "[anti-hallucination/v1]";
+var HOOK_FEEDBACK_TAG_V2 = "[anti-hallucination/v2]";
 var BLOCK_REASON_V1 = `${HOOK_FEEDBACK_TAG} Uncited external claim. Reply only with its source (URL or path:line) or "UNVERIFIED: <claim>" — max 3 lines, no acknowledgement.`;
 var AH_MODE_ENV = "SUPERSKILL_AH_MODE";
 var AH_MODES = ["off", "basic", "shadow", "standard", "strict"];
@@ -769,7 +770,7 @@ function evaluateLocalEvidence(text, options = {}) {
 }
 function v2BlockReason(value, reason) {
   const label = value === "contradicted" ? "Contradicted" : "Unsupported";
-  return `${HOOK_FEEDBACK_TAG} ${label} external claim (${reason}). Reply only with its source (URL or path:line) or "UNVERIFIED: <claim>" — max 3 lines, no acknowledgement.`;
+  return `${HOOK_FEEDBACK_TAG_V2} ${label} external claim (${reason}). Reply only with its source (URL or path:line) or "UNVERIFIED: <claim>" — max 3 lines, no acknowledgement.`;
 }
 var BLOCKING_CLAIM_KINDS = new Set(["external", "test", "completion", "tool"]);
 function evaluateVerifiedClaims(text, turnTools, options) {

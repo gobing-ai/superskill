@@ -105,11 +105,12 @@ const TOOL_PATTERNS = [
 export const VERIFICATION_TOOL_PREFIXES = ['mcp__ref__', 'mcp__grep__', 'mcp__brave-search__'] as const;
 
 /**
- * Versioned machine tag that opens every block reason (H21 R7). Owned here so the rule module,
+ * Versioned machine tags that identify the evaluator (H21 R7 / H25). Owned here so the rule module,
  * the persona instructions and the docs quote one literal; `hook-feedback-protocol.test.ts`
  * fails loud when only one side bumps the version.
  */
 export const HOOK_FEEDBACK_TAG = '[anti-hallucination/v1]';
+export const HOOK_FEEDBACK_TAG_V2 = '[anti-hallucination/v2]';
 
 /**
  * The one block reason for the evidence policy (H21 R7): terse, versioned, and shaped so the
@@ -831,7 +832,7 @@ export function evaluateLocalEvidence(text: string, options: ResponseEvaluationO
 
 function v2BlockReason(value: VerdictValue, reason: ReasonCode): string {
     const label = value === 'contradicted' ? 'Contradicted' : 'Unsupported';
-    return `${HOOK_FEEDBACK_TAG} ${label} external claim (${reason}). Reply only with its source (URL or path:line) or "UNVERIFIED: <claim>" — max 3 lines, no acknowledgement.`;
+    return `${HOOK_FEEDBACK_TAG_V2} ${label} external claim (${reason}). Reply only with its source (URL or path:line) or "UNVERIFIED: <claim>" — max 3 lines, no acknowledgement.`;
 }
 
 const BLOCKING_CLAIM_KINDS = new Set(['external', 'test', 'completion', 'tool']);

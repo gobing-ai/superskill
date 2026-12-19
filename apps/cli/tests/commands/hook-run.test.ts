@@ -601,6 +601,15 @@ describe('hook run — cc/anti-hallucination (Stop, canonical output contract)',
         expect(shadow.out).toBe(basic.out);
         expect(JSON.parse(shadow.out).decision).toBe('block');
         expect(shadow.err).toBe('');
+        for (const mode of ['standard', 'strict']) {
+            const evidence = await capture(
+                'cc',
+                'anti-hallucination',
+                { ARGUMENTS: args, SUPERSKILL_AH_MODE: mode },
+                '',
+            );
+            expect(JSON.parse(evidence.out).reason).toContain('[anti-hallucination/v2]');
+        }
 
         const invalid = await capture(
             'cc',

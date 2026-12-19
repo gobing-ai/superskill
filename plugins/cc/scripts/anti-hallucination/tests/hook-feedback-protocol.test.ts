@@ -1,15 +1,14 @@
 import { describe, expect, it } from 'bun:test';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { BLOCK_REASON_V1, HOOK_FEEDBACK_TAG } from '../ah_guard';
+import { BLOCK_REASON_V1, HOOK_FEEDBACK_TAG, HOOK_FEEDBACK_TAG_V2 } from '../ah_guard';
 
 /**
  * WHY this file exists (drift gate, not coverage theatre).
  *
- * The v1 tag is quoted in three places that must move together: the guard that emits it, the
+ * The versioned tags are quoted in three places that must move together: the guard that emits them, the
  * always-loaded rule module, and the persona instructions that reach targets without a rules
- * directory. A future `v2` bumps `HOOK_FEEDBACK_TAG`; this test then fails until the rule and the
- * persona carry the new literal, so a half-updated protocol cannot ship.
+ * directory. Both tags must appear in the rule and persona instructions.
  *
  * The persona path is resolved at runtime: the package lives under the plugin tree since ADR-041,
  * and the legacy repo-root path is kept so the test reports a real failure rather than a missing
@@ -33,7 +32,8 @@ function resolvePersonaPath(): string {
 
 /** The statements every surface carrying the protocol must state, in order. */
 const REQUIRED_STATEMENTS: Array<[label: string, pattern: RegExp]> = [
-    ['the versioned tag literal', new RegExp(HOOK_FEEDBACK_TAG.replace(/[[\]]/g, '\\$&'))],
+    ['the v2 tag literal', new RegExp(HOOK_FEEDBACK_TAG_V2.replace(/[[\]]/g, '\\$&'))],
+    ['the v1 tag literal', new RegExp(HOOK_FEEDBACK_TAG.replace(/[[\]]/g, '\\$&'))],
     ['the UNVERIFIED reply form', /UNVERIFIED:/],
     ['the three-line bound', /three lines/],
     ['the "not from the user" statement', /not from the user/],
@@ -41,7 +41,7 @@ const REQUIRED_STATEMENTS: Array<[label: string, pattern: RegExp]> = [
     ['the no-fabrication statement', /Never fabricate a source or tool call/],
 ];
 
-describe('hook-feedback protocol v1 — tag and instruction stay in sync', () => {
+describe('hook-feedback protocol — tag and instruction stay in sync', () => {
     it('the block reason starts with the exported tag', () => {
         expect(BLOCK_REASON_V1.startsWith(HOOK_FEEDBACK_TAG)).toBe(true);
     });
