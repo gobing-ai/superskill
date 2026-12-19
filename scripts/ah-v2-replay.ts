@@ -291,6 +291,8 @@ function defaultToolVersions(): Record<string, string> {
     return { superskill, runtime };
 }
 
+const VALID_VERDICTS = new Set<string>(['supported', 'contradicted', 'insufficient']);
+
 export function parseManifest(rawText: string): ReplayManifest {
     let parsed: unknown;
     try {
@@ -334,7 +336,12 @@ export function parseManifest(rawText: string): ReplayManifest {
         const expected: ReplayExpectedClaim[] = [];
         for (const expectedEntry of item.expected) {
             const e = expectedEntry as Record<string, unknown>;
-            if (typeof e.claim !== 'string' || typeof e.verdict !== 'string' || typeof e.category !== 'string') {
+            if (
+                typeof e.claim !== 'string' ||
+                typeof e.verdict !== 'string' ||
+                typeof e.category !== 'string' ||
+                !VALID_VERDICTS.has(e.verdict)
+            ) {
                 throw new Error(`manifest case ${item.id} has an invalid expected claim`);
             }
             expected.push({ claim: e.claim, verdict: e.verdict as VerdictValue, category: e.category });

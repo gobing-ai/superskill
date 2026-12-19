@@ -374,6 +374,19 @@ describe('H25 v2 replay — R1/R2/R3', () => {
         expect(() =>
             parseManifest(JSON.stringify({ ...base, cases: [{ ...base.cases[0], expected: [{ claim: 1 }] }] })),
         ).toThrow('invalid expected claim');
+        expect(() =>
+            parseManifest(
+                JSON.stringify({
+                    ...base,
+                    cases: [
+                        {
+                            ...base.cases[0],
+                            expected: [{ claim: 'x', verdict: 'maybe', category: 'bad-verdict' }],
+                        },
+                    ],
+                }),
+            ),
+        ).toThrow('invalid expected claim');
     });
 
     it('runs with default revision/versions and records label mismatches', async () => {
