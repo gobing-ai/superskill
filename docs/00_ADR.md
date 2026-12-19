@@ -2,9 +2,9 @@
 doc: 00_ADR
 owns: WHY — which cross-cutting decision was made, and the one-line reason
 authority: authoritative
-version: 1.19.0
+version: 1.20.0
 owner: Robin Min
-updated_at: 2026-12-15
+updated_at: 2026-12-18
 read_before: any structural change; add a dated entry before diverging from a decision
 edit_rules: 99 §6.1
 sync: [T1, T2]
@@ -913,9 +913,11 @@ an entry at all.
 
 ## ADR-045: Optional evidence-driven anti-hallucination remains Superskill-owned
 
-**Status:** Accepted (design) · **Date:** 2026-12-18
+**Status:** Accepted (2026-12-18, feature H25, tasks 0181–0184) · **Date:** 2026-12-18
 
 **Decision.** H25 introduces an optional environment-selected verification policy with the existing v1 guard as default. Superskill owns evidence policy and execution limits; existing Spur CLI capabilities may be consumed as optional external tools. No downstream changes or new configuration file are authorized. This amends ADR-015's pending workflow-launcher direction while retaining ADR-040's quiet default.
+
+**Amendment (2026-12-18, H25).** Built and verified (tasks 0181–0184; mechanism [03 §Anti-hallucination v2](03_ARCHITECTURE.md#anti-hallucination-v2-adr-045), shapes [04 §Plugin-level scripts directory](04_DESIGN.md#plugin-level-scripts-directory)). The decision is unchanged: `basic` — the v1 guard byte-for-byte — remains the default because the frozen-fixture replay failed the promotion gates (`v1-fixture-regression`, `false-positive-rate-regression`, token evidence unavailable). The optional semantic-decision and strict-research routes ship as structured capability skips until Spur attests per-call token bounds and a read-only contract; no downstream change or configuration file was added.
 
 **Why.** Claim-scoped verification and reusable proof can reduce unsupported claims and redundant model turns while preserving standalone operation and upstream ownership.
 

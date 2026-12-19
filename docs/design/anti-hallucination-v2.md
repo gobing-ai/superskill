@@ -1,4 +1,4 @@
-# H25 — Optional anti-hallucination v2 (accepted design, not yet built)
+# H25 — Optional anti-hallucination v2 (ADR-045 — shipped 2026-12-18, tasks 0181–0184)
 
 Confidence: MEDIUM — design assertions checked against this tree and installed CLI help at 2026-12-18; upstream provider limits were not re-verified.
 
@@ -64,7 +64,7 @@ before any downstream change.
 
 Normalize evidence failures to insufficient with stable machine reason; contradictions cite the exact failed claim and support a single concise repair. Shadow never changes v1 verdict. Standard/strict may block only a material contradicted or unresolved external claim with no adequate evidence; unsupported local assertions outside deterministic proof receive explicit unverified status at verification point. Preserve ADR-040 versioned feedback and host-native allow/block envelope; unknown or missing payload fails open. Never use fallback as a positive. No raw secret, transcript or tool output in diagnostics.
 
-## Implementation order and verification
+## Implementation order and verification (plan — all four steps shipped 2026-12-18; outcome records below)
 
 1. Mode parity and tests (R1); lock v1 behavior and host outputs.
 2. Claim/evidence contract, deterministic checks and bounded reuse (R4/R5); use local receipt fixtures with compound adversarial negatives and exact scope mismatch cases.

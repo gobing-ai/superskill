@@ -2,10 +2,10 @@
 doc: 03_ARCHITECTURE
 owns: HOW — module boundaries, data flow, runtime model, invariants, rationale-in-depth
 authority: derived
-version: 2.24.0
+version: 2.25.0
 derived_from: [00_ADR, 01_PRD]
 owner: Robin Min
-updated_at: 2026-12-15
+updated_at: 2026-12-18
 read_before: cross-module, seam, or schema work
 edit_rules: 99 §6.4
 sync: [T1]
@@ -897,6 +897,26 @@ result alongside plugin-manifest rows and never writes a lock directly.
     Project-scoped skill analysis shipped under ADR-043 (detail: [04 §Project history snapshot](04_DESIGN.md#project-history-snapshot-and-attributable-skill-trends-adr-043-h23)). Structured check reports remain proposed under ADR-044 ([H24 design](design/mcp-read-only-follow-ups.md#h24-update-check-and-grok-bot-doctor)).
 13. **Warm marketplace caches are freshness-checked, never age-trusted.** Every remote marketplace resolution probes the requested ref's current commit before reusing a matching cache; reuse additionally requires a parseable identity marker matching the locator and the probed commit. A probe failure may fall back only to a manifest-bearing cache of matching-or-unknown identity, with one stderr warning, an untouched marker, and no claimed freshness; refresh failures preserve the previous snapshot via transaction rollback.
 
-## Anti-hallucination v2 (accepted design — ADR-045; not yet built)
+## Anti-hallucination v2 (ADR-045)
 
-See [H25 design](design/anti-hallucination-v2.md) for the Superskill-owned optional verification flow, evidence contracts, runtime bounds and external Spur integration seam.
+Shipped 2026-12-18 (feature H25, tasks 0181–0184). An optional, environment-selected verification policy layered on the v1 guard. `basic` — the v1 behavior byte-for-byte — remains the default because the frozen-fixture replay failed the promotion gates (ADR-045 amendment). Shapes, limits and the env contract: [04 §Plugin-level scripts directory](04_DESIGN.md#plugin-level-scripts-directory); evidence contracts and runtime bounds: [H25 design](design/anti-hallucination-v2.md).
+
+**Boundaries.** Three modules under `plugins/cc/scripts/anti-hallucination/`, each with one owner:
+
+| Module | Owns |
+| --- | --- |
+| `ah_guard.ts` | Mode resolution from `SUPERSKILL_AH_MODE`, the response-text verdict, Stop-context extraction, and the v1 block reason and feedback tag |
+| `evidence.ts` | Claim classification, claim-scoped deterministic evidence evaluation under a deadline, and the process-local evidence cache |
+| `spur-verification.ts` | Explicit `--verify-evidence` requests: bounded JSON, one read-only Spur child query, deadline, output caps and the redacted evidence file |
+
+Every host entry point — `superskill hook run cc anti-hallucination`, Pi `agent_before_settle`, `validate_response`, and the compiled `hook run` / `script run` adapters — resolves the mode from the same env key and calls the same engine; no entry point carries its own policy.
+
+**Data flow.** Two paths only. *Stop/settlement path* (`runStopGuard`): `off` short-circuits before payload parsing or transcript reads; `basic` runs v1 unchanged; `shadow` emits the v1 verdict and computes only an in-memory sanitized comparison; `standard`/`strict` evaluate local evidence under the local budget and fall back to v1 when it is exhausted. *Explicit path* (`validate_response --verify-evidence`): bounded JSON request → optional read-only Spur status/check query → one redacted evidence file per call; the semantic-decision and strict-research routes emit structured capability skips until Spur attests per-call token bounds and a read-only contract. Nothing on either path is inferred: unsupported grammar or missing provenance yields `insufficient`.
+
+**Invariants.**
+
+14. **v1 is preserved byte-for-byte.** With the env unset, `basic` produces the v1 verdict with `BLOCK_REASON_V1` opened by `[anti-hallucination/v1]`; the tracked `validate_response.mjs` twin is generated from the same source by `build:scripts` and its v1 behavior is test-pinned.
+15. **Mode resolution is total and silent on the value.** Absent, empty or invalid → `basic`; an invalid value emits one stderr diagnostic that never echoes the value.
+16. **Evidence is exact-matched and bounded.** Only the frozen supported forms (matched test/receipt counts, matched `--version`/help output, exact quoted local/ADR source facts from a confined reread) can yield `supported`; every claim-scoped evaluation runs under a deadline, and the cache revalidates by digest, scope and version.
+17. **Stop never spawns.** Subprocesses exist only on the explicit `--verify-evidence` path: argv-only with `shell:false`, a minimal env carrying `SUPERSKILL_AH_MODE=off`, and an owned-tree kill when the deadline expires.
+18. **Promotion is measured, not toggled.** `scripts/ah-replay.ts --v2` replays the frozen sanitized manifest across every mode and is the only promotion evidence; with any gate failed or unavailable the report records `defaultMode:'basic'`, `promotedMode:null` and the reasons — the state on the current fixture set.
