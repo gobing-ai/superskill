@@ -6,6 +6,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+## [0.4.7] - 2026-12-18
+
+### Added
+
+- Implement optional evidence-driven anti-hallucination v2 modes (`shadow`, `standard`, `strict`; `basic` remains default) with claim-scoped evidence evaluation, bounded `--verify-evidence` Spur queries, and a v2 replay harness (76945ae6)
+  <!-- src: plugins/cc/scripts/anti-hallucination/ah_guard.ts:160 · confidence: HIGH -->
+
+### Fixed
+
+- Accept version, command and quoted-source evidence only from standalone exact assertions, bind decision receipts to the submitted evidence digest, and cap piped verification input (96256930)
+  <!-- src: plugins/cc/scripts/anti-hallucination/evidence.ts:154 · confidence: HIGH -->
+- Reject expected claims with unknown verdict labels when parsing v2 replay manifests (568daf0d)
+  <!-- src: scripts/ah-v2-replay.ts:343 · confidence: HIGH -->
+
+### Changed
+
+- Record ADR-045 and the H25 design for optional claim-scoped evidence verification with ready tasks 0181–0184 (8844d446)
+  <!-- src: docs/00_ADR.md:914 · confidence: HIGH -->
+- Amend ADR-045 and the architecture with H25 as built, retaining `basic` as default after the replay failed the promotion gates (66f051d2)
+  <!-- src: docs/00_ADR.md:920 · confidence: HIGH -->
+- Mark feature H25 done and refresh feature rosters (ccffc499)
+  <!-- src: docs/features/INDEX.md:54 · confidence: HIGH -->
+
 ## [0.4.5] - 2026-12-18
 
 ### Added
