@@ -124,6 +124,39 @@ the text submitted for validation — passing only `answer` would discard the ev
 reads. Confidence and verification fields are prose the validator does not require. Use
 `node "$(superskill script path cc anti-hallucination/validate_response.mjs)"` (or the optional
 `superskill script run cc validate-response`) for the text check. Schema validity is a separate check.
+Set `SUPERSKILL_AH_MODE` (`off|basic|shadow|standard|strict`) to opt in or out per invocation; absent,
+empty or invalid values use `basic` (invalid prints one stderr diagnostic). No config file is required.
+
+## Explicit Evidence Verification (`--verify-evidence`)
+
+The staged validator also serves explicit verification points:
+
+```bash
+node "$(superskill script path cc anti-hallucination/validate_response.mjs)" --verify-evidence <<'JSON'
+{"schemaVersion":1,"responseText":"Task 0182 is done.","taskWbs":"0182"}
+JSON
+```
+
+- Request (stdin JSON, 64 KiB raw cap): `{schemaVersion: 1, responseText: string, taskWbs?: "NNNN", featureId?: "H25"}`.
+  Invalid JSON/shape/identifiers return `{schemaVersion:1,error:{code,message}}` at exit 1. Unknown fields
+  (commands, evidence paths) are ignored — only pinned read-only command shapes can run.
+- Result (stdout JSON): `{schemaVersion:1,mode,verdicts,metrics}` with sanitized verdicts/counters only
+  (claim IDs, reasons, methods; `metrics.tokens.status` is `unavailable` when no provider usage exists).
+  Exit 0 when the mode permits/claims are supported, 1 on policy violation or malformed request.
+- Modes: `off` allows; `basic` and `shadow` keep v1 exit semantics and never execute Spur (shadow's
+  verdicts are comparison-only); `standard`/`strict` start from local deterministic proof. A single
+  optional read-only Spur query (`task|feature show|check` with validated identifiers) may resolve
+  exact recorded status/check claims — recorded status or gate result only, not independent
+  correctness. Semantic `decision run task-evidence-support` runs only when the descriptor attests
+  per-call token bounds and read-only execution; strict agent research additionally requires a
+  proven read-only agent contract. Otherwise the routes are skipped with structured
+  `metrics.capabilitySkips` reasons and `metrics.capabilityGap` set (no untrusted exit-zero/fallback
+  result is ever accepted as support).
+- Bounds: one shared 30 s monotonic deadline across probes/calls, 64 KiB combined child stdout/stderr
+  cap, argv-only children with minimal env (`SUPERSKILL_AH_MODE=off`), 8 KiB redacted evidence file
+  (mode 0600) removed after the call, owned children killed on timeout/overflow.
+- `superskill script run cc validate-response` remains the synchronous, argv-less local-only form
+  and is unchanged.
 
 ## Design Rule
 

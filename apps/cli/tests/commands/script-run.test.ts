@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, mock, spyOn } from 'bun:test';
-import { removeEnvVar, setEnvVar } from '@gobing-ai/superskill-core';
+import { getEnvVar, removeEnvVar, setEnvVar } from '@gobing-ai/superskill-core';
 import { Command } from 'commander';
 import { isGlobalSilent, setGlobalSilent } from '../../../../plugins/cc/scripts/anti-hallucination/logger';
 import { main as sourceMain } from '../../../../plugins/cc/scripts/anti-hallucination/validate_response';
@@ -142,6 +142,58 @@ describe('cc/validate-response adapter', () => {
         const { code, out } = capture('cc', 'validate-response', { env: { RESPONSE_TEXT: SHORT_PASS } });
         expect(code).toBe(0);
         expect(JSON.parse(out.trim()).ok).toBe(true);
+    });
+
+    it('off allows a violation at exit 0; shadow keeps exit 1; invalid warns on stderr only', () => {
+        const off = capture('cc', 'validate-response', {
+            env: { RESPONSE_TEXT: VIOLATION, SUPERSKILL_AH_MODE: 'off' },
+        });
+        expect(off.code).toBe(0);
+        expect(JSON.parse(off.out.trim())).toEqual({ ok: true, reason: 'Anti-hallucination disabled' });
+        expect(off.err).toBe('');
+
+        const basic = capture('cc', 'validate-response', { env: { RESPONSE_TEXT: VIOLATION } });
+        const shadow = capture('cc', 'validate-response', {
+            env: { RESPONSE_TEXT: VIOLATION, SUPERSKILL_AH_MODE: 'shadow' },
+        });
+        expect(shadow.code).toBe(1);
+        expect(shadow.out).toBe(basic.out);
+        expect(shadow.err).toBe('');
+
+        const invalid = capture('cc', 'validate-response', {
+            env: { RESPONSE_TEXT: VIOLATION, SUPERSKILL_AH_MODE: 'bogus-mode' },
+        });
+        expect(invalid.code).toBe(1);
+        expect(JSON.parse(invalid.out.trim()).ok).toBe(false);
+        expect(invalid.err).toContain('SUPERSKILL_AH_MODE');
+        expect(invalid.err).not.toContain('bogus-mode');
+
+        // Standard/strict use the claim-scoped local evaluator: a violation blocks with a
+        // claim-specific reason code while keeping the tagged feedback contract.
+        for (const mode of ['standard', 'strict']) {
+            const strict = capture('cc', 'validate-response', {
+                env: { RESPONSE_TEXT: VIOLATION, SUPERSKILL_AH_MODE: mode },
+            });
+            expect(strict.code).toBe(1);
+            const parsed = JSON.parse(strict.out.trim());
+            expect(parsed.ok).toBe(false);
+            expect(parsed.reason).toContain('[anti-hallucination/v1]');
+            expect(parsed.issues).toContain('missing-proof');
+            expect(strict.err).toBe('');
+        }
+    });
+
+    it('reads the mode from the injected env rather than the ambient process env', () => {
+        const originalMode = getEnvVar('SUPERSKILL_AH_MODE');
+        setEnvVar('SUPERSKILL_AH_MODE', 'off');
+        try {
+            const injected = capture('cc', 'validate-response', { env: { RESPONSE_TEXT: VIOLATION } });
+            expect(injected.code).toBe(1);
+            expect(JSON.parse(injected.out.trim()).ok).toBe(false);
+            expect(injected.err).toBe('');
+        } finally {
+            setEnvVar('SUPERSKILL_AH_MODE', originalMode);
+        }
     });
 });
 

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:te
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { getEnvVar } from '@gobing-ai/superskill-core';
+import { getEnvVar, setEnvVar } from '@gobing-ai/superskill-core';
 import type { PipeProcess, ProcessExecutor } from '@gobing-ai/ts-runtime';
 import { Command } from 'commander';
 import {
@@ -569,6 +569,114 @@ describe('hook run — cc/anti-hallucination (Stop, canonical output contract)',
         );
         expect(JSON.parse(allowed.out)).toEqual({});
         expect(allowed.code).toBe(0);
+    });
+
+    it('honors SUPERSKILL_AH_MODE from the injected env: off allows, shadow blocks, invalid warns on stderr only', async () => {
+        const args = JSON.stringify({
+            messages: [
+                {
+                    role: 'assistant',
+                    content: 'The library version 2.3.1 API uses the new documentation method for the framework.',
+                },
+            ],
+        });
+        const off = await capture('cc', 'anti-hallucination', { ARGUMENTS: args, SUPERSKILL_AH_MODE: 'off' }, '');
+        expect(JSON.parse(off.out)).toEqual({});
+        expect(off.code).toBe(0);
+        expect(off.err).toBe('');
+
+        const denyOff = await capture(
+            'cc',
+            'anti-hallucination',
+            { ARGUMENTS: args, SUPERSKILL_AH_MODE: 'off' },
+            '',
+            'deny',
+        );
+        expect(JSON.parse(denyOff.out)).toEqual({ hookSpecificOutput: { hookEventName: 'AfterAgent' } });
+        expect(denyOff.code).toBe(0);
+        expect(denyOff.err).toBe('');
+
+        const basic = await capture('cc', 'anti-hallucination', { ARGUMENTS: args, SUPERSKILL_AH_MODE: 'basic' }, '');
+        const shadow = await capture('cc', 'anti-hallucination', { ARGUMENTS: args, SUPERSKILL_AH_MODE: 'shadow' }, '');
+        expect(shadow.out).toBe(basic.out);
+        expect(JSON.parse(shadow.out).decision).toBe('block');
+        expect(shadow.err).toBe('');
+
+        const invalid = await capture(
+            'cc',
+            'anti-hallucination',
+            { ARGUMENTS: args, SUPERSKILL_AH_MODE: 'bogus-mode' },
+            '',
+        );
+        expect(JSON.parse(invalid.out).decision).toBe('block');
+        expect(invalid.code).toBe(0);
+        expect(invalid.err).toContain('SUPERSKILL_AH_MODE');
+        expect(invalid.err).not.toContain('bogus-mode');
+    });
+
+    it('reads the mode from the injected env rather than the ambient process env', async () => {
+        const originalMode = getEnvVar('SUPERSKILL_AH_MODE');
+        const originalArguments = getEnvVar('ARGUMENTS');
+        setEnvVar('SUPERSKILL_AH_MODE', 'off');
+        try {
+            const args = JSON.stringify({
+                messages: [
+                    {
+                        role: 'assistant',
+                        content: 'The library version 2.3.1 API uses the new documentation method for the framework.',
+                    },
+                ],
+            });
+            const injected = await capture('cc', 'anti-hallucination', { ARGUMENTS: args }, '');
+            expect(JSON.parse(injected.out).decision).toBe('block');
+            expect(injected.err).toBe('');
+        } finally {
+            setEnvVar('SUPERSKILL_AH_MODE', originalMode);
+            setEnvVar('ARGUMENTS', originalArguments);
+        }
+    });
+
+    it('standard mode allows a matched paired receipt from the transcript while basic blocks; shadow keeps v1', async () => {
+        const dir = mkdtempSync(join(tmpdir(), 'superskill-ah-hook-'));
+        const path = join(dir, 'session.jsonl');
+        const claim = 'The installed spur version is 0.4.70';
+        writeFileSync(
+            path,
+            [
+                JSON.stringify({ type: 'user', message: { role: 'user', content: 'run version check' } }),
+                JSON.stringify({
+                    type: 'assistant',
+                    message: {
+                        role: 'assistant',
+                        content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'spur --version' } }],
+                    },
+                }),
+                JSON.stringify({
+                    type: 'user',
+                    message: {
+                        role: 'user',
+                        content: [{ type: 'tool_result', tool_use_id: 't1', content: '0.4.70' }],
+                    },
+                }),
+                JSON.stringify({
+                    type: 'assistant',
+                    message: { role: 'assistant', content: [{ type: 'text', text: claim }] },
+                }),
+            ].join('\n'),
+        );
+        try {
+            const stdin = JSON.stringify({ transcript_path: path });
+            const basic = await capture('cc', 'anti-hallucination', { SUPERSKILL_AH_MODE: 'basic' }, stdin);
+            expect(JSON.parse(basic.out).decision).toBe('block');
+            const shadow = await capture('cc', 'anti-hallucination', { SUPERSKILL_AH_MODE: 'shadow' }, stdin);
+            expect(shadow.out).toBe(basic.out);
+            const standard = await capture('cc', 'anti-hallucination', { SUPERSKILL_AH_MODE: 'standard' }, stdin);
+            expect(JSON.parse(standard.out)).toEqual({});
+            expect(standard.code).toBe(0);
+            expect(standard.err).toBe('');
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
     });
 
     it('verifies the omp agent_end event delivered on stdin (no ARGUMENTS set)', async () => {

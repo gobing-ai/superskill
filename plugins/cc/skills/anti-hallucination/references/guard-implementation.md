@@ -32,6 +32,47 @@ A passing result means that response patterns matched. It does not prove that ev
 supported, that a citation is relevant or current, or that the answer is true. The host remains
 responsible for permissions, source access, and any consequential review.
 
+## Mode Selection (`SUPERSKILL_AH_MODE`)
+
+`resolveAhMode(raw)` reads exact lowercase `off|basic|shadow|standard|strict`; undefined, empty or
+any other value resolves to `basic`, and an invalid value yields one stderr diagnostic (via
+`ahModeDiagnostic`) that never echoes the value. `evaluateResponse(text, mode, turnTools?, options?)` is the
+single local mode seam: `off` allows before payload parsing/transcript reads/verification; `basic`
+and `shadow` return the v1 verdict (`shadow` also computes an in-memory sanitized comparison, never
+written to host output); `standard`/`strict` decide with the claim-scoped local evaluator and fall
+back to v1 when the 100 ms budget is exhausted. The compiled `hook run`/`script run` adapters read
+the mode from their injected `env` object (never ambient `process.env`); the direct scripts and Pi
+adapter use `lib/env`'s `getEnvVar`. Manual host opt-in is the env var alone — no config file or
+external dependency.
+
+### Claim-scoped evidence (0182, `evidence.ts`)
+
+Standard/strict classify material claims and accept only these frozen deterministic forms:
+
+- **Test/completion claims**: pass/fail counts matched against a same-turn successful tool result
+  for the claimed command, or a structured receipt (`passed: true` proves; `passed: false`
+  contradicts). A zero exit or `exit 0` text alone never certifies a claim.
+- **Version claims**: a matched `<tool> --version` result reporting exactly the claimed version
+  (a different reported version contradicts).
+- **CLI flag claims**: a matched command result containing every claimed `--flag`; absence in output
+  stays insufficient (never inferred as contradiction).
+- **Local/ADR source facts**: a quoted exact string plus `path[:line]` where the repo-relative
+  target is inside the canonical project root (no absolute path, `..`, symlink escape, nonregular
+  file, or secret-bearing path/content — `invalid-proof`) and the bounded 64 KiB reread contains the
+  exact quote on that line (a missing quote is `insufficient`, not contradiction).
+
+Claude Code transcript tool results count only when paired by unique id within the current
+non-sidechain turn with a valid non-error result shape; error, duplicate, unmatched, previous-turn,
+malformed and truncated records are rejected. Other host payloads stay text-only.
+
+Unsupported grammar or missing provenance stays `insufficient` (`missing-proof` /
+`unsupported-shape`); stale (>24h mutable, wrong scope/tool version/dirty source digest) is
+`stale-proof`; deadline exhaustion is `budget`. Bounds: 20 claims, 32 records, 64 KiB per source,
+100 ms additional local work target, process-local cache (invocation or Pi session) revalidated by
+digest every reuse. Standard/strict block only material external/test/completion/tool claims that
+are contradicted or insufficient with a tagged claim-specific reason; unresolved local/ADR claims
+stay insufficient in the comparison without blocking the Stop path.
+
 ## Exit Codes
 
 | Code | Meaning |

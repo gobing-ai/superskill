@@ -2,11 +2,11 @@
 schema_version: 1
 id: "H25"
 name: "Optional Anti-Hallucination v2 evidence-driven verification"
-status: backlog
+status: active
 priority: P2
 tags: []
 created_at: "2026-12-19T00:32:10.328Z"
-updated_at: "2026-12-19T00:32:34.839Z"
+updated_at: "2026-12-19T01:06:07.724Z"
 ---
 
 # H25: Optional Anti-Hallucination v2 evidence-driven verification
@@ -84,7 +84,7 @@ Feature: Optional Anti-Hallucination v2 evidence-driven verification
 | WBS | Task | Status |
 | --- | ---- | ------ |
 | 0184 | Measure anti-hallucination v2 against baseline and prepare rollout evidence | todo |
-| 0181 | Introduce optional anti-hallucination modes across host entry points | todo |
+| 0181 | Introduce optional anti-hallucination modes across host entry points | testing |
 | 0183 | Add bounded optional Spur verification for unresolved claims | todo |
 | 0182 | Verify claim-scoped evidence and invalidate stale proof | todo |
 <!-- END AUTO-GENERATED -->
@@ -92,3 +92,6 @@ Feature: Optional Anti-Hallucination v2 evidence-driven verification
 ## Notes
 
 ## History
+
+- 2026-12-19T01:06:07.724Z backlog → active (system)
+

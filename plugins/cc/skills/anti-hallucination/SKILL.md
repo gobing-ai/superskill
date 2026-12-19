@@ -206,6 +206,8 @@ non-obvious constraint; a verification date alone does not keep code correct. Fo
 
 The guard engine at `plugins/cc/scripts/anti-hallucination/ah_guard.ts` provides heuristic Stop-hook validation for supported hosts. A pass means recognizable response patterns were found; it does not prove that sources were consulted, citations are correct, or claims are true. See `references/guard-implementation.md` for integration details.
 
+**Mode (opt-in, no config file).** Set `SUPERSKILL_AH_MODE` to `off`, `basic` (default), `shadow`, `standard` or `strict` — exact lowercase. Missing, empty or invalid values fall back to `basic`; an invalid value prints one stderr diagnostic that does not echo it. `off` allows without checking; `shadow` emits the `basic` verdict and computes only an in-memory sanitized comparison; `standard`/`strict` use the claim-scoped local evidence evaluator (matched receipts/source rereads only; unsupported forms stay `insufficient`). Manual host opt-in is just this environment variable; no additional config or dependency is required.
+
 ## Platforms Without Hooks
 
 If the active host has no applicable hook enforcement, apply the evidence and provenance protocol

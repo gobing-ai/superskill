@@ -12,9 +12,17 @@
  * `superskill hook run cc anti-hallucination` for hook enforcement.
  */
 
-import { readPipedStdin, verifyAntiHallucinationProtocol } from './ah_guard';
+import {
+    AH_MODE_ENV,
+    type AhMode,
+    ahModeDiagnostic,
+    evaluateResponse,
+    readPipedStdin,
+    resolveAhMode,
+} from './ah_guard';
 import { getEnvVar } from './lib/env';
 import { logger } from './logger';
+import { parseVerifyEvidenceRequest, runVerifyEvidence } from './spur-verification';
 
 interface ValidationResult {
     ok: boolean;
@@ -24,12 +32,15 @@ interface ValidationResult {
 
 type ReadStdin = () => Promise<string>;
 
-export function validateResponseText(text: string | undefined): ValidationResult {
+export function validateResponseText(
+    text: string | undefined,
+    mode: AhMode = resolveAhMode(getEnvVar(AH_MODE_ENV)),
+): ValidationResult {
     if (!text || text.trim().length === 0) {
         return { ok: true, reason: 'No response text provided' };
     }
 
-    return verifyAntiHallucinationProtocol(text);
+    return evaluateResponse(text, mode);
 }
 
 export async function readStdinText(
@@ -47,9 +58,32 @@ export async function readStdinText(
     }
 }
 
-export async function main(): Promise<number> {
+export async function main(
+    argv: readonly string[] = process.argv.slice(2),
+    readRequest?: () => Promise<string | undefined>,
+): Promise<number> {
+    if (argv.includes('--verify-evidence')) {
+        const rawMode = getEnvVar(AH_MODE_ENV);
+        const mode = resolveAhMode(rawMode);
+        const diagnostic = ahModeDiagnostic(rawMode);
+        if (diagnostic) logger.error(diagnostic);
+        // Explicit JSON request only: RESPONSE_TEXT is intentionally ignored on this path.
+        const rawRequest = (await (readRequest ?? readStdinText)()) ?? '';
+        const parsed = parseVerifyEvidenceRequest(rawRequest);
+        if (!parsed.ok) {
+            logger.log(JSON.stringify(parsed.error));
+            return 1;
+        }
+        const outcome = await runVerifyEvidence(parsed.request, { mode });
+        logger.log(JSON.stringify(outcome.result));
+        return outcome.exitCode;
+    }
+    const rawMode = getEnvVar(AH_MODE_ENV);
+    const mode = resolveAhMode(rawMode);
     const responseText = getEnvVar('RESPONSE_TEXT') ?? (await readStdinText());
-    const result = validateResponseText(responseText);
+    const result = validateResponseText(responseText, mode);
+    const diagnostic = ahModeDiagnostic(rawMode);
+    if (diagnostic) logger.error(diagnostic);
 
     logger.log(JSON.stringify(result));
 

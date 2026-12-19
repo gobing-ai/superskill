@@ -9,11 +9,15 @@ import {
     resolveStdinTimeoutMs as resolveStdinTimeoutMsFromCli,
 } from '../../../../../apps/cli/src/stdin.ts';
 import {
+    AH_MODE_ENV,
+    ahModeDiagnostic,
     BLOCK_REASON_V1,
     buildStopOutput,
     DEFAULT_STDIN_TIMEOUT_MS,
+    evaluateResponse,
     extractLastAssistantFromTranscript,
     extractLastAssistantMessage,
+    extractTurnToolEvidence,
     extractTurnToolNames,
     HOOK_FEEDBACK_TAG,
     hasConfidenceLevel,
@@ -25,6 +29,7 @@ import {
     readPipedStdin,
     readTranscriptForStop,
     requiresExternalVerification,
+    resolveAhMode,
     resolveStdinTimeoutMs,
     resolveStopContext,
     runStopGuard,
@@ -1376,5 +1381,334 @@ describe('exit evidence in prose form (F4–F5)', () => {
 
     it('F5: a bare "exits" without a number is not evidence', () => {
         expect(hasSourceCitations('the loop exits early when done')).toBe(false);
+    });
+});
+
+function transcript(entries: unknown[]): string {
+    return entries.map((entry) => JSON.stringify(entry)).join('\n');
+}
+const userPrompt = (content: unknown) => ({ type: 'user', message: { role: 'user', content } });
+const assistantMessage = (content: unknown, extra: Record<string, unknown> = {}) => ({
+    type: 'assistant',
+    message: { role: 'assistant', content },
+    ...extra,
+});
+const toolUse = (id: string, command: string, name = 'Bash') => ({
+    type: 'tool_use',
+    id,
+    name,
+    input: { command },
+});
+const toolResult = (id: string, content: unknown, extra: Record<string, unknown> = {}) => ({
+    type: 'tool_result',
+    tool_use_id: id,
+    content,
+    ...extra,
+});
+
+describe('H25 R1: paired same-turn tool evidence', () => {
+    const paired = transcript([
+        userPrompt('run tests'),
+        assistantMessage([toolUse('t1', 'bun test tests/foo.test.ts')]),
+        userPrompt([toolResult('t1', '1626 pass\n0 fail')]),
+    ]);
+
+    it('pairs a unique successful tool_use with its same-turn tool_result and keeps names intact', () => {
+        expect(extractTurnToolEvidence(paired)).toEqual([
+            { id: 't1', name: 'Bash', command: 'bun test tests/foo.test.ts', output: '1626 pass\n0 fail' },
+        ]);
+        expect(extractTurnToolNames(paired)).toEqual(['Bash']);
+    });
+
+    it('rejects error results as evidence while keeping the turn tool name', () => {
+        const transcriptText = transcript([
+            userPrompt('run tests'),
+            assistantMessage([toolUse('t1', 'bun test')]),
+            userPrompt([toolResult('t1', 'boom', { is_error: true })]),
+        ]);
+        expect(extractTurnToolEvidence(transcriptText)).toEqual([]);
+        expect(extractTurnToolNames(transcriptText)).toEqual(['Bash']);
+    });
+
+    it('rejects duplicate use ids, duplicate results, unpaired uses and unknown results', () => {
+        const duplicateUse = transcript([
+            userPrompt('q'),
+            assistantMessage([toolUse('t1', 'bun test'), toolUse('t1', 'bun test')]),
+            userPrompt([toolResult('t1', '2 pass\n0 fail')]),
+        ]);
+        const duplicateResult = transcript([
+            userPrompt('q'),
+            assistantMessage([toolUse('t1', 'bun test')]),
+            userPrompt([toolResult('t1', '2 pass'), toolResult('t1', '2 pass')]),
+        ]);
+        const unpaired = transcript([userPrompt('q'), assistantMessage([toolUse('t1', 'bun test')])]);
+        const unknown = transcript([
+            userPrompt('q'),
+            assistantMessage([{ type: 'text', text: 'Done.' }]),
+            userPrompt([toolResult('ghost', '2 pass')]),
+        ]);
+        for (const fixture of [duplicateUse, duplicateResult, unpaired, unknown]) {
+            expect(extractTurnToolEvidence(fixture)).toEqual([]);
+        }
+    });
+
+    it('rejects previous-turn pairs, sidechain entries, malformed results and truncated lines', () => {
+        const previousTurn = transcript([
+            userPrompt('first'),
+            assistantMessage([toolUse('t1', 'bun test')]),
+            userPrompt('second'),
+            userPrompt([toolResult('t1', '2 pass\n0 fail')]),
+        ]);
+        const sidechain = transcript([
+            userPrompt('q'),
+            assistantMessage([toolUse('t1', 'bun test')], { isSidechain: true }),
+            userPrompt([toolResult('t1', '2 pass\n0 fail')], { isSidechain: true }),
+        ]);
+        const malformed = transcript([
+            userPrompt('q'),
+            assistantMessage([toolUse('t1', 'bun test')]),
+            userPrompt([toolResult('t1', [{ type: 'image' }])]),
+        ]);
+        const truncated = `${paired}\n{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t2"`;
+        for (const fixture of [previousTurn, sidechain, malformed]) {
+            expect(extractTurnToolEvidence(fixture)).toEqual([]);
+        }
+        expect(extractTurnToolEvidence(truncated)).toHaveLength(1);
+    });
+});
+
+describe('H25 R3: shadow and standard local evaluation in runStopGuard', () => {
+    const TEST_CLAIM = 'The installed spur version is 0.4.70';
+
+    function writeTranscriptFile(): string {
+        const dir = mkdtempSync(join(tmpdir(), 'superskill-ah-v2-'));
+        const path = join(dir, 'session.jsonl');
+        writeFileSync(
+            path,
+            transcript([
+                userPrompt('run the suite'),
+                assistantMessage([toolUse('t1', 'spur --version')]),
+                userPrompt([toolResult('t1', '0.4.70')]),
+                assistantMessage([{ type: 'text', text: TEST_CLAIM }]),
+            ]),
+        );
+        return path;
+    }
+
+    it('shadow keeps the exact v1 output and returns a sanitized comparison summary', () => {
+        const path = writeTranscriptFile();
+        try {
+            const stdin = JSON.stringify({ transcript_path: path });
+            const basic = runStopGuard(undefined, stdin, 'block', 'basic');
+            const shadow = runStopGuard(undefined, stdin, 'block', 'shadow');
+            expect(shadow.output).toBe(basic.output);
+            expect(JSON.parse(shadow.output).decision).toBe('block');
+            expect(shadow.comparison?.counters).toMatchObject({ claims: 1, supported: 1 });
+            const serialized = JSON.stringify(shadow.comparison);
+            expect(serialized).not.toContain(TEST_CLAIM);
+            expect(serialized).not.toContain('spur --version');
+        } finally {
+            rmSync(join(path, '..'), { recursive: true, force: true });
+        }
+    });
+
+    it('standard allows a claim backed by the matched successful receipt while basic blocks', () => {
+        const path = writeTranscriptFile();
+        try {
+            const stdin = JSON.stringify({ transcript_path: path });
+            expect(JSON.parse(runStopGuard(undefined, stdin, 'block', 'basic').output).decision).toBe('block');
+            const standard = runStopGuard(undefined, stdin, 'block', 'standard');
+            expect(JSON.parse(standard.output)).toEqual({});
+            expect(standard.comparison?.verdicts[0]).toMatchObject({ value: 'supported', reason: 'supported-exact' });
+        } finally {
+            rmSync(join(path, '..'), { recursive: true, force: true });
+        }
+    });
+
+    it('standard blocks a contradicted count with a tagged claim-specific reason', () => {
+        const path = writeTranscriptFile();
+        try {
+            const dir = join(path, '..');
+            const stdin = JSON.stringify({ transcript_path: path });
+            expect(runStopGuard(undefined, stdin, 'block', 'standard').comparison?.verdicts[0].value).toBe('supported');
+            // Overwrite the receipt with a failing count for the same command.
+            rmSync(path);
+            const failingPath = join(dir, 'failing.jsonl');
+            writeFileSync(
+                failingPath,
+                transcript([
+                    userPrompt('run the suite'),
+                    assistantMessage([toolUse('t1', 'spur --version')]),
+                    userPrompt([toolResult('t1', '0.4.69')]),
+                    assistantMessage([{ type: 'text', text: TEST_CLAIM }]),
+                ]),
+            );
+            const stdinFailing = JSON.stringify({ transcript_path: failingPath });
+            const result = runStopGuard(undefined, stdinFailing, 'block', 'standard');
+            const parsed = JSON.parse(result.output);
+            expect(parsed.decision).toBe('block');
+            expect(parsed.reason).toContain(HOOK_FEEDBACK_TAG);
+            expect(parsed.reason).toContain('contradicted-exact');
+            expect(result.comparison?.verdicts[0].value).toBe('contradicted');
+        } finally {
+            rmSync(join(path, '..'), { recursive: true, force: true });
+        }
+    });
+
+    it('degrades to the v1 verdict when the local budget is exhausted', () => {
+        const path = writeTranscriptFile();
+        try {
+            const stdin = JSON.stringify({ transcript_path: path });
+            const basic = runStopGuard(undefined, stdin, 'block', 'basic');
+            let ticks = 0;
+            const standard = runStopGuard(undefined, stdin, 'block', 'standard', undefined, {
+                monotonic: () => (ticks++ === 0 ? 0 : 1000),
+                deadlineMs: 100,
+            });
+            expect(standard.output).toBe(basic.output);
+            expect(standard.comparison?.counters.budgetExhausted).toBe(true);
+        } finally {
+            rmSync(join(path, '..'), { recursive: true, force: true });
+        }
+    });
+
+    it('standard stays allow for an unresolved local source claim (no external block)', () => {
+        const root = mkdtempSync(join(tmpdir(), 'ah-scope-'));
+        try {
+            const scope = { project: root };
+            const stdin = JSON.stringify({
+                messages: [{ role: 'assistant', content: 'The file states "Absent quote" at `doc.md:1`.' }],
+            });
+            const result = runStopGuard(undefined, stdin, 'block', 'standard', undefined, { scope });
+            expect(JSON.parse(result.output)).toEqual({});
+            expect(result.comparison?.verdicts[0]).toMatchObject({ value: 'insufficient', reason: 'invalid-proof' });
+        } finally {
+            rmSync(root, { recursive: true, force: true });
+        }
+    });
+});
+
+const MODE_CLAIM =
+    'The library API added a new method in version 3.1 and the endpoint returns JSON without any cited source.';
+
+describe('R1: SUPERSKILL_AH_MODE resolution', () => {
+    it('resolves exact lowercase modes; missing/empty default to basic; invalid falls back to basic', () => {
+        expect(resolveAhMode(undefined)).toBe('basic');
+        expect(resolveAhMode('')).toBe('basic');
+        for (const mode of ['off', 'basic', 'shadow', 'standard', 'strict'] as const) {
+            expect(resolveAhMode(mode)).toBe(mode);
+        }
+        // exact lowercase only: casing and padding are invalid values, not aliases
+        expect(resolveAhMode('OFF')).toBe('basic');
+        expect(resolveAhMode(' off')).toBe('basic');
+        expect(resolveAhMode('verbose')).toBe('basic');
+    });
+
+    it('emits one diagnostic for an invalid value without echoing it', () => {
+        expect(ahModeDiagnostic(undefined)).toBeUndefined();
+        expect(ahModeDiagnostic('')).toBeUndefined();
+        expect(ahModeDiagnostic('strict')).toBeUndefined();
+        const diagnostic = ahModeDiagnostic('super-secret-bogus-value');
+        expect(diagnostic).toContain(AH_MODE_ENV);
+        expect(diagnostic).not.toContain('super-secret-bogus-value');
+    });
+});
+
+describe('R1/R2: evaluateResponse mode dispatch', () => {
+    it('off allows; shadow keeps the v1 verdict; standard/strict block with claim-specific reasons', () => {
+        const basic = verifyAntiHallucinationProtocol(MODE_CLAIM);
+        expect(basic.ok).toBe(false);
+        expect(evaluateResponse(MODE_CLAIM, 'off')).toEqual({ ok: true, reason: 'Anti-hallucination disabled' });
+        for (const mode of ['basic', 'shadow'] as const) {
+            expect(evaluateResponse(MODE_CLAIM, mode)).toEqual(basic);
+        }
+        for (const mode of ['standard', 'strict'] as const) {
+            const verdict = evaluateResponse(MODE_CLAIM, mode);
+            expect(verdict.ok).toBe(false);
+            expect(verdict.reason.startsWith(HOOK_FEEDBACK_TAG)).toBe(true);
+            expect(verdict.reason).toContain('missing-proof');
+            expect(verdict.issues).toEqual(['missing-proof']);
+        }
+    });
+});
+
+describe('R2: runStopGuard mode routing', () => {
+    const args = JSON.stringify({ messages: [{ role: 'assistant', content: MODE_CLAIM }] });
+    const transcript = [
+        JSON.stringify({ type: 'user', message: { role: 'user', content: 'q' } }),
+        JSON.stringify({
+            type: 'assistant',
+            message: { role: 'assistant', content: [{ type: 'text', text: MODE_CLAIM }] },
+        }),
+    ].join('\n');
+
+    it('off allows before touching the transcript reader and keeps the host allow envelopes', () => {
+        let reads = 0;
+        const stdin = JSON.stringify({ transcript_path: '/fake.jsonl' });
+        const reader = () => {
+            reads += 1;
+            return transcript;
+        };
+        expect(JSON.parse(runStopGuard(undefined, stdin, 'block', 'off', reader).output)).toEqual({});
+        expect(JSON.parse(runStopGuard(undefined, stdin, 'deny', 'off', reader).output)).toEqual({
+            hookSpecificOutput: { hookEventName: 'AfterAgent' },
+        });
+        expect(reads).toBe(0);
+
+        // basic does read the transcript and blocks through its content
+        expect(JSON.parse(runStopGuard(undefined, stdin, 'block', 'basic', reader).output).decision).toBe('block');
+        expect(reads).toBe(1);
+    });
+
+    it('shadow emits the basic verdict byte-for-byte under both profiles', () => {
+        for (const profile of ['block', 'deny'] as const) {
+            expect(runStopGuard(args, '', profile, 'shadow').output).toBe(
+                runStopGuard(args, '', profile, 'basic').output,
+            );
+        }
+        // allow shapes stay identical too
+        const allowArgs = JSON.stringify({ messages: [{ role: 'assistant', content: 'Done.' }] });
+        expect(runStopGuard(allowArgs, '', 'block', 'shadow').output).toBe('{}');
+        expect(runStopGuard(allowArgs, '', 'deny', 'shadow').output).toBe(
+            JSON.stringify({ hookSpecificOutput: { hookEventName: 'AfterAgent' } }),
+        );
+    });
+});
+
+describe('R1/R2: direct main mode routing', () => {
+    it('off allows, invalid emits one stderr diagnostic without echoing the value, basic shape is unchanged', () => {
+        const originalArguments = getEnvVar('ARGUMENTS');
+        const originalMode = getEnvVar(AH_MODE_ENV);
+        const originalSilent = isGlobalSilent();
+        const logs: string[] = [];
+        const errors: string[] = [];
+        const origLog = console.log;
+        const origErr = console.error;
+        setGlobalSilent(false);
+        console.log = (...a: unknown[]) => logs.push(a.map(String).join(' '));
+        console.error = (...a: unknown[]) => errors.push(a.map(String).join(' '));
+        try {
+            setEnvVar('ARGUMENTS', JSON.stringify({ messages: [{ role: 'assistant', content: MODE_CLAIM }] }));
+
+            setEnvVar(AH_MODE_ENV, 'off');
+            expect(main()).toBe(0);
+            expect(JSON.parse(logs.join('\n'))).toEqual({});
+            expect(errors).toEqual([]);
+
+            logs.length = 0;
+            errors.length = 0;
+            setEnvVar(AH_MODE_ENV, 'bogus-secret-mode');
+            expect(main()).toBe(0);
+            expect(JSON.parse(logs.join('\n')).decision).toBe('block');
+            expect(errors).toHaveLength(1);
+            expect(errors[0]).toContain(AH_MODE_ENV);
+            expect(errors[0]).not.toContain('bogus-secret-mode');
+        } finally {
+            console.log = origLog;
+            console.error = origErr;
+            setGlobalSilent(originalSilent);
+            setEnvVar('ARGUMENTS', originalArguments);
+            setEnvVar(AH_MODE_ENV, originalMode);
+        }
     });
 });

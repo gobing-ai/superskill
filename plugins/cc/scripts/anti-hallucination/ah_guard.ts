@@ -24,7 +24,19 @@
  *     {"decision":"block","reason":"…"}        # Block stop (block profile)
  */
 
-import { closeSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
+import { closeSync, openSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs';
+import {
+    classifyClaims,
+    DEFAULT_LOCAL_BUDGET_MS,
+    type EvidenceCache,
+    type EvidenceEvaluation,
+    type EvidenceRecord,
+    type EvidenceScope,
+    evaluateEvidence,
+    type ReasonCode,
+    type Verdict,
+    type VerdictValue,
+} from './evidence';
 import { getEnvVar } from './lib/env';
 import { logger } from './logger';
 
@@ -121,6 +133,39 @@ interface VerificationResult {
     ok: boolean;
     reason: string;
     issues?: string[];
+}
+
+// =============================================================================
+// MODE RESOLUTION (ADR-045 / H25 R1)
+// =============================================================================
+
+/** Opt-in anti-hallucination mode; `basic` is the quiet shipped default. */
+export type AhMode = 'off' | 'basic' | 'shadow' | 'standard' | 'strict';
+
+/** Environment variable selecting the mode, read once per invocation. */
+export const AH_MODE_ENV = 'SUPERSKILL_AH_MODE';
+
+const AH_MODES: readonly AhMode[] = ['off', 'basic', 'shadow', 'standard', 'strict'];
+
+/**
+ * One stderr diagnostic for an invalid mode value. Deliberately never echoes the raw value so a
+ * typo cannot leak an environment value into host output.
+ */
+export const INVALID_AH_MODE_DIAGNOSTIC = `superskill: invalid ${AH_MODE_ENV} value; falling back to basic`;
+
+/**
+ * Resolve the raw mode value: undefined/empty → basic, exact lowercase valid values win, anything
+ * else (wrong case, padding, unknown) falls back to basic.
+ */
+export function resolveAhMode(raw: string | undefined): AhMode {
+    if (raw === undefined || raw === '') return 'basic';
+    return (AH_MODES as readonly string[]).includes(raw) ? (raw as AhMode) : 'basic';
+}
+
+/** Diagnostic string for an invalid raw mode value; undefined when absent or valid. */
+export function ahModeDiagnostic(raw: string | undefined): string | undefined {
+    if (raw === undefined || raw === '') return undefined;
+    return (AH_MODES as readonly string[]).includes(raw) ? undefined : INVALID_AH_MODE_DIAGNOSTIC;
 }
 
 /**
@@ -247,7 +292,18 @@ interface TranscriptEntry {
     isMeta?: boolean;
     isSidechain?: boolean;
     message?: {
-        content?: string | null | Array<{ type?: string; name?: string; input?: { subagent_type?: string } }>;
+        content?:
+            | string
+            | null
+            | Array<{
+                  type?: string;
+                  name?: string;
+                  id?: string;
+                  tool_use_id?: string;
+                  is_error?: boolean;
+                  input?: { subagent_type?: string; command?: string };
+                  content?: string | Array<{ type?: string; text?: string }>;
+              }>;
     };
 }
 
@@ -278,6 +334,126 @@ function isTurnBoundary(entry: TranscriptEntry): boolean {
     return false;
 }
 
+/** A matched, successful same-turn tool_use/tool_result pair (H25 R1 evidence candidate). */
+export interface TurnToolEvidence {
+    id: string;
+    name: string;
+    command?: string;
+    output: string;
+}
+
+interface TurnContext {
+    names: string[];
+    evidence: TurnToolEvidence[];
+}
+
+const MAX_TURN_EVIDENCE = 32;
+const MAX_TURN_EVIDENCE_OUTPUT = 8 * 1024;
+
+function resultText(part: { content?: string | Array<{ type?: string; text?: string }> }): string | undefined {
+    const content = part.content;
+    if (typeof content === 'string') return content;
+    if (!Array.isArray(content)) return undefined;
+    const texts: string[] = [];
+    for (const item of content) {
+        if (item?.type !== 'text' || typeof item.text !== 'string') return undefined;
+        texts.push(item.text);
+    }
+    return texts.join('\n');
+}
+
+/**
+ * Parse a Claude Code transcript once for the current turn's tool names and paired evidence.
+ *
+ * A tool_result counts as evidence only when it pairs a unique same-turn, non-sidechain
+ * tool_use by id with a valid non-error result shape. Error, duplicate, unmatched, previous-turn,
+ * malformed and truncated records are rejected.
+ */
+function extractTurnContext(jsonl: string): TurnContext {
+    const entries = parseTranscriptLines(jsonl);
+    let start = -1;
+    for (let i = entries.length - 1; i >= 0; i--) {
+        const entry = entries[i];
+        if (entry && isTurnBoundary(entry)) {
+            start = i;
+            break;
+        }
+    }
+    if (start === -1) return { names: [], evidence: [] };
+
+    const names: string[] = [];
+    const uses = new Map<string, { name: string; command?: string }>();
+    const duplicateUseIds = new Set<string>();
+    const results = new Map<string, string>();
+    const rejectedResultIds = new Set<string>();
+
+    for (let i = start + 1; i < entries.length; i++) {
+        const entry = entries[i];
+        if (!entry || entry.isSidechain === true) continue;
+        const content = entry.message?.content;
+        if (!Array.isArray(content)) continue;
+        if (entry.type === 'assistant') {
+            for (const part of content) {
+                if (part?.type !== 'tool_use' || typeof part.name !== 'string') continue;
+                const isSubagent = part.name === 'Agent' || part.name === 'Task';
+                const displayName = isSubagent && part.input?.subagent_type === 'web-fetch' ? 'WebFetch' : part.name;
+                names.push(displayName);
+                if (typeof part.id !== 'string' || part.id.length === 0) continue;
+                if (uses.has(part.id) || duplicateUseIds.has(part.id)) {
+                    duplicateUseIds.add(part.id);
+                    uses.delete(part.id);
+                    continue;
+                }
+                const command = typeof part.input?.command === 'string' ? part.input.command : undefined;
+                uses.set(part.id, command !== undefined ? { name: displayName, command } : { name: displayName });
+            }
+        } else if (entry.type === 'user') {
+            for (const part of content) {
+                if (part?.type !== 'tool_result' || typeof part.tool_use_id !== 'string') continue;
+                const id = part.tool_use_id;
+                if (part.is_error === true) {
+                    rejectedResultIds.add(id);
+                    continue;
+                }
+                const output = resultText(part);
+                if (output === undefined) {
+                    rejectedResultIds.add(id);
+                    continue;
+                }
+                if (results.has(id)) {
+                    rejectedResultIds.add(id);
+                    results.delete(id);
+                    continue;
+                }
+                results.set(id, output.slice(0, MAX_TURN_EVIDENCE_OUTPUT));
+            }
+        }
+    }
+
+    const evidence: TurnToolEvidence[] = [];
+    for (const [id, use] of uses) {
+        if (duplicateUseIds.has(id) || rejectedResultIds.has(id)) continue;
+        const output = results.get(id);
+        if (output === undefined) continue;
+        evidence.push({
+            id,
+            name: use.name,
+            ...(use.command !== undefined ? { command: use.command } : {}),
+            output,
+        });
+        if (evidence.length >= MAX_TURN_EVIDENCE) break;
+    }
+    return { names, evidence };
+}
+
+/**
+ * Collect paired same-turn tool evidence from a Claude Code transcript (H25 R1). Rejects error,
+ * duplicate, unmatched, previous-turn, malformed and truncated records.
+ */
+export function extractTurnToolEvidence(jsonl: string): TurnToolEvidence[] {
+    return extractTurnContext(jsonl).evidence;
+}
+
 /**
  * Collect the `tool_use` names of the **current turn** from a Claude Code transcript (H21 R3).
  *
@@ -288,30 +464,7 @@ function isTurnBoundary(entry: TranscriptEntry): boolean {
  * yields `[]` — never the whole tail.
  */
 export function extractTurnToolNames(jsonl: string): string[] {
-    const entries = parseTranscriptLines(jsonl);
-    let start = -1;
-    for (let i = entries.length - 1; i >= 0; i--) {
-        const entry = entries[i];
-        if (entry && isTurnBoundary(entry)) {
-            start = i;
-            break;
-        }
-    }
-    if (start === -1) return [];
-
-    const names: string[] = [];
-    for (let i = start + 1; i < entries.length; i++) {
-        const entry = entries[i];
-        if (entry?.type !== 'assistant' || entry.isSidechain === true) continue;
-        const content = entry.message?.content;
-        if (!Array.isArray(content)) continue;
-        for (const part of content) {
-            if (part?.type !== 'tool_use' || typeof part.name !== 'string') continue;
-            const isSubagent = part.name === 'Agent' || part.name === 'Task';
-            names.push(isSubagent && part.input?.subagent_type === 'web-fetch' ? 'WebFetch' : part.name);
-        }
-    }
-    return names;
+    return extractTurnContext(jsonl).names;
 }
 
 /**
@@ -336,6 +489,8 @@ export interface ResolvedStopContext {
     allowReason?: string;
     /** Tool names used in the current turn, when the payload carried a readable transcript. */
     turnTools?: string[];
+    /** Paired successful same-turn tool results, when the transcript carried them. */
+    turnEvidence?: TurnToolEvidence[];
 }
 
 /** Byte cap for the Stop-hook transcript read (0147 R7). 1 MiB holds the last few turns. */
@@ -415,17 +570,20 @@ export function resolveStopContext(
     // `transcript unavailable` allow still applies only when the transcript is the content source.
     let transcript: string | undefined;
     let turnTools: string[] = [];
+    let turnEvidence: TurnToolEvidence[] = [];
     if (typeof payload.transcript_path === 'string') {
         try {
             transcript = readTranscript(payload.transcript_path);
-            turnTools = extractTurnToolNames(transcript);
+            const turn = extractTurnContext(transcript);
+            turnTools = turn.names;
+            turnEvidence = turn.evidence;
         } catch {
             transcript = undefined;
         }
     }
 
     if (typeof payload.last_assistant_message === 'string' && payload.last_assistant_message.trim().length > 0) {
-        return { content: payload.last_assistant_message, turnTools };
+        return { content: payload.last_assistant_message, turnTools, turnEvidence };
     }
 
     if (payload.messages || payload.last_message) {
@@ -436,7 +594,7 @@ export function resolveStopContext(
         if (transcript === undefined) {
             return { allowReason: 'Task is complete (transcript unavailable)' };
         }
-        return { content: extractLastAssistantFromTranscript(transcript), turnTools };
+        return { content: extractLastAssistantFromTranscript(transcript), turnTools, turnEvidence };
     }
 
     return {};
@@ -619,6 +777,115 @@ export function verifyAntiHallucinationProtocol(text: string, turnTools: readonl
     return { ok: false, reason: BLOCK_REASON_V1, issues: ['source citations for API/library claims'] };
 }
 
+/** Options for the local v2 claim evaluation (H25 R1/R2/R3, task 0182). */
+export interface ResponseEvaluationOptions {
+    /** Candidate evidence records from explicit callers; transcript pairs are added by the guard. */
+    evidence?: readonly TurnToolEvidence[];
+    /** Canonical project root scope; defaults to the canonical cwd. */
+    scope?: EvidenceScope;
+    /** Bounded process-local proof cache owned by the caller (invocation or Pi session). */
+    cache?: EvidenceCache;
+    /** Additional local work budget in ms (100 ms target by default). */
+    deadlineMs?: number;
+    /** Monotonic clock override (tests). */
+    monotonic?: () => number;
+    /** Wall clock override (tests/freshness). */
+    wallClock?: () => number;
+}
+
+function canonicalProjectRoot(): string {
+    try {
+        return realpathSync(process.cwd());
+    } catch {
+        return process.cwd();
+    }
+}
+
+function turnEvidenceRecords(evidence: readonly TurnToolEvidence[] | undefined, nowWall: number): EvidenceRecord[] {
+    const observedAt = new Date(nowWall).toISOString();
+    return (evidence ?? []).slice(0, 32).map((entry, index) => ({
+        id: entry.id || `turn-${index}`,
+        kind: 'tool',
+        tool: entry.name,
+        ...(entry.command !== undefined ? { command: entry.command } : {}),
+        output: entry.output,
+        observedAt,
+    }));
+}
+
+/**
+ * Sanitized local v2 evaluation (H25 R2/R3): classify material claims, check bounded local
+ * evidence under a monotonic deadline. Returns hashed claim ids and reason codes only — never
+ * raw claim text, transcript output or secrets.
+ */
+export function evaluateLocalEvidence(text: string, options: ResponseEvaluationOptions = {}): EvidenceEvaluation {
+    const monotonic = options.monotonic ?? (() => performance.now());
+    const wallClock = options.wallClock ?? (() => Date.now());
+    const nowWall = wallClock();
+    const claims = classifyClaims(text).map((claim) => claim.text);
+    const records = turnEvidenceRecords(options.evidence, nowWall);
+    const scope: EvidenceScope = options.scope ?? { project: canonicalProjectRoot() };
+    const deadline = monotonic() + (options.deadlineMs ?? DEFAULT_LOCAL_BUDGET_MS);
+    return evaluateEvidence({ claims, records, cache: options.cache, monotonic, wallClock }, scope, deadline);
+}
+
+function v2BlockReason(value: VerdictValue, reason: ReasonCode): string {
+    const label = value === 'contradicted' ? 'Contradicted' : 'Unsupported';
+    return `${HOOK_FEEDBACK_TAG} ${label} external claim (${reason}). Reply only with its source (URL or path:line) or "UNVERIFIED: <claim>" — max 3 lines, no acknowledgement.`;
+}
+
+const BLOCKING_CLAIM_KINDS = new Set(['external', 'test', 'completion', 'tool']);
+
+function evaluateVerifiedClaims(
+    text: string,
+    turnTools: readonly string[],
+    options: ResponseEvaluationOptions,
+): { result: VerificationResult; evaluation: EvidenceEvaluation } {
+    const evaluation = evaluateLocalEvidence(text, options);
+    if (evaluation.counters.budgetExhausted || evaluation.verdicts.some((verdict) => verdict.reason === 'budget')) {
+        // Deadline exhausted: degrade to the v1 verdict rather than blocking on partial work.
+        return { result: verifyAntiHallucinationProtocol(text, turnTools), evaluation };
+    }
+    const claims = classifyClaims(text);
+    let blocking: Verdict | undefined;
+    for (let i = 0; i < claims.length; i++) {
+        const claim = claims[i];
+        if (!claim || !BLOCKING_CLAIM_KINDS.has(claim.kind)) continue;
+        const verdict = evaluation.verdicts[i];
+        if (!verdict || verdict.value === 'supported') continue;
+        if (!blocking || verdict.value === 'contradicted') blocking = verdict;
+        if (verdict.value === 'contradicted') break;
+    }
+    if (blocking) {
+        return {
+            result: { ok: false, reason: v2BlockReason(blocking.value, blocking.reason), issues: [blocking.reason] },
+            evaluation,
+        };
+    }
+    return { result: { ok: true, reason: 'Task is complete (evidence verified)' }, evaluation };
+}
+
+/**
+ * Mode-aware local evaluation (H25 R1/R2/R3). `off` allows without verification; `basic` and
+ * `shadow` emit the v1 verdict; `standard`/`strict` use claim-scoped deterministic evidence and
+ * fall back to v1 if the local budget is exhausted. Local (non-external) ambiguous claims stay
+ * insufficient in the comparison without blocking the Stop path.
+ */
+export function evaluateResponse(
+    text: string,
+    mode: AhMode,
+    turnTools: readonly string[] = [],
+    options: ResponseEvaluationOptions = {},
+): VerificationResult {
+    if (mode === 'off') {
+        return { ok: true, reason: 'Anti-hallucination disabled' };
+    }
+    if (mode === 'standard' || mode === 'strict') {
+        return evaluateVerifiedClaims(text, turnTools, options).result;
+    }
+    return verifyAntiHallucinationProtocol(text, turnTools);
+}
+
 // =============================================================================
 // STOP GUARD — single orchestration owner
 // =============================================================================
@@ -632,6 +899,11 @@ export interface StopGuardResult {
      * field in `output` is the sole block/allow signal.
      */
     exitCode: 0;
+    /**
+     * Sanitized in-memory v2 comparison summary for shadow and standard/strict modes (replay and
+     * explicit report callers only; never written to host output or persisted by the Stop path).
+     */
+    comparison?: EvidenceEvaluation;
 }
 
 /**
@@ -647,18 +919,36 @@ export function runStopGuard(
     argumentsEnv: string | undefined,
     stdinText: string,
     profile: StopProfile = 'block',
+    mode: AhMode = resolveAhMode(getEnvVar(AH_MODE_ENV)),
+    readTranscript: (path: string) => string = readTranscriptForStop,
+    options: ResponseEvaluationOptions = {},
 ): StopGuardResult {
-    const resolved = resolveStopContext(argumentsEnv, stdinText);
+    // `off` short-circuits before payload parsing, transcript reads and verification.
+    if (mode === 'off') {
+        return { output: buildStopOutput({ ok: true, reason: 'Anti-hallucination disabled' }, profile), exitCode: 0 };
+    }
+    const resolved = resolveStopContext(argumentsEnv, stdinText, readTranscript);
     if (resolved.allowReason) {
         return { output: buildStopOutput({ ok: true, reason: resolved.allowReason }, profile), exitCode: 0 };
     }
     if (resolved.content === undefined) {
         return { output: buildStopOutput({ ok: true, reason: 'No content to verify' }, profile), exitCode: 0 };
     }
-    const result = verifyAntiHallucinationProtocol(resolved.content, resolved.turnTools ?? []);
-    if (result.ok) {
-        return { output: buildStopOutput(result, profile), exitCode: 0 };
+    const evalOptions: ResponseEvaluationOptions = {
+        ...options,
+        evidence: [...(resolved.turnEvidence ?? []), ...(options.evidence ?? [])],
+    };
+    if (mode === 'shadow') {
+        // Shadow keeps the exact v1 outward verdict and computes only a sanitized comparison.
+        const result = verifyAntiHallucinationProtocol(resolved.content, resolved.turnTools ?? []);
+        const comparison = evaluateLocalEvidence(resolved.content, evalOptions);
+        return { output: buildStopOutput(result, profile), exitCode: 0, comparison };
     }
+    if (mode === 'standard' || mode === 'strict') {
+        const evaluated = evaluateVerifiedClaims(resolved.content, resolved.turnTools ?? [], evalOptions);
+        return { output: buildStopOutput(evaluated.result, profile), exitCode: 0, comparison: evaluated.evaluation };
+    }
+    const result = verifyAntiHallucinationProtocol(resolved.content, resolved.turnTools ?? []);
     // Block rides on the `decision` + `reason` JSON in `output` at exit 0 — the clean feedback
     // channel for every profiled host (block/deny). Exit 2 would discard that JSON and surface
     // stderr as a "blocking error" (the misrendering this guard must not regress to).
@@ -675,7 +965,10 @@ export function runStopGuard(
  * block/allow signal). The branch table lives in `runStopGuard`; this surface only translates I/O.
  */
 export function main(stdinText = ''): number {
-    const result = runStopGuard(getEnvVar('ARGUMENTS'), stdinText);
+    const rawMode = getEnvVar(AH_MODE_ENV);
+    const result = runStopGuard(getEnvVar('ARGUMENTS'), stdinText, 'block', resolveAhMode(rawMode));
+    const diagnostic = ahModeDiagnostic(rawMode);
+    if (diagnostic) logger.error(diagnostic);
     logger.log(result.output);
     return result.exitCode;
 }

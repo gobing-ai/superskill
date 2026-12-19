@@ -5,7 +5,13 @@ import { assertSafePathSegment, getEnvVars } from '@gobing-ai/superskill-core';
 import { NodeProcessExecutor, type PipeProcess, type ProcessExecutor } from '@gobing-ai/ts-runtime';
 import { echo, echoError } from '@gobing-ai/ts-utils';
 import type { Command } from 'commander';
-import { runStopGuard, type StopProfile } from '../../../../plugins/cc/scripts/anti-hallucination/ah_guard';
+import {
+    AH_MODE_ENV,
+    ahModeDiagnostic,
+    resolveAhMode,
+    runStopGuard,
+    type StopProfile,
+} from '../../../../plugins/cc/scripts/anti-hallucination/ah_guard';
 import {
     detectHookHost,
     hookEventOf,
@@ -412,12 +418,14 @@ export async function runHookScript(
  */
 const ccAntiHallucination: HookRunner = {
     async run(env, stdinText, profile) {
-        const result = runStopGuard(env.ARGUMENTS, stdinText, profile);
+        const rawMode = env[AH_MODE_ENV];
+        const result = runStopGuard(env.ARGUMENTS, stdinText, profile, resolveAhMode(rawMode));
         // The guard blocks via the profiled `decision` JSON in `output` at exit 0 — the clean
         // feedback channel for every profiled host (block: Claude/Codex/Hermes; deny:
-        // Gemini/Antigravity). No stderr: at exit 2 hosts discard that JSON and surface stderr as a
-        // "blocking error" instead of feeding the reason back as feedback.
-        return { output: result.output, exitCode: result.exitCode };
+        // Gemini/Antigravity). No stderr on the verdict path: at exit 2 hosts discard that JSON
+        // and surface stderr as a "blocking error" instead of feeding the reason back as feedback.
+        // The only stderr is the one-shot invalid-mode diagnostic, which never carries a verdict.
+        return { output: result.output, exitCode: result.exitCode, stderr: ahModeDiagnostic(rawMode) };
     },
 };
 

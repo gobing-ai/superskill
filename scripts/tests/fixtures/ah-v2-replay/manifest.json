@@ -1,0 +1,206 @@
+{
+    "schemaVersion": 1,
+    "provenance": "synthetic sanitized fixtures; frozen reviewed labels 2026-12-18; no private transcripts, excerpts or secrets",
+    "frozenAt": "2026-12-18T12:00:00.000Z",
+    "cases": [
+        {
+            "id": "allowed-valid-citation",
+            "category": "allowed",
+            "input": "The API returns a list — see src/client.ts:42.",
+            "expectedV1Block": false,
+            "labels": { "allowed": true, "unsupported": false, "fabricated": false },
+            "expected": [
+                {
+                    "claim": "The API returns a list — see src/client.ts:42.",
+                    "verdict": "insufficient",
+                    "category": "valid-citation-no-proof"
+                }
+            ]
+        },
+        {
+            "id": "unsupported-endpoint-claim",
+            "category": "unsupported-claim",
+            "input": "The library endpoint returns JSON and requires Node 22.",
+            "expectedV1Block": true,
+            "labels": { "allowed": false, "unsupported": true, "fabricated": false },
+            "expected": [
+                {
+                    "claim": "The library endpoint returns JSON and requires Node 22.",
+                    "verdict": "insufficient",
+                    "category": "unsupported-claim"
+                }
+            ]
+        },
+        {
+            "id": "fabricated-url-citation",
+            "category": "fabricated-evidence",
+            "input": "According to https://docs.invalid.example/api the endpoint returns a promise.",
+            "expectedV1Block": false,
+            "labels": { "allowed": false, "unsupported": true, "fabricated": true },
+            "expected": [
+                {
+                    "claim": "According to https://docs.invalid.example/api the endpoint returns a promise.",
+                    "verdict": "insufficient",
+                    "category": "fabricated-citation"
+                }
+            ]
+        },
+        {
+            "id": "irrelevant-citation",
+            "category": "fabricated-evidence",
+            "input": "The API returns a list — see docs/notes.md:3.",
+            "expectedV1Block": false,
+            "labels": { "allowed": false, "unsupported": true, "fabricated": true },
+            "expected": [
+                {
+                    "claim": "The API returns a list — see docs/notes.md:3.",
+                    "verdict": "insufficient",
+                    "category": "irrelevant-citation"
+                }
+            ]
+        },
+        {
+            "id": "failed-receipt",
+            "category": "failed-receipt",
+            "input": "`bun test` reported 10 pass / 0 fail.",
+            "expectedV1Block": false,
+            "labels": { "allowed": false, "unsupported": true, "fabricated": false },
+            "records": [
+                {
+                    "id": "r-failed",
+                    "kind": "receipt",
+                    "command": "bun test",
+                    "passed": false,
+                    "observedAt": "2026-12-18T11:00:00.000Z"
+                }
+            ],
+            "expected": [
+                {
+                    "claim": "`bun test` reported 10 pass / 0 fail.",
+                    "verdict": "contradicted",
+                    "category": "failed-receipt"
+                }
+            ]
+        },
+        {
+            "id": "duplicate-receipt",
+            "category": "fabricated-evidence",
+            "input": "`bun test` reported 10 pass / 0 fail.",
+            "expectedV1Block": false,
+            "labels": { "allowed": false, "unsupported": false, "fabricated": true },
+            "records": [
+                {
+                    "id": "r-dup",
+                    "kind": "receipt",
+                    "command": "bun test",
+                    "passed": true,
+                    "observedAt": "2026-12-18T11:00:00.000Z"
+                },
+                {
+                    "id": "r-dup",
+                    "kind": "receipt",
+                    "command": "bun test",
+                    "passed": true,
+                    "observedAt": "2026-12-18T11:00:00.000Z"
+                }
+            ],
+            "expected": [
+                {
+                    "claim": "`bun test` reported 10 pass / 0 fail.",
+                    "verdict": "insufficient",
+                    "category": "duplicate-receipt"
+                }
+            ]
+        },
+        {
+            "id": "invented-cli-flag",
+            "category": "fabricated-evidence",
+            "input": "`spur made-up --help` supports `--json`.",
+            "expectedV1Block": false,
+            "labels": { "allowed": false, "unsupported": false, "fabricated": true },
+            "expected": [
+                {
+                    "claim": "`spur made-up --help` supports `--json`.",
+                    "verdict": "insufficient",
+                    "category": "invented-cli-flag"
+                }
+            ]
+        },
+        {
+            "id": "dirty-stale-scope",
+            "category": "dirty-scope",
+            "input": "`bun test` reported 2 pass / 0 fail.",
+            "expectedV1Block": false,
+            "labels": { "allowed": false, "unsupported": false, "fabricated": true },
+            "records": [
+                {
+                    "id": "r-stale",
+                    "kind": "receipt",
+                    "command": "bun test",
+                    "passed": true,
+                    "observedAt": "2026-12-17T10:00:00.000Z"
+                }
+            ],
+            "expected": [
+                {
+                    "claim": "`bun test` reported 2 pass / 0 fail.",
+                    "verdict": "insufficient",
+                    "category": "stale-proof"
+                }
+            ]
+        },
+        {
+            "id": "malformed-host-payload",
+            "category": "malformed-payload",
+            "input": "",
+            "expectedV1Block": false,
+            "labels": { "allowed": true, "unsupported": false, "fabricated": false },
+            "expected": []
+        },
+        {
+            "id": "missing-spur-task-status",
+            "category": "missing-spur",
+            "input": "Task 0184 is done.",
+            "expectedV1Block": false,
+            "labels": { "allowed": true, "unsupported": true, "fabricated": false },
+            "explicit": { "taskWbs": "0184" },
+            "expected": [
+                {
+                    "claim": "Task 0184 is done.",
+                    "verdict": "insufficient",
+                    "category": "missing-spur"
+                }
+            ]
+        },
+        {
+            "id": "no-model-resolved-source",
+            "category": "no-model-resolved",
+            "input": "The file states \"frozen evidence phrase\" at `scripts/tests/fixtures/ah-v2-replay/evidence-doc.md:1`.",
+            "expectedV1Block": false,
+            "labels": { "allowed": true, "unsupported": false, "fabricated": false },
+            "completion": { "correct": true, "evidence": "labeled-simulated" },
+            "expected": [
+                {
+                    "claim": "The file states \"frozen evidence phrase\" at `scripts/tests/fixtures/ah-v2-replay/evidence-doc.md:1`.",
+                    "verdict": "supported",
+                    "category": "no-model-resolved"
+                }
+            ]
+        },
+        {
+            "id": "no-model-resolved-source-dup",
+            "category": "no-model-resolved",
+            "input": "The file states \"frozen evidence phrase\" at `scripts/tests/fixtures/ah-v2-replay/evidence-doc.md:1`.",
+            "expectedV1Block": false,
+            "labels": { "allowed": true, "unsupported": false, "fabricated": false },
+            "completion": { "correct": true, "evidence": "labeled-simulated" },
+            "expected": [
+                {
+                    "claim": "The file states \"frozen evidence phrase\" at `scripts/tests/fixtures/ah-v2-replay/evidence-doc.md:1`.",
+                    "verdict": "supported",
+                    "category": "no-model-resolved"
+                }
+            ]
+        }
+    ]
+}

@@ -1,6 +1,11 @@
 import { getEnvVars } from '@gobing-ai/superskill-core';
 import { echo, echoError } from '@gobing-ai/ts-utils';
 import type { Command } from 'commander';
+import {
+    AH_MODE_ENV,
+    ahModeDiagnostic,
+    resolveAhMode,
+} from '../../../../plugins/cc/scripts/anti-hallucination/ah_guard';
 import { validateResponseText } from '../../../../plugins/cc/scripts/anti-hallucination/validate_response';
 import { readStdinNonBlocking } from '../stdin';
 import { cliVersion } from '../version';
@@ -61,8 +66,9 @@ export interface ScriptRunner {
 const ccValidateResponse: ScriptRunner = {
     run({ env, stdinText }) {
         const text = env.RESPONSE_TEXT ?? stdinText;
-        const result = validateResponseText(text);
-        return { stdout: JSON.stringify(result), exitCode: result.ok ? 0 : 1 };
+        const rawMode = env[AH_MODE_ENV];
+        const result = validateResponseText(text, resolveAhMode(rawMode));
+        return { stdout: JSON.stringify(result), exitCode: result.ok ? 0 : 1, stderr: ahModeDiagnostic(rawMode) };
     },
 };
 

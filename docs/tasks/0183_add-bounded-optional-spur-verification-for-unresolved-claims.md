@@ -1,15 +1,17 @@
 ---
 schema_version: 1
 name: Add bounded optional Spur verification for unresolved claims
-status: todo
+status: done
 template: standard
 created_at: 2026-12-19T00:33:54.910Z
-updated_at: "2026-12-19T00:43:43.614Z"
+updated_at: "2026-12-19T01:43:16.528Z"
 feature_id: H25
 priority: P2
 estimate_hours: 5
 
 dependencies: ["0182"]
+done_forced: "false"
+done_reason: unforced close
 ---
 
 ## 0183. Add bounded optional Spur verification for unresolved claims
@@ -25,15 +27,15 @@ Spur 0.4.70 decision show task-evidence-support reports supports/contradicts/ins
 
 ### Requirements
 
-- [ ] R1. Extend the existing staged response validator with an explicit --verify-evidence invocation for a bounded JSON request; resolve optional Spur CLI capabilities at that point only. Use documented existing read-only task/feature check/show and decision contracts with validated identifiers; no downstream edits or generic arbitrary CLI executor.
-- [ ] R2. No subprocess/model calls from Stop or ordinary raw-text validation. Explicit standard/strict verification has one shared 30s elapsed budget, max 8KiB redacted evidence per model call, 64KiB combined stdout/stderr cap per child, one semantic call and at most one strict research call; no retries. Skip any provider whose model-token limit or read-only agent contract cannot be established; count unknown token use as unavailable.
-- [ ] R3. Parse and bind actual result/invocation provenance, require accepted model-source decision with the catalog confidence floor, never treat zero exit, fallback, malformed/mismatched result or timeout as support. Prevent recursion with child mode off, ensure owned child cleanup, use argv only and private temporary evidence files removed after call.
-- [ ] R4. Record a capability-gap report for the installed CLI with exact evidence and safe alternatives; if a missing capability requires a downstream change, ask Robin first. Standalone deterministic mode remains functional and optional backend capability absence is a tested result.
+- [x] R1. Extend the existing staged response validator with an explicit --verify-evidence invocation for a bounded JSON request; resolve optional Spur CLI capabilities at that point only. Use documented existing read-only task/feature check/show and decision contracts with validated identifiers; no downstream edits or generic arbitrary CLI executor.
+- [x] R2. No subprocess/model calls from Stop or ordinary raw-text validation. Explicit standard/strict verification has one shared 30s elapsed budget, max 8KiB redacted evidence per model call, 64KiB combined stdout/stderr cap per child, one semantic call and at most one strict research call; no retries. Skip any provider whose model-token limit or read-only agent contract cannot be established; count unknown token use as unavailable.
+- [x] R3. Parse and bind actual result/invocation provenance, require accepted model-source decision with the catalog confidence floor, never treat zero exit, fallback, malformed/mismatched result or timeout as support. Prevent recursion with child mode off, ensure owned child cleanup, use argv only and private temporary evidence files removed after call.
+- [x] R4. Record a capability-gap report for the installed CLI with exact evidence and safe alternatives; if a missing capability requires a downstream change, ask Robin first. Standalone deterministic mode remains functional and optional backend capability absence is a tested result.
 
 ### Acceptance Criteria
 
-- [ ] AC1 — Optional Spur integration preserves Superskill ownership (req: R1, R2, R3, R4)
-- [ ] AC2 — Verification escalates only unresolved material claims (req: R1, R2, R3, R4)
+- [x] AC1 — Optional Spur integration preserves Superskill ownership (req: R1, R2, R3, R4)
+- [x] AC2 — Verification escalates only unresolved material claims (req: R1, R2, R3, R4)
 
 ### Q&A
 
@@ -59,18 +61,71 @@ Use Node child_process.spawn (argv, shell:false, child env SUPERSKILL_AH_MODE=of
 
 ### Solution
 
-<!-- Change map — HOW/WHERE. A `file:line` table of every touched site, one sentence each; ≤8-line snippets only for non-obvious logic. NO full-function dumps. (Filled at `wip`/`testing`.) -->
+| File | Lines | Summary |
+| --- | --- | --- |
+| `plugins/cc/scripts/anti-hallucination/spur-verification.ts` (new) | 1-925 | Optional explicit verification adapter: bounded request validation (`parseVerifyEvidenceRequest` 64 KiB/schemaVersion 1/validated identifiers), shared 30 s monotonic deadline, argv-only minimal-env child runner (`shell:false`, `SUPERSKILL_AH_MODE=off`, 64 KiB combined output cap, owned process-tree kill/cleanup), read-only Spur probes (`probeLeafHelp`) and one `task|feature show|check` status/check query with strict JSON-shape binding, attested-bounds descriptor/decision binding (`parseDecisionDescriptor`, `bindDecisionResult`, `normalizeEvidenceDigest`), 8 KiB redacted evidence temp file (0600, removed finally), sanitized result/metrics + capability skips, recorded `CAPABILITY_GAP_REPORT`. |
+| `plugins/cc/scripts/anti-hallucination/spur-verification.ts` | 505-535 | `isTaskCriterionClaim`: only task-criterion forms escalate to the shared task-evidence-support decision; generic claims stay deterministic/insufficient. |
+| `plugins/cc/scripts/anti-hallucination/validate_response.ts` | 61-95 | `main(argv)` adds explicit `--verify-evidence` route (stdin JSON request, structured errors, mode resolver once, diagnostic on stderr only); ordinary `RESPONSE_TEXT`/stdin text path unchanged. |
+| `plugins/cc/scripts/anti-hallucination/evidence.ts` | 137-140, 256 | Classifier recognizes explicit task/feature status, check-pass/fail and task-criterion claim forms as material external claims (so Spur queries can bind to them); existing deterministic forms unchanged. |
+| `plugins/cc/scripts/anti-hallucination/validate_response.mjs` | regenerated | Portable Node twin rebuilt by `bun run build:scripts` (Bun-free) including `--verify-evidence` + bounded child adapter. |
+| `docs/04_DESIGN.md` | 474-485 | Spur verification adapter surface row + shipped 0183 behavior/gap summary. |
+| `plugins/cc/skills/anti-hallucination/references/non-hook-enforcement.md` | 129-160 | Explicit `--verify-evidence` entrypoint contract: request/result schema, mode semantics, Spur optional read-only query, capability-skip behavior, bounds, compiled runner unchanged. |
+| `docs/design/anti-hallucination-v2.md` | 44-63 | Recorded capability-gap report for installed `spur@0.4.70` (descriptor/leaf-help evidence, consequence, safe alternatives, downstream-requires-Robin note). |
+| `plugins/cc/scripts/anti-hallucination/tests/spur-verification.test.ts` (new) | 1-640 | Fake-executable fixtures: request validation, descriptor/digest binding, redaction/bounds, off/basic/shadow zero child calls, task/feature status/check supported+contradicted, malformed shape incompatible, generic claim no escalation, bounds-missing capability skip, strict agent-research skip, accepted bounded semantic fixture with evidence 0600/redaction/cleanup, fallback/low-confidence/wrong-id/missing-provenance rejection, timeout kill + pid death, 70 KB output overflow, spur-missing + standalone local proof, task-criterion recognizer. |
+| `plugins/cc/scripts/anti-hallucination/tests/validate_response.test.ts` | 227-280 | Direct `--verify-evidence` E2E: malformed error exit 1, off exit 0, invalid-mode basic exit 1 + stderr separation, ordinary text path unchanged. |
+| `apps/cli/tests/commands/validate-response-twin.test.ts` | 95-120 | Portable Node twin `--verify-evidence` malformed request + off request fixtures. |
 
 ### Testing
 
-<!-- Test results + a numeric coverage claim, or explicit `N/A`. (Filled at `testing`.) -->
+**Pipeline verify results**
+
+- Verdict: PASS (from verdict artifact)
+
+| Requirement | Status | Evidence |
+|-------------|--------|----------|
+| R1 | MET | cd apps/cli && bun test --coverage --coverage-reporter=text tests/commands/hook-run.test.ts tests/commands/script-run.test.ts tests/commands/validate-response-twin.test.ts (PASS), cd apps/cli && bun run typecheck (PASS) |
+| R2 | MET | cd apps/cli && bun test --coverage --coverage-reporter=text tests/commands/hook-run.test.ts tests/commands/script-run.test.ts tests/commands/validate-response-twin.test.ts (PASS), cd apps/cli && bun run typecheck (PASS) |
+| R3 | MET | bunx biome check apps/cli/src/commands/hook-run.ts apps/cli/src/commands/script-run.ts apps/cli/tests/commands/hook-run.test.ts apps/cli/tests/commands/script-run.test.ts apps/cli/tests/commands/validate-response-twin.test.ts plugins/cc/scripts/anti-hallucination/ah_guard.ts plugins/cc/scripts/anti-hallucination/evidence.ts plugins/cc/scripts/anti-hallucination/pi-stop.ts plugins/cc/scripts/anti-hallucination/spur-verification.ts plugins/cc/scripts/anti-hallucination/tests/ah_guard.test.ts plugins/cc/scripts/anti-hallucination/tests/evidence.test.ts plugins/cc/scripts/anti-hallucination/tests/pi-stop.test.ts plugins/cc/scripts/anti-hallucination/tests/spur-verification.test.ts plugins/cc/scripts/anti-hallucination/tests/validate_response.test.ts plugins/cc/scripts/anti-hallucination/validate_response.mjs plugins/cc/scripts/anti-hallucination/validate_response.ts (PASS), bun run test-pre-check (PASS), cd apps/cli && bun test --coverage --coverage-reporter=text tests/commands/hook-run.test.ts tests/commands/script-run.test.ts tests/commands/validate-response-twin.test.ts (PASS) |
+| R4 | MET | bunx biome check apps/cli/src/commands/hook-run.ts apps/cli/src/commands/script-run.ts apps/cli/tests/commands/hook-run.test.ts apps/cli/tests/commands/script-run.test.ts apps/cli/tests/commands/validate-response-twin.test.ts plugins/cc/scripts/anti-hallucination/ah_guard.ts plugins/cc/scripts/anti-hallucination/evidence.ts plugins/cc/scripts/anti-hallucination/pi-stop.ts plugins/cc/scripts/anti-hallucination/spur-verification.ts plugins/cc/scripts/anti-hallucination/tests/ah_guard.test.ts plugins/cc/scripts/anti-hallucination/tests/evidence.test.ts plugins/cc/scripts/anti-hallucination/tests/pi-stop.test.ts plugins/cc/scripts/anti-hallucination/tests/spur-verification.test.ts plugins/cc/scripts/anti-hallucination/tests/validate_response.test.ts plugins/cc/scripts/anti-hallucination/validate_response.mjs plugins/cc/scripts/anti-hallucination/validate_response.ts (PASS), bun run test-pre-check (PASS) |
+
+| Acceptance Criteria | Status | Evidence Type | Evidence |
+|---------------------|--------|---------------|----------|
+| AC1 | MET | command | cd apps/cli && bun test --coverage --coverage-reporter=text tests/commands/hook-run.test.ts tests/commands/script-run.test.ts tests/commands/validate-response-twin.test.ts (PASS), cd apps/cli && bun run typecheck (PASS) |
+| AC2 | MET | command | cd apps/cli && bun test --coverage --coverage-reporter=text tests/commands/hook-run.test.ts tests/commands/script-run.test.ts tests/commands/validate-response-twin.test.ts (PASS), cd apps/cli && bun run typecheck (PASS) |
+- Coverage: N/A (verdict-based; verify pipeline does not measure code coverage)
 
 ### Review
 
-<!-- P1–P4 findings table (Severity / File / Finding / Recommendation). (Filled at `done`.) -->
+#### Findings
+
+| Severity | File | Finding | Recommendation |
+| --- | --- | --- | --- |
+| P4 | `plugins/cc/scripts/anti-hallucination/spur-verification.ts:891` | `CAPABILITY_GAP_REPORT` pins the observed `spur@0.4.70` gap as a static record; runtime probes validate shape/attestation but do not regenerate that narrative. | Refresh the record when validating against a newer Spur; runtime skip behavior already follows live descriptor attestation. |
+| P4 | `plugins/cc/scripts/anti-hallucination/spur-verification.ts:599` | The adapter relies on `getEnvVars()` as the default env source; injected env is only a test seam. | Acceptable: child env is allowlisted and never inherits secrets. |
+
+#### Verdict
+
+| Req | Status | Evidence |
+| --- | --- | --- |
+| R1 | MET | `validate_response.ts:61`; `spur-verification.ts:92`, `:391`, `:464`; tests `spur-verification.test.ts:230`; gate:test:apps/cli |
+| R2 | MET | `spur-verification.ts:300-390`, `:599`; tests `spur-verification.test.ts:545`, `validate_response.test.ts:227`; gate:test:apps/cli |
+| R3 | MET | `spur-verification.ts:464`, `:499`, `:680-800`; tests `spur-verification.test.ts:400-622`; gate:rules:pre |
+| R4 | MET | `spur-verification.ts:891`; `docs/design/anti-hallucination-v2.md:44`; test `spur-verification.test.ts:622`; gate:format-lint:changed |
+
+| AC | Status | Evidence Type | Evidence |
+| --- | --- | --- | --- |
+| AC1 | MET | command | gate:test:apps/cli, gate:typecheck:apps/cli |
+| AC2 | MET | command | gate:test:apps/cli, gate:typecheck:apps/cli |
+
+Verdict: PASS
 
 ### References
 
 ADR-045; docs/design/anti-hallucination-v2.md:40; docs/04_DESIGN.md:528. Live checks: spur 0.4.70, decision show task-evidence-support and decision/agent run help.
 
 ### History
+
+- 2026-12-19T01:42:48.452Z todo → wip (system)
+- 2026-12-19T01:43:15.895Z wip → testing (system)
+- 2026-12-19T01:43:16.524Z testing → done (system)
+

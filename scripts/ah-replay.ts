@@ -20,6 +20,7 @@ import {
     extractTurnToolNames,
     verifyAntiHallucinationProtocol,
 } from '../plugins/cc/scripts/anti-hallucination/ah_guard';
+import { runV2ReplayFromFile } from './ah-v2-replay';
 
 /** One still-blocked reply, with enough context to judge whether it is a false positive. */
 export interface RemainingBlock {
@@ -153,7 +154,41 @@ export function replayCorpus(root: string): {
     return result;
 }
 
-if (import.meta.main) {
-    const root = process.argv[2] ?? join(homedir(), '.claude', 'projects');
+/** CLI entry shared by the shebang invocation and in-process tests. Legacy positional mode stays unchanged. */
+export async function runCli(args: readonly string[]): Promise<number> {
+    if (args.includes('--v2')) {
+        const manifestPath = args[args.indexOf('--v2') + 1];
+        const outPath = args.includes('--out') ? args[args.indexOf('--out') + 1] : undefined;
+        if (!manifestPath || !outPath || manifestPath.startsWith('--') || outPath.startsWith('--')) {
+            process.stderr.write('Usage: bun scripts/ah-replay.ts --v2 <fixture manifest> --out <report path>\n');
+            return 2;
+        }
+        const report = await runV2ReplayFromFile(manifestPath, { outPath });
+        process.stdout.write(
+            `${JSON.stringify(
+                {
+                    out: outPath,
+                    fixtureDigest: report.fixtureDigest,
+                    promotion: report.promotion,
+                    modes: report.modes.map((row) => ({
+                        mode: row.mode,
+                        blocked: row.counts.blocked,
+                        falsePositiveRate: row.falsePositiveRate,
+                        unsupportedRecall: row.unsupportedRecall,
+                        fabricatedRecall: row.fabricatedRecall,
+                    })),
+                },
+                null,
+                2,
+            )}\n`,
+        );
+        return 0;
+    }
+    const root = args[0] ?? join(homedir(), '.claude', 'projects');
     process.stdout.write(`${JSON.stringify(replayCorpus(root), null, 2)}\n`);
+    return 0;
+}
+
+if (import.meta.main) {
+    process.exit(await runCli(process.argv.slice(2)));
 }
