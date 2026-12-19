@@ -252,9 +252,9 @@ describe('H25 v2 replay — R1/R2/R3', () => {
         expect(standard?.unsupportedRecall).toBeNull();
         expect(standard?.fabricatedRecall).toBeNull();
         expect(standard?.completions).toEqual({ correct: null, total: 0 });
-        expect(standard?.unavailable['unsupportedRecall']).toBe('zero-denominator');
-        expect(standard?.unavailable['fabricatedRecall']).toBe('zero-denominator');
-        expect(standard?.unavailable['completions']).toBe('no-completion-fixtures');
+        expect(standard?.unavailable.unsupportedRecall).toBe('zero-denominator');
+        expect(standard?.unavailable.fabricatedRecall).toBe('zero-denominator');
+        expect(standard?.unavailable.completions).toBe('no-completion-fixtures');
         expect(report.promotion.eligible).toBe(false);
         expect(report.promotion.reasons).toContain('unsupported-recall-unavailable');
         expect(report.promotion.reasons).toContain('fabricated-recall-unavailable');

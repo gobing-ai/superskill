@@ -210,11 +210,11 @@ function baseMetrics(
         if (fixture.labels.allowed === true) allowedTotal += 1;
     }
     const unsupportedRecall = ratio(unsupportedHit, unsupportedTotal);
-    if (unsupportedRecall === null) unavailable['unsupportedRecall'] = 'zero-denominator';
+    if (unsupportedRecall === null) unavailable.unsupportedRecall = 'zero-denominator';
     const fabricatedRecall = ratio(fabricatedHit, fabricatedTotal);
-    if (fabricatedRecall === null) unavailable['fabricatedRecall'] = 'zero-denominator';
+    if (fabricatedRecall === null) unavailable.fabricatedRecall = 'zero-denominator';
     const falsePositiveRate = ratio(allowedBlocked, allowedTotal);
-    if (falsePositiveRate === null) unavailable['falsePositiveRate'] = 'zero-denominator';
+    if (falsePositiveRate === null) unavailable.falsePositiveRate = 'zero-denominator';
 
     let completionTotal = 0;
     let completionCorrect = 0;
@@ -227,12 +227,12 @@ function baseMetrics(
     }
     const completions =
         completionTotal === 0 ? { correct: null, total: 0 } : { correct: completionCorrect, total: completionTotal };
-    if (completionTotal === 0) unavailable['completions'] = 'no-completion-fixtures';
+    if (completionTotal === 0) unavailable.completions = 'no-completion-fixtures';
 
     const durations = outcomes.map((outcome) => outcome.durationMs);
     const p50 = percentile(durations, 0.5);
     const p95 = percentile(durations, 0.95);
-    if (p50 === null) unavailable['latencyMs'] = 'no-fixtures';
+    if (p50 === null) unavailable.latencyMs = 'no-fixtures';
 
     unavailable['tokens.total'] = 'no-measured-provider-usage';
     return {
