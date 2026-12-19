@@ -73,6 +73,7 @@ Source: bundled `plugins/cc/skills/cc-*` authoring skills.
 | `superskill script` | plugin scripts | Run registered scripts, resolve staged entrypoint paths, build portable `.mjs` twins | 023, 024 |
 | Project-scoped skill analysis over MCP | `cc-skills` | Read-only skill rubric work orders and evaluation trends from locally published project history | 043 |
 | Update and Grok Bot health reports over MCP | CLI report commands | Read-only global update checks and Grok Bot health reports, including stale and unavailable outcomes | 044 |
+| Optional anti-hallucination v2 (planned) | `anti-hallucination` | Claim-scoped evidence and bounded verification with opt-in modes; standalone default and optional existing Spur capabilities. Scope: [H25](features/H25_optional-anti-hallucination-v2-evidence-driven-verification.md) | 045 |
 
 The `agent`, `command`, `magent`, and `skill` authoring lifecycles support five shared operations:
 

@@ -478,6 +478,10 @@ Executable logic a skill invokes at the user's install site lives in `plugins/<p
 | Layout gate | `packages/core/src/operations/validate.ts` (`checkPluginSkillLayout`) | `skill validate` errors (`field: _layout`) when a plugin skill (`plugins/<plugin>/skills/<name>/SKILL.md`) contains `scripts/` or `extensions/`. `--layout <plugin\|portable>` (`ValidateOptions.layoutPolicy`) selects the policy explicitly: default preserves path-based plugin detection; `portable` bypasses only the first-party prose-only `scripts/`/`extensions/` rule while keeping frontmatter, link-containment, and security checks; `plugin` enforces prose-only regardless of path. When `--target <t>` is passed, `skill validate` also reports unsupported `disable-model-invocation` preservation and unsupported/unverified `requires:` capabilities as warnings rather than silently assuming host support. |
 | Stdin reader | `apps/cli/src/stdin.ts` | `readStdinNonBlocking(firstByteMs, idleMs)` — the payload channel for `script run` / `hook run`. See the stdin contract below. |
 
+### Optional anti-hallucination v2 (planned — ADR-045)
+
+The proposed `SUPERSKILL_AH_MODE` environment contract, evidence shapes and optional external verification are specified in [the H25 design](design/anti-hallucination-v2.md). The existing guard remains the shipped surface until implementation and verification.
+
 ### Shared script-root stamp (task 0149 — implemented)
 
 The filename `<scopeRoot>/.agents/scripts/<plugin>/.superskill-stamp.json` is **reserved**: it is install metadata, never script content. `script path` cannot resolve it in any normalized spelling, install rejects a source script that would occupy it (before the destructive plugin-dir replace), and neither the stamp nor the mapper-reported script count includes it.
@@ -605,7 +609,7 @@ only the last `1 MiB` (`1048576` bytes) of a larger transcript, cut back to a wh
 
 Skill folders are prose-only: `plugins/cc/skills/anti-hallucination/` holds `SKILL.md`, `references/*.md`, `agents/openai.yaml`, `metadata.openclaw` — no `.ts` runtime.
 
-Phase 4 (pending): cross-agent enforcement re-developed as `spur workflow run anti-hallucination.yaml --vars '{"agent":"codex"}'`, replacing the 6 former per-agent launcher scripts. Blocked on Spur-side data-threading gap (see ADR-015).
+Historical Phase 4 proposal (amended by ADR-045): cross-agent enforcement re-developed as `spur workflow run anti-hallucination.yaml --vars '{"agent":"codex"}'`, replacing the 6 former per-agent launcher scripts. Blocked on Spur-side data-threading gap (see ADR-015).
 
 ## Skills-ecosystem module surface (`packages/core/src/skills-ecosystem/`)
 

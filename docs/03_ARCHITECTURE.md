@@ -896,3 +896,7 @@ result alongside plugin-manifest rows and never writes a lock directly.
 
     Project-scoped skill analysis shipped under ADR-043 (detail: [04 §Project history snapshot](04_DESIGN.md#project-history-snapshot-and-attributable-skill-trends-adr-043-h23)). Structured check reports remain proposed under ADR-044 ([H24 design](design/mcp-read-only-follow-ups.md#h24-update-check-and-grok-bot-doctor)).
 13. **Warm marketplace caches are freshness-checked, never age-trusted.** Every remote marketplace resolution probes the requested ref's current commit before reusing a matching cache; reuse additionally requires a parseable identity marker matching the locator and the probed commit. A probe failure may fall back only to a manifest-bearing cache of matching-or-unknown identity, with one stderr warning, an untouched marker, and no claimed freshness; refresh failures preserve the previous snapshot via transaction rollback.
+
+## Anti-hallucination v2 (accepted design — ADR-045; not yet built)
+
+See [H25 design](design/anti-hallucination-v2.md) for the Superskill-owned optional verification flow, evidence contracts, runtime bounds and external Spur integration seam.

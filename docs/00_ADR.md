@@ -910,3 +910,13 @@ an entry at all.
 **Why.** The manifest executor can deliver full reports through its current JSON success path while existing CLI callers keep their exit-code contract.
 
 **Detail:** [Design for H23 and H24](design/mcp-read-only-follow-ups.md#h24-update-check-and-grok-bot-doctor).
+
+## ADR-045: Optional evidence-driven anti-hallucination remains Superskill-owned
+
+**Status:** Accepted (design) · **Date:** 2026-12-18
+
+**Decision.** H25 introduces an optional environment-selected verification policy with the existing v1 guard as default. Superskill owns evidence policy and execution limits; existing Spur CLI capabilities may be consumed as optional external tools. No downstream changes or new configuration file are authorized. This amends ADR-015's pending workflow-launcher direction while retaining ADR-040's quiet default.
+
+**Why.** Claim-scoped verification and reusable proof can reduce unsupported claims and redundant model turns while preserving standalone operation and upstream ownership.
+
+**Detail.** [Anti-hallucination v2](design/anti-hallucination-v2.md).

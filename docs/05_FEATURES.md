@@ -358,7 +358,9 @@ G43 (adapt gap + phase closing gate) ── independent
 | AH4 | Cross-agent enforcement as `spur workflow` + `spur agent` | 💤 | Blocked: Spur data-threading gap (ADR-015) |
 | AH5 | Single-source seam + full governance | 💤 | Blocked by AH4 |
 
-See ADR-015 for the decision and the Phase 4 blocker. Spur companion task: spur-new#0087 (Done, but acceptance claim unverified by executable test).
+H25 — [Optional anti-hallucination v2](features/H25_optional-anti-hallucination-v2-evidence-driven-verification.md) — ⏳ planned under ADR-045, with tasks 0181–0184 ready for implementation.
+
+See ADR-015 for the historical decision and the Phase 4 blocker; ADR-045 amends the pending launcher direction. Spur companion task: spur-new#0087 (Done, but acceptance claim unverified by executable test).
 
 ---
 
