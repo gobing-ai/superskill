@@ -4,7 +4,7 @@ name: Verify claim-scoped evidence and invalidate stale proof
 status: done
 template: standard
 created_at: 2026-12-19T00:33:54.909Z
-updated_at: "2026-12-19T04:07:37.446Z"
+updated_at: "2026-12-19T04:21:35.278Z"
 feature_id: H25
 priority: P2
 estimate_hours: 6
@@ -85,14 +85,14 @@ Extend ah_guard.ts's existing Claude bounded transcript parsing without duplicat
 
 | Requirement | Status | Evidence |
 |-------------|--------|----------|
-| R1 | MET | `plugins/cc/scripts/anti-hallucination/evidence.ts:154-174`, `:353`, `:393`; `plugins/cc/scripts/anti-hallucination/tests/evidence.test.ts:448` reproduces and rejects echo, false version, partial flag and compound claims. |
-| R2 | MET | `plugins/cc/scripts/anti-hallucination/evidence.ts:341`, `:421`, `:725`; `plugins/cc/scripts/anti-hallucination/tests/evidence.test.ts:490` cache counts change; scope/path/freshness tests at :210. |
+| R1 | MET | `plugins/cc/scripts/anti-hallucination/evidence.ts:154-174`, `plugins/cc/scripts/anti-hallucination/evidence.ts:353`, `plugins/cc/scripts/anti-hallucination/evidence.ts:393`; `plugins/cc/scripts/anti-hallucination/tests/evidence.test.ts:448-495` rejects echo, false version, partial flag and compound claims. |
+| R2 | MET | `plugins/cc/scripts/anti-hallucination/evidence.ts:341`, `plugins/cc/scripts/anti-hallucination/evidence.ts:421`, `plugins/cc/scripts/anti-hallucination/evidence.ts:733`; `plugins/cc/scripts/anti-hallucination/tests/evidence.test.ts:497-512` verifies changed receipt counts invalidate cached results; scope/path/freshness tests at `plugins/cc/scripts/anti-hallucination/tests/evidence.test.ts:209`. |
 | R3 | MET | `plugins/cc/scripts/anti-hallucination/ah_guard.ts:918-949`; bounded input/deadline and replay tests; `plugins/cc/scripts/anti-hallucination/tests/ah_guard.test.ts:974` |
 
 | Acceptance Criteria | Status | Evidence Type | Evidence |
 |---------------------|--------|---------------|----------|
-| AC-1 | MET | test | `plugins/cc/scripts/anti-hallucination/tests/evidence.test.ts:98-195`, `:448`; exact proof regression tests passed in current 418-test subset. |
-| AC-2 | MET | test | `plugins/cc/scripts/anti-hallucination/tests/evidence.test.ts:210-310`, `:490`; dirty file, scope, receipt cache and secret-boundary tests passed. |
+| AC-1 | MET | test | `plugins/cc/scripts/anti-hallucination/tests/evidence.test.ts:98-195`, `plugins/cc/scripts/anti-hallucination/tests/evidence.test.ts:448-495`; exact proof regression tests passed in the 418-test focused subset. |
+| AC-2 | MET | test | `plugins/cc/scripts/anti-hallucination/tests/evidence.test.ts:209-310`, `plugins/cc/scripts/anti-hallucination/tests/evidence.test.ts:497-512`; dirty file, scope, receipt cache and secret-boundary fixtures passed. |
 - Coverage: N/A (verdict-based; verify pipeline does not measure code coverage)
 
 ### Review
