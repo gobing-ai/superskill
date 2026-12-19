@@ -96,10 +96,10 @@ Feature: superskill install command + marketplace registration
 | --- | ---- | ------ |
 | 0004 | superskill install command + target dispatch | done |
 | 0073 | Enhance superskill install to support omp targets as native Claude Code plugins | done |
-| 0086 | GitHub marketplace registration for spur/superskill (replace directory marketplaces) | done |
 | 0111 | Dispatch plugin subagents natively to Codex as agents TOML (dual-emit, mirrors pi) | done |
-| 0112 | Live-confirm codex agent discovery and model-key honoring (post-2026-08-07 retry) | done |
+| 0086 | GitHub marketplace registration for spur/superskill (replace directory marketplaces) | done |
 | 0113 | Extend --marketplace to local/.claude-plugin/GitHub locators and ship bundled plugins via npm | done |
+| 0112 | Live-confirm codex agent discovery and model-key honoring (post-2026-08-07 retry) | done |
 <!-- END AUTO-GENERATED -->
 
 ## Notes
