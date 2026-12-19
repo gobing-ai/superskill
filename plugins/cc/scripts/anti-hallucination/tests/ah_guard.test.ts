@@ -970,6 +970,15 @@ describe('readPipedStdin', () => {
         expect(await promise).toBe('{"stop_hook_active":false}');
     });
 
+    it('stops buffering explicit verification input when its byte cap is exceeded', async () => {
+        setTty(false);
+        const promise = readPipedStdin(500, 8);
+        process.stdin.emit('data', Buffer.from('123456'));
+        process.stdin.emit('data', Buffer.from('7890123456789'));
+        process.stdin.emit('end');
+        expect(Buffer.byteLength(await promise)).toBe(9);
+    });
+
     // Regression (hang): the blocking readFileSync(0) this replaced never returned here.
     it('gives up within the budget when a host holds stdin open without writing', async () => {
         setTty(false);

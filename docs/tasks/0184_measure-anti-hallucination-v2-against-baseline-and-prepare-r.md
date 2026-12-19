@@ -4,7 +4,7 @@ name: Measure anti-hallucination v2 against baseline and prepare rollout evidenc
 status: done
 template: standard
 created_at: 2026-12-19T00:33:54.911Z
-updated_at: "2026-12-19T02:02:58.932Z"
+updated_at: "2026-12-19T04:10:21.196Z"
 feature_id: H25
 priority: P2
 estimate_hours: 4
@@ -79,14 +79,14 @@ Promotion gates per H25 design: no regression on valid v1 fixtures, improved uns
 
 | Requirement | Status | Evidence |
 |-------------|--------|----------|
-| R1 | MET | cd apps/cli && bun test --coverage --coverage-reporter=text tests/commands/hook-run.test.ts tests/commands/script-run.test.ts tests/commands/validate-response-twin.test.ts (PASS), cd apps/cli && bun run typecheck (PASS) |
-| R2 | MET | bunx biome check apps/cli/src/commands/hook-run.ts apps/cli/src/commands/script-run.ts apps/cli/tests/commands/hook-run.test.ts apps/cli/tests/commands/script-run.test.ts apps/cli/tests/commands/validate-response-twin.test.ts plugins/cc/scripts/anti-hallucination/ah_guard.ts plugins/cc/scripts/anti-hallucination/evidence.ts plugins/cc/scripts/anti-hallucination/pi-stop.ts plugins/cc/scripts/anti-hallucination/spur-verification.ts plugins/cc/scripts/anti-hallucination/tests/ah_guard.test.ts plugins/cc/scripts/anti-hallucination/tests/evidence.test.ts plugins/cc/scripts/anti-hallucination/tests/pi-stop.test.ts plugins/cc/scripts/anti-hallucination/tests/spur-verification.test.ts plugins/cc/scripts/anti-hallucination/tests/validate_response.test.ts plugins/cc/scripts/anti-hallucination/validate_response.mjs plugins/cc/scripts/anti-hallucination/validate_response.ts scripts/ah-replay.ts scripts/ah-v2-replay.ts scripts/tests/ah-replay.test.ts scripts/tests/fixtures/ah-v2-replay/manifest.json (PASS), bun run test-pre-check (PASS) |
-| R3 | MET | bunx biome check apps/cli/src/commands/hook-run.ts apps/cli/src/commands/script-run.ts apps/cli/tests/commands/hook-run.test.ts apps/cli/tests/commands/script-run.test.ts apps/cli/tests/commands/validate-response-twin.test.ts plugins/cc/scripts/anti-hallucination/ah_guard.ts plugins/cc/scripts/anti-hallucination/evidence.ts plugins/cc/scripts/anti-hallucination/pi-stop.ts plugins/cc/scripts/anti-hallucination/spur-verification.ts plugins/cc/scripts/anti-hallucination/tests/ah_guard.test.ts plugins/cc/scripts/anti-hallucination/tests/evidence.test.ts plugins/cc/scripts/anti-hallucination/tests/pi-stop.test.ts plugins/cc/scripts/anti-hallucination/tests/spur-verification.test.ts plugins/cc/scripts/anti-hallucination/tests/validate_response.test.ts plugins/cc/scripts/anti-hallucination/validate_response.mjs plugins/cc/scripts/anti-hallucination/validate_response.ts scripts/ah-replay.ts scripts/ah-v2-replay.ts scripts/tests/ah-replay.test.ts scripts/tests/fixtures/ah-v2-replay/manifest.json (PASS), bun run test-pre-check (PASS), cd apps/cli && bun test --coverage --coverage-reporter=text tests/commands/hook-run.test.ts tests/commands/script-run.test.ts tests/commands/validate-response-twin.test.ts (PASS) |
+| R1 | MET | `scripts/ah-v2-replay.ts:628-635`; `scripts/tests/fixtures/ah-v2-replay/manifest.json:65`; fresh `.spur/run/h25-verify-final-replay.json` reports labeled comparisons, null tokens and provenance. |
+| R2 | MET | `scripts/ah-v2-replay.ts:552-622`; `.spur/run/h25-verify-final-replay.json:384-395` promotion false, basic retained: FPR regression, no measured tokens or provider evidence. |
+| R3 | MET | `.spur/run/2697ac56-90aa-4dc3-8bdb-f66372730081-idea-handoff.md` verified; `scripts/tests/builder.test.ts:988`; final feature gate PASS `.spur/run/run_8c628d91-d7cc-4dc4-a3c9-92295013522c-feature-verification.log:324-329` |
 
 | Acceptance Criteria | Status | Evidence Type | Evidence |
 |---------------------|--------|---------------|----------|
-| AC1 | MET | command | cd apps/cli && bun test --coverage --coverage-reporter=text tests/commands/hook-run.test.ts tests/commands/script-run.test.ts tests/commands/validate-response-twin.test.ts (PASS), cd apps/cli && bun run typecheck (PASS) |
-| AC2 | MET | command | cd apps/cli && bun test --coverage --coverage-reporter=text tests/commands/hook-run.test.ts tests/commands/script-run.test.ts tests/commands/validate-response-twin.test.ts (PASS), cd apps/cli && bun run typecheck (PASS) |
+| AC-1 | MET | command | Fresh `bun scripts/ah-replay.ts --v2 scripts/tests/fixtures/ah-v2-replay/manifest.json --out .spur/run/h25-verify-final-replay.json`; report: unsupported recall v1 0.2 vs standard 1.0, FPR 0 vs 0.4, promotion false. |
+| AC-2 | MET | command | Original ideation handoff `.spur/run/2697ac56-90aa-4dc3-8bdb-f66372730081-idea-handoff.md`; fresh task checks and full feature verification receipt PASS. |
 - Coverage: N/A (verdict-based; verify pipeline does not measure code coverage)
 
 ### Review

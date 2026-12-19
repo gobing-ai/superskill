@@ -49,6 +49,7 @@ function makeFakeSpur(config: FakeSpurConfig = {}): {
     writeFileSync(configPath, JSON.stringify(config));
     const script = `#!/usr/bin/env node
 const fs = require('node:fs');
+const crypto = require('node:crypto');
 const cfg = JSON.parse(fs.readFileSync(${JSON.stringify(configPath)}, 'utf8'));
 const logPath = ${JSON.stringify(log)};
 const stripped = process.argv.slice(2).filter((a) => a !== '--no-logo');
@@ -71,9 +72,9 @@ const flag = (name) => { const i = stripped.indexOf(name); return i >= 0 ? strip
 if (isHelp) {
   const key = command.slice(0, 2).join(' ');
   record({ help: key });
-  if (key === 'task show') out('Usage: spur task show [options] <wbs>\\nOptions:\\n  --json\\n');
+  if (key === 'task show') out('Usage: spur task show|get [options] <wbs>\\nOptions:\\n  --json\\n');
   if (key === 'task check') out('Usage: spur task check [options] <wbs>\\nOptions:\\n  --json\\n');
-  if (key === 'feature show') out('Usage: spur feature show [options] <id>\\nOptions:\\n  --json\\n');
+  if (key === 'feature show') out('Usage: spur feature show|get [options] <id>\\nOptions:\\n  --json\\n');
   if (key === 'feature check') out('Usage: spur feature check [options] <id>\\nOptions:\\n  --json\\n');
   if (key === 'decision run') out('Usage: spur decision run [options] <id>\\nOptions:\\n  --param <pairs...>\\n  --evidence <files...>\\n  --maker <name>\\n  --json\\n');
   if (key === 'decision show') out('Usage: spur decision show [options] <id>\\nOptions:\\n  --json\\n');
@@ -138,7 +139,7 @@ if (command[0] === 'decision' && command[1] === 'run') {
     if (cfg.decisionMode === 'low-confidence') return out(JSON.stringify({ ...base, confidence: 0.5, source: 'model', reason: 'accepted', invocationId: 'inv-1', evidenceDigest: ${JSON.stringify(DIGEST)} }));
     if (cfg.decisionMode === 'invalid') return out(JSON.stringify({ ...base, source: 'model', reason: 'accepted' }));
     if (cfg.decisionMode === 'wrong-id') return out(JSON.stringify({ ...base, id: 'other-decision', source: 'model', reason: 'accepted', invocationId: 'inv-1', evidenceDigest: ${JSON.stringify(DIGEST)} }));
-    return out(JSON.stringify({ ...base, source: 'model', reason: 'accepted', invocationId: 'inv-1', evidenceDigest: ${JSON.stringify(DIGEST)} }));
+    return out(JSON.stringify({ ...base, source: 'model', reason: 'accepted', invocationId: 'inv-1', evidenceDigest: 'sha256:' + crypto.createHash('sha256').update(evidence.content ?? '').digest('hex') }));
   }
 }
 if (!handled) {
@@ -541,7 +542,7 @@ describe('R1/R3: explicit verification flow', () => {
         }
     });
 
-    it('binds an accepted model decision only through the bounded attested route, redacts and cleans evidence', async () => {
+    it('records an accepted model decision without certifying claim-only input, redacts and cleans evidence', async () => {
         const fake = makeFakeSpur({
             bounds: { maxInputTokens: 2048, maxOutputTokens: 512, readOnly: true },
             decisionMode: 'accepted',
@@ -556,10 +557,10 @@ describe('R1/R3: explicit verification flow', () => {
                 { mode: 'standard', env: fake.env },
             );
             if (!('result' in outcome)) throw new Error('unexpected error');
-            expect(outcome.exitCode).toBe(0);
+            expect(outcome.exitCode).toBe(1);
             expect(outcome.result.verdicts[0]).toMatchObject({
-                value: 'supported',
-                reason: 'supported-exact',
+                value: 'insufficient',
+                reason: 'missing-proof',
                 method: 'spur-decision',
             });
             expect(outcome.result.metrics.semanticCalls).toBe(1);
@@ -799,7 +800,7 @@ describe('R1/R3: explicit verification flow', () => {
         }
 
         for (const [value, expected] of [
-            ['contradicts', 'contradicted'],
+            ['contradicts', 'insufficient'],
             ['insufficient', 'insufficient'],
         ] as const) {
             const fake = makeFakeSpur({
@@ -819,6 +820,51 @@ describe('R1/R3: explicit verification flow', () => {
             } finally {
                 fake.cleanup();
             }
+        }
+    });
+});
+
+describe('residual-proof status claim binding', () => {
+    it('does not certify an additional unsupported assertion in a status sentence', async () => {
+        const fake = makeFakeSpur({ taskStatus: 'done' });
+        try {
+            const outcome = await runVerifyEvidence(
+                request({ responseText: 'Task 0182 is done and passed 1000 tests.', taskWbs: '0182' }),
+                { mode: 'standard', env: fake.env },
+            );
+            expect(outcome.exitCode).toBe(1);
+        } finally {
+            fake.cleanup();
+        }
+    });
+});
+
+describe('decision evidence identity', () => {
+    it('rejects a well-formed accepted decision about a different evidence digest', async () => {
+        const fake = makeFakeSpur({
+            bounds: { maxInputTokens: 2048, maxOutputTokens: 512, readOnly: true },
+            decisionRaw: JSON.stringify({
+                id: 'task-evidence-support',
+                value: 'supports',
+                confidence: 0.9,
+                source: 'model',
+                reason: 'accepted',
+                invocationId: 'inv-1',
+                evidenceDigest: DIGEST,
+            }),
+        });
+        try {
+            const outcome = await runVerifyEvidence(
+                request({ responseText: 'Task 0182 satisfies requirement R1.', taskWbs: '0182' }),
+                { mode: 'standard', env: fake.env },
+            );
+            expect(outcome.exitCode).toBe(1);
+            expect(outcome.result.metrics.capabilitySkips).toContainEqual({
+                capability: 'spur-decision',
+                reason: 'evidence-digest-mismatch',
+            });
+        } finally {
+            fake.cleanup();
         }
     });
 });

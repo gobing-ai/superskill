@@ -31,46 +31,21 @@ var TOOL_CAPABILITY_RE = /\b(?:supports?|accepts?|exposes?|provides?|offers?|has
 var EXTERNAL_STRONG_RE = /https?:\/\/|recent\s+(?:change|update|release)|\baccording to\b|\bdocumentation\s+(?:says|states|shows|confirms)\b|\bv\d+(?:\.\d+)+\b|\b(?:version|release|semver)\s+v?\d+\.\d+/i;
 var EXTERNAL_WEAK_RE = /\b(?:api|library|framework|sdk|package|endpoint|documentation)\b/i;
 var EXTERNAL_COUPLER_RE = /\b(?:returns|returned|accepts|accepted|expects|expected|supports|supported|requires|required|provides|provided|exposes|exposed|takes|took|emits|emitted|throws|threw|defaults?\s+to|defaulted\s+to|will|would|can|could|did|does\s+(?:return|accept|expect|support|require|provide|expose|take|emit|throw|default))\b/i;
-var QUOTE_DOUBLE_RE = /"([^"\n]{3,})"/;
-var QUOTE_BACKTICK_RE = /`([^`\n]*\s[^`\n]*)`/;
 var BACKTICK_TOKEN_RE = /`([^`\n]+)`/g;
-var BARE_PATH_TOKEN_RE = /(?<![\w@:.-])((?:\.?[\w.-]+\/)*\.?[\w.-]+\.[A-Za-z][\w]*)(?::(\d+))?(?![\w.-])/g;
+var SOURCE_FACT_RE = /^(?:The file states|ADR-\d+ records)\s+(?:"([^"\n]{3,})"|`([^`\n]{3,})`)\s+at\s+(?:`([^`\n]+)`|([^\s`]+?))[.!]?$/i;
 function splitSentences(text) {
   return text.split(/(?<=[.!?])(?:\s+|(?=[A-Z]))|\n+/);
 }
 function extractSourceFact(sentence) {
-  const quoteMatch = QUOTE_DOUBLE_RE.exec(sentence) ?? QUOTE_BACKTICK_RE.exec(sentence);
-  if (!quoteMatch)
+  const match = SOURCE_FACT_RE.exec(sentence.trim());
+  if (!match)
     return;
-  const quote = quoteMatch[1] ?? "";
-  if (quote.trim().length < 3)
-    return;
-  const candidates = [];
-  const tokenRe = new RegExp(BACKTICK_TOKEN_RE.source, "g");
-  let match = tokenRe.exec(sentence);
-  while (match !== null) {
-    const token = match[1] ?? "";
-    if (token !== quote.trim() && !/\s/.test(token) && !token.startsWith("-")) {
-      const pathLine = /^(.+?):(\d+)$/.exec(token);
-      candidates.push(pathLine ? { token: pathLine[1] ?? "", line: Number(pathLine[2]) } : { token });
-    }
-    match = tokenRe.exec(sentence);
-  }
-  const bareRe = new RegExp(BARE_PATH_TOKEN_RE.source, "g");
-  match = bareRe.exec(sentence);
-  while (match !== null) {
-    const token = match[1] ?? "";
-    const start = match.index;
-    if (!(start >= 7 && sentence.slice(start - 7, start).includes("://"))) {
-      const line = match[2] !== undefined ? Number(match[2]) : undefined;
-      candidates.push(line !== undefined ? { token, line } : { token });
-    }
-    match = bareRe.exec(sentence);
-  }
-  const path = candidates.find((c) => c.token.length > 0 && c.token.includes(".") && !c.token.includes("://") && !c.token.startsWith("-") && c.token !== quote.trim());
-  if (!path)
-    return;
-  return path.line !== undefined ? { quote, path: path.token, line: path.line } : { quote, path: path.token };
+  const quote = match[1] ?? match[2] ?? "";
+  const token = match[3] ?? match[4] ?? "";
+  const pathLine = /^(.+?):(\d+)$/.exec(token);
+  if (pathLine?.[1] !== undefined)
+    return { quote, path: pathLine[1], line: Number(pathLine[2]) };
+  return { quote, path: token };
 }
 function backtickTokens(sentence) {
   const tokens = [];
@@ -105,8 +80,6 @@ function classifySentence(sentence) {
   const trimmed = sentence.trim();
   if (trimmed.length === 0)
     return;
-  if (extractSourceFact(trimmed))
-    return /\bADR-\d+\b/i.test(trimmed) ? "adr" : "local";
   if (TEST_COUNTS_RE.test(trimmed))
     return "test";
   if (TEST_SUCCESS_RE.test(trimmed))
@@ -119,6 +92,8 @@ function classifySentence(sentence) {
     return "completion";
   if (parseVersionClaim(trimmed))
     return "external";
+  if (extractSourceFact(trimmed))
+    return /\bADR-\d+\b/i.test(trimmed) ? "adr" : "local";
   const tokens = backtickTokens(trimmed);
   const flags = trimmed.match(FLAG_RE);
   if (commandToken(trimmed) && (flags && flags.length > 0 || TOOL_CAPABILITY_RE.test(trimmed)) && tokens.length > 0) {
@@ -183,7 +158,7 @@ function prepareRecords(input, scope, nowWall) {
       continue;
     }
     const observedMs = observed ?? nowWall;
-    if (nowWall - observedMs > MUTABLE_FACT_MAX_AGE_MS) {
+    if (observedMs > nowWall || nowWall - observedMs > MUTABLE_FACT_MAX_AGE_MS) {
       reject("stale-proof");
       continue;
     }
@@ -193,7 +168,7 @@ ${raw.output}` : `${raw.command} ${raw.criterion ?? ""}`;
       reject("invalid-proof");
       continue;
     }
-    if (scope.toolVersion && raw.toolVersion && raw.toolVersion !== scope.toolVersion) {
+    if (scope.toolVersion && raw.toolVersion !== scope.toolVersion) {
       reject("stale-proof");
       continue;
     }
@@ -202,13 +177,7 @@ ${raw.output}` : `${raw.command} ${raw.criterion ?? ""}`;
   return prepared;
 }
 function recordsDigest(prepared) {
-  const serialized = prepared.map((entry) => {
-    const raw = entry.raw;
-    const base = raw.kind === "tool" ? `${raw.kind}|${raw.tool}|${raw.command ?? ""}|${raw.output}` : `${raw.kind}|${raw.command}|${raw.criterion ?? ""}|${raw.passed}`;
-    return `${raw.id}|${base}|${raw.observedAt ?? ""}|${entry.rejectReason ?? ""}`;
-  });
-  return sha256(serialized.join(`
-`));
+  return sha256(JSON.stringify(prepared));
 }
 function normalize(value) {
   return value.trim().replace(/\s+/g, " ");
@@ -219,12 +188,12 @@ function commandMatchesClaim(sentence, recordCommand) {
   const command = normalize(recordCommand);
   const tokens = backtickTokens(sentence).filter((t) => !t.startsWith("-") && !t.startsWith("http") && !(/\.[A-Za-z][A-Za-z0-9]*$/.test(t) && !t.includes(" ")));
   if (tokens.length > 0) {
-    return tokens.some((token) => command.includes(normalize(token)));
+    return tokens.length === 1 && command === normalize(tokens[0] ?? "");
   }
-  return /\b(?:test|check|lint|pytest|vitest)\b/i.test(command);
+  return false;
 }
 function parseClaimCounts(sentence) {
-  const counts = TEST_COUNTS_RE.exec(sentence);
+  const counts = /^`[^`]+` reported (\d+) pass(?:ed)?\s+(?:\/|and)\s+(\d+) fail(?:ed)?[.!]?$/i.exec(sentence.trim());
   if (counts)
     return { pass: Number(counts[1]), fail: Number(counts[2]) };
   return;
@@ -237,7 +206,7 @@ function parseOutputCounts(output) {
   return;
 }
 function isSuccessClaim(sentence) {
-  return TEST_SUCCESS_RE.test(sentence) || commandToken(sentence) !== undefined && COMMAND_PASS_RE.test(sentence);
+  return /^`[^`]+` (?:passes|passed|succeeds|succeeded|is green)[.!]?$/i.test(sentence.trim());
 }
 function receiptMatches(sentence, raw) {
   if (!commandMatchesClaim(sentence, raw.command))
@@ -250,7 +219,7 @@ function versionCommandMatches(command, tool) {
   if (!command)
     return false;
   const normalized = normalize(command);
-  return new RegExp(`\\b${tool.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(normalized) && /\b(?:--version|version|-v)\b/i.test(normalized);
+  return [`${tool} --version`, `${tool} -v`, `${tool} version`].includes(normalized);
 }
 function baseCommandOf(sentence) {
   const token = commandToken(sentence);
@@ -278,7 +247,7 @@ function readSourceFact(project, fact, budgetOkay) {
   } catch {
     return { read: { reason: "invalid-proof" }, value: "insufficient", reason: "invalid-proof" };
   }
-  if (target !== root && !target.startsWith(`${root}${sep}`)) {
+  if (SECRET_PATH_RE.test(target) || target !== root && !target.startsWith(`${root}${sep}`)) {
     return { read: { reason: "invalid-proof" }, value: "insufficient", reason: "invalid-proof" };
   }
   if (!budgetOkay()) {
@@ -341,7 +310,7 @@ function evaluateNonSourceClaim(sentence, kind, claimId, prepared) {
   if (kind === "test" || kind === "completion") {
     const claimedCounts = parseClaimCounts(sentence);
     const successClaim = isSuccessClaim(sentence);
-    if (!claimedCounts && !successClaim && kind === "completion") {
+    if (!claimedCounts && !successClaim) {
       for (const entry of rejected) {
         if (entry.raw.kind === "receipt")
           noteRejected(receiptMatches(sentence, entry.raw), entry);
@@ -455,31 +424,27 @@ function evaluateNonSourceClaim(sentence, kind, claimId, prepared) {
     return insufficient(claimId, rejectedMatch ?? "missing-proof");
   }
   if (versionClaim) {
+    if (!/^(?:the installed )?[a-z][\w-]*(?:@|\s+(?:version\s+)?(?:is\s+)?v?)\d+\.\d+(?:\.\d+)?[.!]?$/i.test(sentence.trim()))
+      return insufficient(claimId, "missing-proof");
     for (const entry of usable) {
       const raw = entry.raw;
       if (raw.kind !== "tool")
         continue;
       if (!versionCommandMatches(raw.command, versionClaim.tool))
         continue;
-      const output = raw.output.slice(0, MAX_RECORD_OUTPUT);
-      if (new RegExp(`(?<![\\d.])${versionClaim.version.replace(/\./g, "\\.")}(?![\\d.])`).test(output)) {
-        return {
-          claimId,
-          value: "supported",
-          reason: "supported-exact",
-          evidenceIds: [raw.id],
-          method: "tool-receipt"
-        };
-      }
-      if (/\b\d+\.\d+(?:\.\d+)?\b/.test(output)) {
-        return {
-          claimId,
-          value: "contradicted",
-          reason: "contradicted-exact",
-          evidenceIds: [raw.id],
-          method: "tool-receipt"
-        };
-      }
+      const output = raw.output.slice(0, MAX_RECORD_OUTPUT).trim();
+      const tool = versionClaim.tool.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const observed = new RegExp(`^(?:${tool}\\s+)?v?(\\d+\\.\\d+(?:\\.\\d+)?)$`, "i").exec(output)?.[1];
+      if (observed === undefined)
+        continue;
+      const matches = observed === versionClaim.version;
+      return {
+        claimId,
+        value: matches ? "supported" : "contradicted",
+        reason: matches ? "supported-exact" : "contradicted-exact",
+        evidenceIds: [raw.id],
+        method: "tool-receipt"
+      };
     }
     for (const entry of rejected) {
       if (entry.raw.kind === "tool" && versionCommandMatches(entry.raw.command, versionClaim.tool)) {
@@ -489,6 +454,8 @@ function evaluateNonSourceClaim(sentence, kind, claimId, prepared) {
     return insufficient(claimId, rejectedMatch ?? "missing-proof");
   }
   if (kind === "tool") {
+    if (!/^`[^`]+` supports `--[a-z0-9-]+`(?: and `--[a-z0-9-]+`)*(?: output| runs)?[.!]?$/i.test(sentence.trim()))
+      return insufficient(claimId, "unsupported-shape");
     const command = baseCommandOf(sentence);
     if (!command || command.flags.length === 0) {
       return insufficient(claimId, "unsupported-shape");
@@ -498,11 +465,13 @@ function evaluateNonSourceClaim(sentence, kind, claimId, prepared) {
       const raw = entry.raw;
       if (raw.kind !== "tool" || !raw.command)
         continue;
-      if (!normalize(raw.command).includes(normalize(command.base)))
+      if (normalize(raw.command) !== `${normalize(command.base)} --help`)
         continue;
       sawMatchedCommand = true;
       const output = raw.output.slice(0, MAX_RECORD_OUTPUT);
-      if (command.flags.every((flag) => output.includes(flag))) {
+      const usage = output.match(/(?:^|\n)\s*Usage:\s*([^\n]+)/i)?.[1] ?? "";
+      const base = command.base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      if (new RegExp(`^${base}(?:\\s|$)`).test(usage) && command.flags.every((flag) => output.match(FLAG_RE)?.includes(flag))) {
         return {
           claimId,
           value: "supported",
@@ -514,7 +483,7 @@ function evaluateNonSourceClaim(sentence, kind, claimId, prepared) {
     }
     for (const entry of rejected) {
       const raw = entry.raw;
-      if (raw.kind === "tool" && raw.command && normalize(raw.command).includes(normalize(command.base))) {
+      if (raw.kind === "tool" && raw.command && normalize(raw.command) === `${normalize(command.base)} --help`) {
         noteRejected(true, entry);
       }
     }
@@ -603,7 +572,7 @@ function evaluateEvidence(input, scope, deadline) {
       if (cache) {
         const cached = cache.entries.get(id);
         if (cached && cached.scopeKey === scopeKey && cached.toolVersion === (scope.toolVersion ?? "")) {
-          if (read.read.digest !== undefined && cached.digest === read.read.digest) {
+          if (read.read.digest !== undefined && cached.digest === read.read.digest && verdict.value === cached.verdict.value && verdict.reason === cached.verdict.reason) {
             counters.cacheHits += 1;
             verdict = { ...cached.verdict };
           } else {
@@ -846,11 +815,12 @@ function resolveStdinTimeoutMs(env = {
   const parsed = Number.parseInt(env.SUPERSKILL_STDIN_TIMEOUT_MS ?? "", 10);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_STDIN_TIMEOUT_MS;
 }
-function readPipedStdin(idleMs = resolveStdinTimeoutMs()) {
+function readPipedStdin(idleMs = resolveStdinTimeoutMs(), maxBytes = Number.POSITIVE_INFINITY) {
   if (process.stdin.isTTY)
     return Promise.resolve("");
   return new Promise((resolve) => {
     let data = "";
+    let bytes = 0;
     let settled = false;
     let timer;
     const cleanup = () => {
@@ -873,7 +843,13 @@ function readPipedStdin(idleMs = resolveStdinTimeoutMs()) {
       timer = setTimeout(() => finish(data), idleMs);
     };
     function onData(chunk) {
-      data += chunk.toString();
+      const text = chunk.toString();
+      bytes += Buffer.byteLength(text, "utf-8");
+      if (bytes > maxBytes) {
+        finish("x".repeat(maxBytes + 1));
+        return;
+      }
+      data += text;
       arm();
     }
     function onEnd() {
@@ -915,6 +891,7 @@ var logger2 = {
 
 // plugins/cc/scripts/anti-hallucination/spur-verification.ts
 import { spawn } from "node:child_process";
+import { createHash as createHash2 } from "node:crypto";
 import { accessSync, chmodSync, constants, mkdtempSync, realpathSync as realpathSync3, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -1068,15 +1045,15 @@ function escapeRegex(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 function parseTaskStatusClaim(text, wbs) {
-  const re = new RegExp(`\\btask\\s+${escapeRegex(wbs)}\\b[^.\\n]{0,80}?\\b(?:is|status\\s+is)\\s+\`?(${TASK_STATUSES.join("|")})\`?\\b`, "i");
+  const re = new RegExp(`^task\\s+${escapeRegex(wbs)}\\s+(?:is|status\\s+is)\\s+\`?(${TASK_STATUSES.join("|")})\`?[.!]?\\s*$`, "i");
   return re.exec(text)?.[1]?.toLowerCase();
 }
 function parseFeatureStatusClaim(text, featureId) {
-  const re = new RegExp(`\\bfeature\\s+${escapeRegex(featureId)}\\b[^.\\n]{0,80}?\\b(?:is|status\\s+is)\\s+\`?(${FEATURE_STATUSES.join("|")})\`?\\b`, "i");
+  const re = new RegExp(`^feature\\s+${escapeRegex(featureId)}\\s+(?:is|status\\s+is)\\s+\`?(${FEATURE_STATUSES.join("|")})\`?[.!]?\\s*$`, "i");
   return re.exec(text)?.[1]?.toLowerCase();
 }
 function parseCheckClaim(text, subject, id) {
-  const re = new RegExp(`\\b${subject}\\s+${escapeRegex(id)}\\b[^.\\n]{0,60}?\\b(?:pre)?check\\b[^.\\n]{0,40}?\\b(pass(?:es|ed)?|ok|fail(?:s|ed)?)\\b`, "i");
+  const re = new RegExp(`^${subject}\\s+${escapeRegex(id)}\\s+check\\s+(pass(?:es|ed)?|ok|fail(?:s|ed)?)[.!]?\\s*$`, "i");
   const word = re.exec(text)?.[1]?.toLowerCase();
   if (!word)
     return;
@@ -1314,7 +1291,7 @@ function parseDecisionDescriptor(rawText) {
     bounds
   };
 }
-function bindDecisionResult(rawText, descriptor) {
+function bindDecisionResult(rawText, descriptor, expectedEvidenceDigest) {
   let parsed;
   try {
     parsed = JSON.parse(rawText);
@@ -1334,7 +1311,7 @@ function bindDecisionResult(rawText, descriptor) {
   const confidence = body.confidence;
   if (typeof confidence !== "number" || !Number.isFinite(confidence))
     return { ok: false, reason: "invalid-result" };
-  if (confidence < descriptor.minConfidence)
+  if (confidence > 1 || confidence < descriptor.minConfidence)
     return { ok: false, reason: "low-confidence" };
   const value = typeof body.value === "string" ? body.value : typeof body.label === "string" ? body.label : undefined;
   if (value !== "supports" && value !== "contradicts" && value !== "insufficient") {
@@ -1344,6 +1321,8 @@ function bindDecisionResult(rawText, descriptor) {
   const evidenceDigest = normalizeEvidenceDigest(body.evidenceDigest);
   if (invocationId.length === 0 || evidenceDigest === null)
     return { ok: false, reason: "missing-provenance" };
+  if (expectedEvidenceDigest !== undefined && evidenceDigest !== expectedEvidenceDigest)
+    return { ok: false, reason: "evidence-digest-mismatch" };
   return { ok: true, binding: { value, confidence, invocationId, evidenceDigest } };
 }
 var SECRET_LIKE_RE = /(?:password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token)["']?\s*[:=]\s*["'][^"'\s]{12,}|BEGIN [A-Z ]*PRIVATE KEY|(?:ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{40,}|sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16})/g;
@@ -1384,7 +1363,9 @@ async function probeLeafHelp(ctx, helpArgs, requiredTokens) {
     return false;
   const text = `${outcome.stdout}
 ${outcome.stderr}`;
-  if (!/(?:^|\n)\s*Usage:\s*\S+/i.test(text))
+  const expected = helpArgs.filter((arg) => arg !== "--no-logo" && arg !== "--help").join(" ");
+  const alias = /^(?:task|feature) show$/.test(expected) ? "(?:\\|get)?" : "";
+  if (!new RegExp(`(?:^|\\n)\\s*Usage:\\s*spur\\s+${escapeRegex(expected)}${alias}(?:\\s|$)`, "i").test(text))
     return false;
   return requiredTokens.every((token) => text.includes(token));
 }
@@ -1591,8 +1572,7 @@ async function runVerifyEvidence(request, options = {}) {
           addSkip(metrics, "spur-decision", "read-only-unproven");
           setCapabilityGap(metrics, "read-only-unproven");
         } else {
-          const evidenceText = redactEvidenceText(`${firstClaim}
-${request.responseText}`);
+          const evidenceText = redactEvidenceText(firstClaim);
           let tempDir;
           try {
             tempDir = mkdtempSync(join(tmpdir(), "superskill-ah-evidence-"));
@@ -1621,16 +1601,16 @@ ${request.responseText}`);
               addSkip(metrics, "spur-decision", reason);
               setCapabilityGap(metrics, reason);
             } else {
-              const bound = bindDecisionResult(outcome.stdout, descriptor);
+              const digest = `sha256:${createHash2("sha256").update(evidenceText).digest("hex")}`;
+              const bound = bindDecisionResult(outcome.stdout, descriptor, digest);
               if (!bound.ok) {
                 addSkip(metrics, "spur-decision", bound.reason);
                 setCapabilityGap(metrics, bound.reason);
               } else if (firstIndex !== undefined) {
-                const verdictValue = bound.binding.value === "supports" ? "supported" : bound.binding.value === "contradicts" ? "contradicted" : "insufficient";
                 verdicts[firstIndex] = {
                   claimId: verdicts[firstIndex]?.claimId ?? "",
-                  value: verdictValue,
-                  reason: verdictValue === "supported" ? "supported-exact" : verdictValue === "contradicted" ? "contradicted-exact" : "missing-proof",
+                  value: "insufficient",
+                  reason: "missing-proof",
                   evidenceIds: [`spur:decision:${bound.binding.evidenceDigest.slice(0, 19)}`],
                   method: "spur-decision"
                 };
@@ -1698,7 +1678,7 @@ async function main(argv = process.argv.slice(2), readRequest) {
     const diagnostic = ahModeDiagnostic(rawMode);
     if (diagnostic)
       logger2.error(diagnostic);
-    const rawRequest = await (readRequest ?? readStdinText)() ?? "";
+    const rawRequest = (readRequest ? await readRequest() : await readPipedStdin(undefined, MAX_REQUEST_BYTES)) ?? "";
     const parsed = parseVerifyEvidenceRequest(rawRequest);
     if (!parsed.ok) {
       logger2.log(JSON.stringify(parsed.error));

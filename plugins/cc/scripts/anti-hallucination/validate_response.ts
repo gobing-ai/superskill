@@ -22,7 +22,7 @@ import {
 } from './ah_guard';
 import { getEnvVar } from './lib/env';
 import { logger } from './logger';
-import { parseVerifyEvidenceRequest, runVerifyEvidence } from './spur-verification';
+import { MAX_REQUEST_BYTES, parseVerifyEvidenceRequest, runVerifyEvidence } from './spur-verification';
 
 interface ValidationResult {
     ok: boolean;
@@ -68,7 +68,8 @@ export async function main(
         const diagnostic = ahModeDiagnostic(rawMode);
         if (diagnostic) logger.error(diagnostic);
         // Explicit JSON request only: RESPONSE_TEXT is intentionally ignored on this path.
-        const rawRequest = (await (readRequest ?? readStdinText)()) ?? '';
+        const rawRequest =
+            (readRequest ? await readRequest() : await readPipedStdin(undefined, MAX_REQUEST_BYTES)) ?? '';
         const parsed = parseVerifyEvidenceRequest(rawRequest);
         if (!parsed.ok) {
             logger.log(JSON.stringify(parsed.error));

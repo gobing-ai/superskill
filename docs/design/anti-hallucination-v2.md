@@ -60,6 +60,10 @@ task/feature show/check query remain available and standalone operation is unaff
 research claim that needs downstream Spur read-only/token-bound support requires Robin's approval
 before any downstream change.
 
+## Forced verification hardening (2026-12-18)
+
+Exact command, version and flag evidence must match the actual invocation and output, including the leaf help usage and full flag token. Exact source quotation claims use a constrained literal assertion form; additional assertions remain unverified. Receipt cache identity includes counts, versions and timestamps. Read-only status/check queries recognize only a standalone exact assertion, including the installed CLI’s `show|get` help alias. Semantic decision receipt digests must match the submitted text; an accepted decision founded on claim-only text remains advisory and cannot certify the criterion.
+
 ## Error handling and outputs
 
 Normalize evidence failures to insufficient with stable machine reason; contradictions cite the exact failed claim and support a single concise repair. Shadow never changes v1 verdict. Standard/strict may block only a material contradicted or unresolved external claim with no adequate evidence; unsupported local assertions outside deterministic proof receive explicit unverified status at verification point. Preserve ADR-040 versioned feedback and host-native allow/block envelope; unknown or missing payload fails open. Never use fallback as a positive. No raw secret, transcript or tool output in diagnostics.

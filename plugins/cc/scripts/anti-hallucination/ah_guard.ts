@@ -1007,10 +1007,11 @@ export function resolveStdinTimeoutMs(
  * Otherwise the read is bounded by `idleMs` of silence, **re-armed on every chunk**, so a host that
  * holds fd 0 open without writing cannot hang the agent and a multi-write payload is never truncated.
  */
-export function readPipedStdin(idleMs = resolveStdinTimeoutMs()): Promise<string> {
+export function readPipedStdin(idleMs = resolveStdinTimeoutMs(), maxBytes = Number.POSITIVE_INFINITY): Promise<string> {
     if (process.stdin.isTTY) return Promise.resolve('');
     return new Promise((resolve) => {
         let data = '';
+        let bytes = 0;
         let settled = false;
         let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -1031,7 +1032,14 @@ export function readPipedStdin(idleMs = resolveStdinTimeoutMs()): Promise<string
             timer = setTimeout(() => finish(data), idleMs);
         };
         function onData(chunk: string | Buffer) {
-            data += chunk.toString();
+            const text = chunk.toString();
+            bytes += Buffer.byteLength(text, 'utf-8');
+            if (bytes > maxBytes) {
+                // Preserve the explicit validator's request-too-large signal without retaining input.
+                finish('x'.repeat(maxBytes + 1));
+                return;
+            }
+            data += text;
             arm();
         }
         function onEnd() {

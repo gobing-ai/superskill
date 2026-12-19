@@ -10,6 +10,7 @@
  */
 
 import { type ChildProcess, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { accessSync, chmodSync, constants, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
@@ -154,7 +155,7 @@ function escapeRegex(value: string): string {
 
 export function parseTaskStatusClaim(text: string, wbs: string): string | undefined {
     const re = new RegExp(
-        `\\btask\\s+${escapeRegex(wbs)}\\b[^.\\n]{0,80}?\\b(?:is|status\\s+is)\\s+\`?(${TASK_STATUSES.join('|')})\`?\\b`,
+        `^task\\s+${escapeRegex(wbs)}\\s+(?:is|status\\s+is)\\s+\`?(${TASK_STATUSES.join('|')})\`?[.!]?\\s*$`,
         'i',
     );
     return re.exec(text)?.[1]?.toLowerCase();
@@ -162,7 +163,7 @@ export function parseTaskStatusClaim(text: string, wbs: string): string | undefi
 
 export function parseFeatureStatusClaim(text: string, featureId: string): string | undefined {
     const re = new RegExp(
-        `\\bfeature\\s+${escapeRegex(featureId)}\\b[^.\\n]{0,80}?\\b(?:is|status\\s+is)\\s+\`?(${FEATURE_STATUSES.join('|')})\`?\\b`,
+        `^feature\\s+${escapeRegex(featureId)}\\s+(?:is|status\\s+is)\\s+\`?(${FEATURE_STATUSES.join('|')})\`?[.!]?\\s*$`,
         'i',
     );
     return re.exec(text)?.[1]?.toLowerCase();
@@ -170,7 +171,7 @@ export function parseFeatureStatusClaim(text: string, featureId: string): string
 
 function parseCheckClaim(text: string, subject: 'task' | 'feature', id: string): boolean | undefined {
     const re = new RegExp(
-        `\\b${subject}\\s+${escapeRegex(id)}\\b[^.\\n]{0,60}?\\b(?:pre)?check\\b[^.\\n]{0,40}?\\b(pass(?:es|ed)?|ok|fail(?:s|ed)?)\\b`,
+        `^${subject}\\s+${escapeRegex(id)}\\s+check\\s+(pass(?:es|ed)?|ok|fail(?:s|ed)?)[.!]?\\s*$`,
         'i',
     );
     const word = re.exec(text)?.[1]?.toLowerCase();
@@ -464,6 +465,7 @@ export function parseDecisionDescriptor(rawText: string): DecisionDescriptor | n
 export function bindDecisionResult(
     rawText: string,
     descriptor: DecisionDescriptor,
+    expectedEvidenceDigest?: string,
 ): { ok: true; binding: BoundedDecisionResult } | { ok: false; reason: string } {
     let parsed: unknown;
     try {
@@ -481,7 +483,7 @@ export function bindDecisionResult(
     if (body.reason !== 'accepted') return { ok: false, reason: 'fallback-result' };
     const confidence = body.confidence;
     if (typeof confidence !== 'number' || !Number.isFinite(confidence)) return { ok: false, reason: 'invalid-result' };
-    if (confidence < descriptor.minConfidence) return { ok: false, reason: 'low-confidence' };
+    if (confidence > 1 || confidence < descriptor.minConfidence) return { ok: false, reason: 'low-confidence' };
     const value = typeof body.value === 'string' ? body.value : typeof body.label === 'string' ? body.label : undefined;
     if (value !== 'supports' && value !== 'contradicts' && value !== 'insufficient') {
         return { ok: false, reason: 'invalid-result' };
@@ -489,6 +491,8 @@ export function bindDecisionResult(
     const invocationId = typeof body.invocationId === 'string' ? body.invocationId.trim() : '';
     const evidenceDigest = normalizeEvidenceDigest(body.evidenceDigest);
     if (invocationId.length === 0 || evidenceDigest === null) return { ok: false, reason: 'missing-provenance' };
+    if (expectedEvidenceDigest !== undefined && evidenceDigest !== expectedEvidenceDigest)
+        return { ok: false, reason: 'evidence-digest-mismatch' };
     return { ok: true, binding: { value, confidence, invocationId, evidenceDigest } };
 }
 
@@ -555,7 +559,10 @@ async function probeLeafHelp(
     const outcome = await callSpur(ctx, helpArgs);
     if (outcome.status !== 'ok' || outcome.exitCode !== 0) return false;
     const text = `${outcome.stdout}\n${outcome.stderr}`;
-    if (!/(?:^|\n)\s*Usage:\s*\S+/i.test(text)) return false;
+    const expected = helpArgs.filter((arg) => arg !== '--no-logo' && arg !== '--help').join(' ');
+    const alias = /^(?:task|feature) show$/.test(expected) ? '(?:\\|get)?' : '';
+    if (!new RegExp(`(?:^|\\n)\\s*Usage:\\s*spur\\s+${escapeRegex(expected)}${alias}(?:\\s|$)`, 'i').test(text))
+        return false;
     return requiredTokens.every((token) => text.includes(token));
 }
 
@@ -786,7 +793,7 @@ export async function runVerifyEvidence(
                     addSkip(metrics, 'spur-decision', 'read-only-unproven');
                     setCapabilityGap(metrics, 'read-only-unproven');
                 } else {
-                    const evidenceText = redactEvidenceText(`${firstClaim}\n${request.responseText}`);
+                    const evidenceText = redactEvidenceText(firstClaim);
                     let tempDir: string | undefined;
                     try {
                         tempDir = mkdtempSync(join(tmpdir(), 'superskill-ah-evidence-'));
@@ -821,26 +828,18 @@ export async function runVerifyEvidence(
                             addSkip(metrics, 'spur-decision', reason);
                             setCapabilityGap(metrics, reason);
                         } else {
-                            const bound = bindDecisionResult(outcome.stdout, descriptor);
+                            const digest = `sha256:${createHash('sha256').update(evidenceText).digest('hex')}`;
+                            const bound = bindDecisionResult(outcome.stdout, descriptor, digest);
                             if (!bound.ok) {
                                 addSkip(metrics, 'spur-decision', bound.reason);
                                 setCapabilityGap(metrics, bound.reason);
                             } else if (firstIndex !== undefined) {
-                                const verdictValue =
-                                    bound.binding.value === 'supports'
-                                        ? 'supported'
-                                        : bound.binding.value === 'contradicts'
-                                          ? 'contradicted'
-                                          : 'insufficient';
+                                // The request carries a claim, not independent criterion evidence.
+                                // A decision about that claim is advisory even when its receipt matches.
                                 verdicts[firstIndex] = {
                                     claimId: verdicts[firstIndex]?.claimId ?? '',
-                                    value: verdictValue,
-                                    reason:
-                                        verdictValue === 'supported'
-                                            ? 'supported-exact'
-                                            : verdictValue === 'contradicted'
-                                              ? 'contradicted-exact'
-                                              : 'missing-proof',
+                                    value: 'insufficient',
+                                    reason: 'missing-proof',
                                     evidenceIds: [`spur:decision:${bound.binding.evidenceDigest.slice(0, 19)}`],
                                     method: 'spur-decision',
                                 };

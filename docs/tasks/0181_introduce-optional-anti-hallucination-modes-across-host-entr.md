@@ -4,7 +4,7 @@ name: Introduce optional anti-hallucination modes across host entry points
 status: done
 template: standard
 created_at: 2026-12-19T00:33:54.904Z
-updated_at: "2026-12-19T01:06:08.032Z"
+updated_at: "2026-12-19T04:07:36.675Z"
 feature_id: H25
 priority: P2
 estimate_hours: 3
@@ -80,13 +80,13 @@ In plugins/cc/scripts/anti-hallucination/ah_guard.ts introduce AhMode and resolv
 
 | Requirement | Status | Evidence |
 |-------------|--------|----------|
-| R1 | MET | cd apps/cli && bun test --coverage --coverage-reporter=text tests/commands/hook-run.test.ts tests/commands/script-run.test.ts tests/commands/validate-response-twin.test.ts (PASS), cd apps/cli && bun run typecheck (PASS) |
-| R2 | MET | cd apps/cli && bun test --coverage --coverage-reporter=text tests/commands/hook-run.test.ts tests/commands/script-run.test.ts tests/commands/validate-response-twin.test.ts (PASS), cd apps/cli && bun run typecheck (PASS) |
-| R3 | MET | bunx biome check apps/cli/src/commands/hook-run.ts apps/cli/src/commands/script-run.ts apps/cli/tests/commands/hook-run.test.ts apps/cli/tests/commands/script-run.test.ts apps/cli/tests/commands/validate-response-twin.test.ts plugins/cc/scripts/anti-hallucination/ah_guard.ts plugins/cc/scripts/anti-hallucination/pi-stop.ts plugins/cc/scripts/anti-hallucination/tests/ah_guard.test.ts plugins/cc/scripts/anti-hallucination/tests/pi-stop.test.ts plugins/cc/scripts/anti-hallucination/tests/validate_response.test.ts plugins/cc/scripts/anti-hallucination/validate_response.mjs plugins/cc/scripts/anti-hallucination/validate_response.ts (PASS), bun run test-pre-check (PASS), cd apps/cli && bun run typecheck (PASS), cd apps/cli && bun test --coverage --coverage-reporter=text tests/commands/hook-run.test.ts tests/commands/script-run.test.ts tests/commands/validate-response-twin.test.ts (PASS) |
+| R1 | MET | `plugins/cc/scripts/anti-hallucination/ah_guard.ts:160-170`; `apps/cli/tests/commands/hook-run.test.ts:591-634` |
+| R2 | MET | `plugins/cc/scripts/anti-hallucination/ah_guard.ts:918-949`; `plugins/cc/scripts/anti-hallucination/tests/pi-stop.test.ts:99`; `apps/cli/tests/commands/validate-response-twin.test.ts:44` |
+| R3 | MET | `apps/cli/tests/commands/validate-response-twin.test.ts:74-87`; build:scripts and bun run build PASS; compiled off smoke emitted {} |
 
 | Acceptance Criteria | Status | Evidence Type | Evidence |
 |---------------------|--------|---------------|----------|
-| AC1 | MET | command | cd apps/cli && bun test --coverage --coverage-reporter=text tests/commands/hook-run.test.ts tests/commands/script-run.test.ts tests/commands/validate-response-twin.test.ts (PASS), cd apps/cli && bun run typecheck (PASS) |
+| AC-1 | MET | test | `apps/cli/tests/commands/hook-run.test.ts:591-673`; `apps/cli/tests/commands/validate-response-twin.test.ts:44-87`; current 418 focused tests passed. |
 - Coverage: N/A (verdict-based; verify pipeline does not measure code coverage)
 
 ### Review

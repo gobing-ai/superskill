@@ -4,7 +4,7 @@ name: Add bounded optional Spur verification for unresolved claims
 status: done
 template: standard
 created_at: 2026-12-19T00:33:54.910Z
-updated_at: "2026-12-19T01:43:16.528Z"
+updated_at: "2026-12-19T04:07:38.011Z"
 feature_id: H25
 priority: P2
 estimate_hours: 5
@@ -83,15 +83,15 @@ Use Node child_process.spawn (argv, shell:false, child env SUPERSKILL_AH_MODE=of
 
 | Requirement | Status | Evidence |
 |-------------|--------|----------|
-| R1 | MET | cd apps/cli && bun test --coverage --coverage-reporter=text tests/commands/hook-run.test.ts tests/commands/script-run.test.ts tests/commands/validate-response-twin.test.ts (PASS), cd apps/cli && bun run typecheck (PASS) |
-| R2 | MET | cd apps/cli && bun test --coverage --coverage-reporter=text tests/commands/hook-run.test.ts tests/commands/script-run.test.ts tests/commands/validate-response-twin.test.ts (PASS), cd apps/cli && bun run typecheck (PASS) |
-| R3 | MET | bunx biome check apps/cli/src/commands/hook-run.ts apps/cli/src/commands/script-run.ts apps/cli/tests/commands/hook-run.test.ts apps/cli/tests/commands/script-run.test.ts apps/cli/tests/commands/validate-response-twin.test.ts plugins/cc/scripts/anti-hallucination/ah_guard.ts plugins/cc/scripts/anti-hallucination/evidence.ts plugins/cc/scripts/anti-hallucination/pi-stop.ts plugins/cc/scripts/anti-hallucination/spur-verification.ts plugins/cc/scripts/anti-hallucination/tests/ah_guard.test.ts plugins/cc/scripts/anti-hallucination/tests/evidence.test.ts plugins/cc/scripts/anti-hallucination/tests/pi-stop.test.ts plugins/cc/scripts/anti-hallucination/tests/spur-verification.test.ts plugins/cc/scripts/anti-hallucination/tests/validate_response.test.ts plugins/cc/scripts/anti-hallucination/validate_response.mjs plugins/cc/scripts/anti-hallucination/validate_response.ts (PASS), bun run test-pre-check (PASS), cd apps/cli && bun test --coverage --coverage-reporter=text tests/commands/hook-run.test.ts tests/commands/script-run.test.ts tests/commands/validate-response-twin.test.ts (PASS) |
-| R4 | MET | bunx biome check apps/cli/src/commands/hook-run.ts apps/cli/src/commands/script-run.ts apps/cli/tests/commands/hook-run.test.ts apps/cli/tests/commands/script-run.test.ts apps/cli/tests/commands/validate-response-twin.test.ts plugins/cc/scripts/anti-hallucination/ah_guard.ts plugins/cc/scripts/anti-hallucination/evidence.ts plugins/cc/scripts/anti-hallucination/pi-stop.ts plugins/cc/scripts/anti-hallucination/spur-verification.ts plugins/cc/scripts/anti-hallucination/tests/ah_guard.test.ts plugins/cc/scripts/anti-hallucination/tests/evidence.test.ts plugins/cc/scripts/anti-hallucination/tests/pi-stop.test.ts plugins/cc/scripts/anti-hallucination/tests/spur-verification.test.ts plugins/cc/scripts/anti-hallucination/tests/validate_response.test.ts plugins/cc/scripts/anti-hallucination/validate_response.mjs plugins/cc/scripts/anti-hallucination/validate_response.ts (PASS), bun run test-pre-check (PASS) |
+| R1 | MET | `plugins/cc/scripts/anti-hallucination/validate_response.ts:61-77`; actual staged Node --verify-evidence Task 0182 is done yielded spur-status supported, one query; `plugins/cc/scripts/anti-hallucination/spur-verification.ts:554-596` |
+| R2 | MET | `plugins/cc/scripts/anti-hallucination/ah_guard.ts:1010`; `plugins/cc/scripts/anti-hallucination/spur-verification.ts:600`, `:792`, `:890`; fake-executable timeout/overflow/read-only skip fixtures. |
+| R3 | MET | `plugins/cc/scripts/anti-hallucination/spur-verification.ts:465`, `:831-849`; `plugins/cc/scripts/anti-hallucination/tests/spur-verification.test.ts:842`; reject mismatched digest, accepted claim-only judgment stays insufficient. |
+| R4 | MET | `plugins/cc/scripts/anti-hallucination/spur-verification.ts:890`; `docs/design/anti-hallucination-v2.md:44-61`; live installed Spur leaf help confirms no token/agent read-only caps. |
 
 | Acceptance Criteria | Status | Evidence Type | Evidence |
 |---------------------|--------|---------------|----------|
-| AC1 | MET | command | cd apps/cli && bun test --coverage --coverage-reporter=text tests/commands/hook-run.test.ts tests/commands/script-run.test.ts tests/commands/validate-response-twin.test.ts (PASS), cd apps/cli && bun run typecheck (PASS) |
-| AC2 | MET | command | cd apps/cli && bun test --coverage --coverage-reporter=text tests/commands/hook-run.test.ts tests/commands/script-run.test.ts tests/commands/validate-response-twin.test.ts (PASS), cd apps/cli && bun run typecheck (PASS) |
+| AC-1 | MET | test | `plugins/cc/scripts/anti-hallucination/tests/spur-verification.test.ts:345-519`; current staged Node smoke found existing task status with zero semantic/research calls. |
+| AC-2 | MET | test | `plugins/cc/scripts/anti-hallucination/tests/spur-verification.test.ts:545-583`, `:827`, `:842`; accepted claim-only decision remains insufficient; mismatched receipt and compound status regression tests passed. |
 - Coverage: N/A (verdict-based; verify pipeline does not measure code coverage)
 
 ### Review

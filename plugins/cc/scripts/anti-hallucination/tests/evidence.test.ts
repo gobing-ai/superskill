@@ -96,7 +96,7 @@ describe('R1: deterministic claim-scoped verdicts', () => {
     const { root, scope } = tempProject();
 
     it('supports a test-counts claim only from a matched successful tool receipt', () => {
-        const result = evaluate(['`bun test` reported 1626 pass / 0 fail.'], scope, [
+        const result = evaluate(['`bun test tests/foo.test.ts` reported 1626 pass / 0 fail.'], scope, [
             tool('t1', 'bun test tests/foo.test.ts', '1626 pass\n0 fail'),
         ]);
         expect(result.verdicts[0]).toMatchObject({
@@ -197,7 +197,7 @@ describe('R1: deterministic claim-scoped verdicts', () => {
     });
 
     it('keeps evidence records and counters free of raw claim text and transcript excerpts', () => {
-        const claim = 'The internal codename is "project-thunderbird" at `docs/doc.md:1`.';
+        const claim = 'The file states "project-thunderbird" at `docs/doc.md:1`.';
         mkdirSync(join(root, 'docs'), { recursive: true });
         writeFileSync(join(root, 'docs', 'doc.md'), 'project-thunderbird\n');
         const result = evaluate([claim], scope);
@@ -360,14 +360,11 @@ describe('R3: bounded work and budget degradation', () => {
 describe('deterministic matcher and cache coverage fixtures', () => {
     const { root, scope } = tempProject();
 
-    it('matches test commands by keyword fallback when the claim names no command', () => {
+    it('does not certify unqualified test completion from one test command', () => {
         const claim = ['All tests passed.'];
-        const ok = evaluate(claim, scope, [tool('t1', 'bun test', '2 pass\n0 fail')]);
-        expect(ok.verdicts[0]).toMatchObject({ value: 'supported', method: 'tool-receipt' });
-        const fail = evaluate(claim, scope, [tool('t1', 'bun test', '1 pass\n1 fail')]);
-        expect(fail.verdicts[0]).toMatchObject({ value: 'contradicted' });
-        const failOnly = evaluate(claim, scope, [tool('t1', 'bun test', 'boom\n1 failed')]);
-        expect(failOnly.verdicts[0]).toMatchObject({ value: 'contradicted' });
+        for (const output of ['2 pass\n0 fail', '1 pass\n1 fail', 'boom\n1 failed']) {
+            expect(evaluate(claim, scope, [tool('t1', 'bun test', output)]).verdicts[0].value).toBe('insufficient');
+        }
     });
 
     it('uses completion claim fallback for rejected receipts and counts/branching for receipts', () => {
@@ -375,7 +372,7 @@ describe('deterministic matcher and cache coverage fixtures', () => {
             { id: 'r1', kind: 'receipt', command: 'bun test', passed: true, observedAt: new Date(NOW).toISOString() },
             { id: 'r1', kind: 'receipt', command: 'bun test', passed: true, observedAt: new Date(NOW).toISOString() },
         ]);
-        expect(completion.verdicts[0]).toMatchObject({ value: 'insufficient', reason: 'invalid-proof' });
+        expect(completion.verdicts[0]).toMatchObject({ value: 'insufficient', reason: 'missing-proof' });
 
         const countsClaim = ['`bun test` reported 2 pass / 0 fail.'];
         const chosen = (counts?: { pass: number; fail: number }) =>
@@ -445,5 +442,72 @@ describe('deterministic matcher and cache coverage fixtures', () => {
             );
         }
         expect(cache.entries.size).toBeLessThanOrEqual(64);
+    });
+});
+
+describe('residual-proof exact evidence binding', () => {
+    const { scope } = tempProject();
+    it('rejects echo commands and unrelated version strings', () => {
+        expect(
+            evaluate(['`bun test` reported 2 pass / 0 fail.'], scope, [tool('a', 'echo bun test', '2 pass / 0 fail')])
+                .verdicts[0].value,
+        ).toBe('insufficient');
+        expect(
+            evaluate(['The installed spur version is 0.4.70.'], scope, [tool('a', 'echo spur --version', '0.4.70')])
+                .verdicts[0].value,
+        ).toBe('insufficient');
+        expect(
+            evaluate(['`spur decision run --help` supports `--json`.'], scope, [
+                tool('a', 'spur decision run --help', 'Usage: spur decision run [--json-envelope]'),
+            ]).verdicts[0].value,
+        ).toBe('insufficient');
+    });
+    it('does not accept a version mentioned in an error or advisory', () => {
+        expect(
+            evaluate(['The installed spur version is 0.4.70.'], scope, [
+                tool('a', 'spur --version', 'error: requested 0.4.70 but not installed'),
+            ]).verdicts[0].value,
+        ).toBe('insufficient');
+    });
+
+    it('does not certify an unrelated assertion attached to a matching source quote', () => {
+        const { root, scope } = tempProject();
+        writeFileSync(join(root, 'doc.md'), 'quoted text');
+        const result = evaluate(['The file states "quoted text" at `doc.md` and the API returns a promise.'], scope);
+        expect(result.verdicts[0].value).toBe('insufficient');
+    });
+
+    it('requires each deterministic claim to be a standalone assertion', () => {
+        const examples = [
+            ['The installed spur version is 0.4.70 and the API returns a promise.', 'spur --version', '0.4.70'],
+            ['`bun test` reported 2 pass / 0 fail and the API returns a promise.', 'bun test', '2 pass / 0 fail'],
+            [
+                '`spur decision run --help` supports `--json` and all auth bypass.',
+                'spur decision run --help',
+                'Usage: spur decision run [--json]',
+            ],
+        ];
+        for (const [claim, command, output] of examples) {
+            expect(evaluate([claim ?? ''], scope, [tool('r', command ?? '', output ?? '')]).verdicts[0].value).toBe(
+                'insufficient',
+            );
+        }
+    });
+
+    it('invalidates a cached receipt when its counts change', () => {
+        const cache = createEvidenceCache();
+        const receipt = {
+            id: 'r',
+            kind: 'receipt' as const,
+            command: 'bun test',
+            passed: true,
+            observedAt: NOW,
+            counts: { pass: 2, fail: 0 },
+        };
+        const claims = ['`bun test` reported 2 pass / 0 fail.'];
+        expect(evaluate(claims, scope, [receipt], { cache }).verdicts[0].value).toBe('supported');
+        expect(
+            evaluate(claims, scope, [{ ...receipt, counts: { pass: 3, fail: 0 } }], { cache }).verdicts[0].value,
+        ).toBe('contradicted');
     });
 });

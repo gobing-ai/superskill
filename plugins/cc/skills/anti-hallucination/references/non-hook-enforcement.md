@@ -151,7 +151,7 @@ JSON
   per-call token bounds and read-only execution; strict agent research additionally requires a
   proven read-only agent contract. Otherwise the routes are skipped with structured
   `metrics.capabilitySkips` reasons and `metrics.capabilityGap` set (no untrusted exit-zero/fallback
-  result is ever accepted as support).
+  result is ever accepted as support). The result must also bind the digest of the exact submitted evidence; a decision on claim-only text remains an advisory insufficient verdict even when accepted.
 - Bounds: one shared 30 s monotonic deadline across probes/calls, 64 KiB combined child stdout/stderr
   cap, argv-only children with minimal env (`SUPERSKILL_AH_MODE=off`), 8 KiB redacted evidence file
   (mode 0600) removed after the call, owned children killed on timeout/overflow.
