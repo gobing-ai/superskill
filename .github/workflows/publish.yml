@@ -44,3 +44,20 @@ jobs:
 
       - name: Publish
         run: npm publish --workspace apps/cli --provenance --access public
+
+  # GitHub's repo homepage sidebar reads Releases, not tags — without this job
+  # the page shows no version. Idempotent so a workflow re-run is safe.
+  release:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 || \
+            gh release create "$TAG" --title "v${TAG##*-v}" --generate-notes
