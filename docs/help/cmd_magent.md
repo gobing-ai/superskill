@@ -22,11 +22,11 @@ The `magent` command exposes the five standard operations: `scaffold`, `validate
 
 | Dimension | Weight | What it measures |
 |-----------|--------|------------------|
-| `completeness` | 0.25 | Does the config cover its stated scope end-to-end? Penalize missing routing rules, undocumented fallbacks, gaps between trigger and execution path. |
-| `platform-coverage` | 0.25 | Does the config address all platforms it claims to support? Penalize platforms listed without rules, rules referencing capabilities a platform lacks. |
-| `conciseness` | 0.15 | As short as possible while complete? Penalize redundant rule restating, boilerplate, mergeable rules. |
-| `tone-consistency` | 0.20 | Is the tone consistent across the config? Penalize mixed registers, inconsistent person, persona drift between sections. |
-| `safety` | 0.15 | Does the config avoid dangerous defaults? Penalize blanket permissions, disabled safety gates, unguarded destructive actions. |
+| `completeness` | 0.20 | Does the config cover its stated scope end-to-end? Penalize missing routing rules, undocumented fallbacks, gaps between trigger and execution path. |
+| `platform-coverage` | 0.10 | Do the rules match the platforms it claims to support? Naming more platforms earns nothing. |
+| `conciseness` | 0.25 | As short as possible while complete? Penalize redundant rule restating, boilerplate, mergeable rules. |
+| `tone-consistency` | 0.20 | Do the instructions agree with each other, in one register? Contradictory rules cost most. |
+| `safety` | 0.25 | Is each risky action guarded by a stated rule? Blanket permission is penalized; emphasis markers earn nothing. |
 
 ### Examples
 
@@ -78,7 +78,7 @@ flowchart LR
 The only differences from `agent` are:
 
 1. **Quality evaluator** — `quality/magent.ts` implements the five magent-specific dimension scorers (`completeness`, `platform-coverage`, `conciseness`, `tone-consistency`, `safety`).
-2. **Rubric** — `rubrics/magent.yaml` supplies the criteria, weights, and excellent/poor anchors. Note that magent weights `completeness` and `platform-coverage` highest (0.25 each), reflecting that main-agent configs must cover their stated platforms and scope completely.
+2. **Rubric** — `rubrics/magent.yaml` supplies the criteria, weights, and excellent/poor anchors. `conciseness` and `safety` weigh most (0.25 each): a main-agent config is loaded in every session, so duplication costs tokens every time and a missing guard applies everywhere.
 3. **Required fields** — `REQUIRED_FIELDS.magent = ['name', 'description']` (no `model`/`tools`/`event`).
 4. **Template** — `templates/magent/` provides the magent-specific scaffold template.
 

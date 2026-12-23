@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { QualityReport } from '@gobing-ai/superskill-core';
@@ -711,5 +711,68 @@ describe('evaluate basePath — link credit is area-specific', () => {
 
         const result = notNull(await evaluate('magent', file, { basePath: '' }));
         expect(result.dimensions.completeness?.note).toBe('6/6 governance sections present');
+    });
+});
+
+// Failure modes listed first: keyword stuffing wins, a pasted duplicate is free, contradictions go
+// unseen, naming more hosts pays, a short config is punished, blanket permission counts as safety.
+describe('evaluate magent — rewards instructions, not vocabulary', () => {
+    const CORE = readFileSync(
+        join(import.meta.dir, '../../../../plugins/cc/magents/team-stark-children/AGENTS.md'),
+        'utf8',
+    );
+    let tmpDir: string;
+
+    beforeEach(() => {
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-eval-magent-'));
+    });
+
+    afterEach(() => {
+        rmSync(tmpDir, { recursive: true, force: true });
+    });
+
+    async function score(content: string) {
+        const file = join(tmpDir, 'AGENTS.md');
+        writeFileSync(file, content);
+        return notNull(await evaluate('magent', file));
+    }
+
+    it('ranks a lean core above keyword stuffing under empty headings', async () => {
+        const stuffed = [
+            '## Project\n## Commands\n## Verification\n## Conventions\n## Safety\n## Docs',
+            'tone style voice NEVER block dangerous security validation safety [CRITICAL]',
+            'claude code codex gemini cursor opencode',
+        ].join('\n');
+        const [core, bad] = [await score(CORE), await score(stuffed)];
+        expect(core.aggregate).toBeGreaterThan(0.8);
+        expect(bad.aggregate).toBeLessThan(0.7);
+        expect(bad.dimensions.safety?.score).toBe(0);
+    });
+
+    it('penalises a duplicated config', async () => {
+        const doubled = await score(`${CORE}\n${CORE}`);
+        expect(doubled.dimensions.conciseness?.score).toBeLessThan(0.1);
+    });
+
+    it('reports directly contradictory instructions and ignores compatible ones', async () => {
+        const clash = await score(`${CORE}\n- Never commit generated files.\n- Always commit generated files.\n`);
+        expect(clash.dimensions['tone-consistency']?.score).toBe(0.5);
+        expect(clash.dimensions['tone-consistency']?.findings?.join()).toContain('commit generated files');
+        const fine = await score(`${CORE}\n- Never commit secrets.\n- Always commit generated files.\n`);
+        expect(fine.dimensions['tone-consistency']?.score).toBe(1);
+    });
+
+    it('gives no credit for naming more hosts, and flags rules for an undeclared host', async () => {
+        const one = await score(`---\nname: a\ndescription: b\nplatforms: [codex]\n---\n${CORE}`);
+        const drift = await score(
+            `---\nname: a\ndescription: b\nplatforms: [codex]\n---\n${CORE}\nIn Claude Code, use plan mode.\n`,
+        );
+        expect(one.dimensions['platform-coverage']?.score).toBe(1);
+        expect(drift.dimensions['platform-coverage']?.score).toBe(0);
+    });
+
+    it('penalises blanket permission', async () => {
+        const open = await score(`${CORE}\n- Do not ask for confirmation before any command.\n`);
+        expect(open.dimensions.safety?.score).toBeLessThanOrEqual(0.5);
     });
 });

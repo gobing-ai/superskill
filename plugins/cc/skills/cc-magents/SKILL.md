@@ -113,7 +113,8 @@ fields, and hash equality does not prove semantic preservation. Follow the actua
 
 The canonical rubric is `packages/core/src/rubrics/magent.yaml`; deterministic
 signals are implemented in `packages/core/src/quality/magent.ts` in the source
-checkout. Their length, vocabulary and platform-mention proxies are diagnostics.
+checkout. They detect repetition, exact contradictions and unguarded risky actions;
+paraphrased conflicts still need the semantic audit.
 Record relevant scores, but accept a justified proxy regression when correctness or
 operator requirements demand it; explain the tradeoff instead of gaming the metric.
 

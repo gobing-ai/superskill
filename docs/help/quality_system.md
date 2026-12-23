@@ -88,11 +88,11 @@ Each type is scored across five dimensions with type-specific weights. The aggre
 
 | Dimension | Weight | What it measures |
 |-----------|--------|------------------|
-| `completeness` | 0.25 | Does the config cover its stated scope end-to-end? |
-| `platform-coverage` | 0.25 | Does the config address all platforms it claims to support? |
-| `tone-consistency` | 0.20 | Is the tone consistent across the config? |
-| `conciseness` | 0.15 | As short as possible while complete? |
-| `safety` | 0.15 | Does the config avoid dangerous defaults? |
+| `completeness` | 0.20 | Does the config cover its stated scope end-to-end? |
+| `platform-coverage` | 0.10 | Do the rules match the platforms it claims to support? Naming more platforms earns nothing. |
+| `tone-consistency` | 0.20 | Do the instructions agree with each other, in one register? Contradictory rules cost most. |
+| `conciseness` | 0.25 | As short as possible while complete? |
+| `safety` | 0.25 | Is each risky action guarded by a stated rule? Blanket permission is penalized; emphasis markers earn nothing. |
 
 ## Two-call seam (Scorer / Author / Skeptic / Judge)
 

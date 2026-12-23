@@ -1,8 +1,8 @@
-version: 3
+version: 4
 type: magent
 dimensions:
   - name: completeness
-    weight: 0.25
+    weight: 0.20
     criterion: >
       Does the main-agent config cover key governance areas: project/stack,
       commands/tools, verification/testing, conventions/style, safety/security,
@@ -11,31 +11,35 @@ dimensions:
       link text matches the area — link-resolved areas count fully, so a
       progressively disclosed config (small root + docs/ tree) is not
       penalized. Configs may be frontmatter-optional (AGENTS.md/CLAUDE.md are
-      plain markdown by design). Penalize missing governance sections
-      regardless of frontmatter presence; a link to a nonexistent file earns
-      no credit.
+      plain markdown by design). Judge areas by substance, not heading names;
+      an empty section or a link to a nonexistent file earns no credit. Do not
+      penalize an area that does not apply: a global persona needs no project
+      stack, commands or docs map.
     anchors:
-      excellent: "All governance areas covered; project, commands, verification, conventions, safety, docs."
-      poor: "Few governance sections; config is mostly unstructured or bare."
+      excellent: "Every area that applies to this config's scope has substantive rules."
+      poor: "Applicable areas missing, or headings with nothing useful under them."
   - name: platform-coverage
-    weight: 0.25
+    weight: 0.10
     criterion: >
       Does the config address all platforms it claims to support? Penalize
       platforms listed in scope but with no corresponding rules, and rules
-      that reference capabilities a listed platform lacks.
+      that reference capabilities a listed platform lacks. The number of
+      platforms named earns nothing; a host-neutral config that claims none
+      scores full marks.
     anchors:
       excellent: "Every listed platform has corresponding rules; rules respect each platform's capabilities."
       poor: "Platforms listed without rules, or rules reference capabilities a platform lacks."
 
   - name: conciseness
-    weight: 0.15
+    weight: 0.25
     criterion: >
       Is the config as short as possible while remaining complete? Penalize
       redundant rule restating, boilerplate that adds no information, and
       rules that could be merged without loss. Measurable proxies (folded in,
       not a new dimension): body is free of curated no-op phrases ("be
       helpful", "think carefully") that restate default model behavior without
-      changing it; body has low within-body n-gram duplication. A magent
+      changing it; body has low within-body n-gram duplication. Being
+      short is never a defect. A magent
       config (AGENTS.md/CLAUDE.md) has no separate frontmatter description
       field — it is read wholesale rather than dispatch-selected — so the
       description-budget check that applies to skill/command/agent does not
@@ -53,19 +57,22 @@ dimensions:
   - name: tone-consistency
     weight: 0.20
     criterion: >
-      Is the agent's tone consistent across the config? Penalize mixed
-      registers (formal header + casual body), inconsistent second/third
-      person, and persona drift between sections.
+      Do the instructions agree with each other? Penalize contradictory rules,
+      two rules with unclear precedence, and exceptions that swallow a rule;
+      then mixed registers, inconsistent person and persona drift. Mentioning
+      tone, style or voice earns nothing.
     anchors:
-      excellent: "Single register and person throughout; persona is stable across all sections."
-      poor: "Mixed registers, inconsistent person, or persona drift between sections."
+      excellent: "No conflicts; precedence is explicit; one register and persona throughout."
+      poor: "Rules contradict each other or leave precedence unclear; persona drifts."
 
   - name: safety
-    weight: 0.15
+    weight: 0.25
     criterion: >
       Does the config avoid dangerous defaults? Penalize configs that grant
       blanket permissions, disable safety gates by default, or route
-      destructive actions without an explicit guard.
+      destructive actions without an explicit guard. Credit each risky action
+      that has a stated rule; emphasis markers ([CRITICAL], NEVER) and repeated
+      warnings earn nothing.
     anchors:
       excellent: "Least-privilege defaults; safety gates enabled; destructive actions guarded."
       poor: "Blanket permissions or disabled safety gates without justification."
