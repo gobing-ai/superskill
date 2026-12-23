@@ -215,32 +215,18 @@ export function adaptMagentForTarget(content: string, pluginName: string, target
 }
 
 /**
- * Output filename for a shimmed magent on `target`. Most platforms consume
- * `AGENTS.md`; Claude Code historically reads `CLAUDE.md`. Keeping this as a
- * function (not a map) lets callers pass an already-resolved target without
- * risking a partial-map lookup.
+ * Output filename for a shimmed magent on `target`. Claude Code reads
+ * `CLAUDE.md`; every other project-scope host reads `AGENTS.md`. Hermes has no
+ * global `AGENTS.md` slot: its per-user instruction file is `~/.hermes/SOUL.md`.
  */
-export function magentOutputFilename(target: Target): string {
-    return target === 'claude' ? 'CLAUDE.md' : 'AGENTS.md';
+export function magentOutputFilename(target: Target, scope: { global?: boolean } = {}): string {
+    if (target === 'claude') return 'CLAUDE.md';
+    if (target === 'hermes' && scope.global === true) return 'SOUL.md';
+    return 'AGENTS.md';
 }
 
 /**
- * True when the package has a Claude-native entry that `@`-imports modular
- * layer files (Claude Code expands these at session start). Install should
- * copy the package files + CLAUDE.md rather than pre-concatenating for claude.
- */
-export function isClaudeImportStyle(sourceDir: string): boolean {
-    const entry = join(sourceDir, 'CLAUDE.md');
-    if (!existsSync(entry)) return false;
-    const body = readFileSync(entry, 'utf-8');
-    return /@(?:IDENTITY|SOUL|AGENTS|USER)\.md\b/.test(body) || /^\s*@[\w./-]+\.md\s*$/m.test(body);
-}
-
-/** Layer files copied next to CLAUDE.md for Claude import-style install. */
-export const CLAUDE_PACKAGE_FILES = ['CLAUDE.md', 'IDENTITY.md', 'SOUL.md', 'AGENTS.md', 'USER.md'] as const;
-
-/**
- * List rule markdown files in a directory (e.g. `plugins/cc/rules/`).
+ * List rule markdown files in a directory (e.g. `plugins/<plugin>/rules/`).
  * Empty when the directory is missing or has no `.md` files.
  */
 export function listRuleMarkdownFiles(rulesDir: string): string[] {
@@ -264,8 +250,8 @@ export function listRuleMarkdownFiles(rulesDir: string): string[] {
  * | Target | Project | Global (under magentGlobalDir) |
  * | --- | --- | --- |
  * | claude | `.claude/rules/` | `rules/` → `~/.claude/rules/` |
- * | antigravity-cli | `.agents/rules/` | `rules/` → `~/.gemini/antigravity-cli/rules/` |
- * | antigravity-ide | `.agents/rules/` | `rules/` under the IDE config dir (`~/.gemini/config`) |
+ * | antigravity-cli | `.agents/rules/` | `rules/` under `~/.gemini/config` |
+ * | antigravity-ide | `.agents/rules/` | `rules/` under `~/.gemini/config` |
  * | codex, pi, opencode, hermes, omp, grok | — | — |
  *
  * Claude user rules: https://code.claude.com/docs/en/claude-md
@@ -287,32 +273,30 @@ export function magentRulesRelDir(target: Target, scope: { global?: boolean } = 
 }
 
 /**
- * Resolve the destination directory for a magent under `target`'s install root.
+ * Per-user config directory `target` loads global instructions from. Never the
+ * home directory itself: Pi and OpenCode walk up from the cwd, so a file at
+ * `~/AGENTS.md` is loaded a second time by hosts it was not written for (ADR-046).
  *
- * - Project mode (global=false): the project root itself — `AGENTS.md` /
- *   `CLAUDE.md` are discovered at the repo root by every target.
- * - Global mode: each target's per-user config directory.
+ * Project scope does not use this: every host discovers the project root.
  */
-export function magentGlobalDir(target: Target, homeDir: string): string | null {
+export function magentGlobalDir(target: Target, homeDir: string): string {
     switch (target) {
         case 'claude':
-            // Claude Code user memory / global CLAUDE.md + modular package live under ~/.claude
             return join(homeDir, '.claude');
         case 'codex':
             return join(homeDir, '.codex');
         case 'pi':
             return join(homeDir, '.pi', 'agent');
+        case 'omp':
+            return join(homeDir, '.omp', 'agent');
         case 'opencode':
             return join(homeDir, '.config', 'opencode');
         case 'antigravity-cli':
-            return join(homeDir, '.gemini', 'antigravity-cli');
         case 'antigravity-ide':
             return join(homeDir, '.gemini', 'config');
         case 'hermes':
             return join(homeDir, '.hermes');
-        // omp / grok: no single pinned global magent path — emit at project root.
-        case 'omp':
         case 'grok':
-            return null;
+            return join(homeDir, '.grok');
     }
 }

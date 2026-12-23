@@ -52,7 +52,7 @@ The magent source pipeline accepts either a single manifest or a modular package
 | --- | --- |
 | `AGENTS.md`, `CLAUDE.md`, or a target variant such as `AGENTS.codex.md` | Select the most specific candidate for the requested runtime ID |
 | `IDENTITY.md`, `SOUL.md`, `AGENTS.md`, `USER.md` | Assemble existing layers in that order; a target override replaces a layer and must be inspected as a complete result |
-| Claude import package (`CLAUDE.md` with `@IDENTITY.md`-style imports) | Copy the base entry and recognized package layers for `claude`; other targets receive an assembled output |
+| Claude import package (`CLAUDE.md` with `@IDENTITY.md`-style imports) | Every target, `claude` included, receives one assembled file; imports are not emitted |
 | `plugins/<plugin>/rules/*.md` | Emit as a separate rules surface only when the target has a known rules directory; rules are not magent layers |
 
 The implementation details are in [`select-magent.ts`](../../../../../packages/core/src/pipeline/select-magent.ts) and the install path in [`install.ts`](../../../../../apps/cli/src/commands/install.ts). `adaptMagentForTarget` rewrites plugin-scoped references and removes bare Claude `@file` import lines for Codex. That is a source conversion rule, not evidence of equivalent native behavior.
@@ -103,8 +103,8 @@ vendor behavior:
 | Boundary | Consequence |
 | --- | --- |
 | Claude and non-Claude project installs both use a root `AGENTS.md` path | Sequential or combined installs can overwrite or duplicate persona layers; use separate destinations and inspect the dry run |
-| Global rules use each target's native directory | Claude `~/.claude/rules/`; Antigravity CLI `~/.gemini/antigravity-cli/rules/`; Antigravity IDE `~/.gemini/config/rules/`. A file landing there is not proof the host loaded it |
-| OMP and Grok have no pinned global magent destination in the emitter | A global install can fall back to a shared `~/AGENTS.md`; separate personas need a host-verified destination |
+| Global rules use each target's native directory | Claude `~/.claude/rules/`; Antigravity `~/.gemini/config/rules/`. A file landing there is not proof the host loaded it |
+| Grok also loads Claude's global file | `~/.grok/AGENTS.md` is written only when Claude's file is absent; OMP uses `~/.omp/agent/AGENTS.md` and Hermes `~/.hermes/SOUL.md` |
 | Codex, Pi, and OpenCode custom roots are not modeled | `CODEX_HOME`, a custom Pi agent directory, or a custom OpenCode config root may cause the emitted file to be missed |
 | Antigravity and Hermes adapters have distinct native conventions | A rulesync or copied filename can be syntactically valid while remaining undiscovered by the host |
 | Bundled package assets are refreshed by `build:bundle` / `prepack`, not every ordinary build | Source files, bundled assets, and installed output are separate verification boundaries |

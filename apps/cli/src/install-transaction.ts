@@ -3,11 +3,11 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import {
     assembleMagentContent,
     assertSafeRootedPath,
-    CLAUDE_PACKAGE_FILES,
+    computeContentHash,
     type DurableRollbackResult,
     installManifestPath,
-    isClaudeImportStyle,
     listRuleMarkdownFiles,
+    MAGENT_LAYER_FILES,
     type MapFeature,
     magentGlobalDir,
     magentOutputFilename,
@@ -15,10 +15,12 @@ import {
     type NativeDispatchRecord,
     type PlanTransactionPathInput,
     planRulesyncPaths,
+    readInstallManifest,
     snapshotFiles,
     TARGET_GLOBAL_SKILLS_RELDIR,
     TARGET_SKILLS_RELDIR,
     TARGET_TO_RULESYNC_HOOKS,
+    TARGETS,
     type Target,
     type TransactionRootKind,
     withSkillMutationGuard,
@@ -63,6 +65,8 @@ export interface PlannedInstallMutations {
     commitUnits: InstallCommitUnit[];
     allPlannedPaths: Set<string>;
     hasAnyHomePaths: boolean;
+    /** Superseded instruction files per target, from {@link findStaleInstructionFiles}. */
+    staleInstructions: Map<Target, { remove: string[]; edited: string[] }>;
 }
 
 /** Snapshot of observable native host files for external-effect reconciliation. */
@@ -221,6 +225,110 @@ export function selectStagedMagents(outputDir: string, plugin: string, requested
     return owned.length === 1 && owned[0] ? [owned[0]] : [];
 }
 
+interface InstructionScope {
+    plugin: string;
+    global: boolean;
+    scopeRoot: string;
+    homeRoot: string;
+}
+
+/** Hashes this plugin's last install recorded for `target`, keyed by canonical path. Empty without a readable receipt. */
+function readReceiptHashes(scope: InstructionScope, target: Target): Map<string, string> {
+    const hashes = new Map<string, string>();
+    try {
+        const manifest = readInstallManifest(installManifestPath(scope.scopeRoot, target, scope.plugin));
+        const base = manifest.installedRoot === 'home' ? scope.homeRoot : scope.scopeRoot;
+        for (const [rel, hash] of Object.entries(manifest.installed.files)) {
+            hashes.set(join(canonicalRoot(base), ...rel.split('/')), hash);
+        }
+    } catch {
+        // No usable receipt means no proof of ownership, so callers leave existing files alone.
+    }
+    return hashes;
+}
+
+/** True when `path` is a regular file whose bytes still hash to `hash`. */
+function isUnmodified(path: string, hash: string | undefined): boolean {
+    if (hash === undefined) return false;
+    try {
+        return lstatSync(path).isFile() && computeContentHash(readFileSync(path)) === hash;
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Where `target` receives the main-agent file, or why it must not be written.
+ * Install, install planning and update planning all resolve through here so they
+ * cannot disagree about a destination.
+ */
+export function resolveMagentDestination(
+    scope: InstructionScope,
+    target: Target,
+    runTargets: readonly Target[],
+): { path: string; skipReason?: string } {
+    const name = magentOutputFilename(target, { global: scope.global });
+    if (!scope.global) return { path: join(scope.scopeRoot, name) };
+    const path = join(magentGlobalDir(target, scope.homeRoot), name);
+    if (target === 'hermes' && existsSync(path)) {
+        const recorded = readReceiptHashes(scope, target).get(canonicalRoot(path));
+        if (!isUnmodified(path, recorded)) {
+            return {
+                path,
+                skipReason: `${path} was not written by this plugin or has been edited; remove it to install`,
+            };
+        }
+    }
+    if (target === 'grok') {
+        // Grok also loads ~/.claude/CLAUDE.md, so a second copy would double the persona.
+        const claudePath = join(magentGlobalDir('claude', scope.homeRoot), magentOutputFilename('claude'));
+        const claudeInstalled =
+            existsSync(claudePath) && readReceiptHashes(scope, 'claude').has(canonicalRoot(claudePath));
+        if (runTargets.includes('claude') || claudeInstalled) {
+            return { path, skipReason: `Grok already loads ${claudePath}` };
+        }
+    }
+    return { path };
+}
+
+const INSTRUCTION_FILE_NAMES: ReadonlySet<string> = new Set(['CLAUDE.md', ...MAGENT_LAYER_FILES]);
+const RULE_DIRS = ['rules', join('.claude', 'rules'), join('.agents', 'rules')];
+
+/**
+ * Instruction files an earlier install recorded for `target` that this run no longer writes.
+ * `remove` holds files whose bytes still match the receipt; `edited` holds the rest, which stay.
+ * Files another target's receipt still claims are left for that target's own install to retire.
+ */
+export function findStaleInstructionFiles(
+    scope: InstructionScope,
+    target: Target,
+    args: { runTargets: readonly Target[]; plannedWrites: ReadonlySet<string>; personaSelected: boolean },
+): { remove: string[]; edited: string[] } {
+    const dirs = [scope.scopeRoot];
+    if (scope.global) {
+        dirs.push(magentGlobalDir(target, scope.homeRoot));
+        // Read by nothing Antigravity documents; written by releases before ADR-046.
+        if (target === 'antigravity-cli') dirs.push(join(scope.homeRoot, '.gemini', 'antigravity-cli'));
+    }
+    const personaDirs = new Set(dirs.map(canonicalRoot));
+    const ruleDirs = new Set(dirs.flatMap((dir) => RULE_DIRS.map((rel) => canonicalRoot(join(dir, rel)))));
+    const claimedElsewhere = new Set(
+        TARGETS.filter((other) => !args.runTargets.includes(other)).flatMap((other) => [
+            ...readReceiptHashes(scope, other).keys(),
+        ]),
+    );
+    const remove: string[] = [];
+    const edited: string[] = [];
+    for (const [path, hash] of readReceiptHashes(scope, target)) {
+        const isPersona = personaDirs.has(dirname(path)) && INSTRUCTION_FILE_NAMES.has(basename(path));
+        const isRule = ruleDirs.has(dirname(path)) && path.endsWith('.md');
+        if (!isRule && !(isPersona && args.personaSelected)) continue;
+        if (args.plannedWrites.has(path) || claimedElsewhere.has(path) || !existsSync(path)) continue;
+        (isUnmodified(path, hash) ? remove : edited).push(path);
+    }
+    return { remove, edited };
+}
+
 /** Read existing Pi extension entrypoints, rejecting paths that escape the plugin. */
 export function readDeclaredPiExtensions(pluginRoot: string): string[] {
     const manifestPath = join(pluginRoot, 'plugin.json');
@@ -299,6 +407,7 @@ export function planInstallMutations(args: {
         mappedSkillNames,
     } = args;
 
+    const instructionScope: InstructionScope = { plugin, global: options.global, scopeRoot, homeRoot };
     const byTarget = new Map<Target, PlanTransactionPathInput[]>();
     const targetPathSets = new Map<Target, Set<string>>();
     const allPlannedPaths = new Set<string>();
@@ -539,24 +648,23 @@ export function planInstallMutations(args: {
         // 6. Magents (main-agent configs) — global mode can target homeRoot even with outputRoot.
         for (const magentDir of selectedMagents) {
             const sourceDir = join(outputDir, 'magents', magentDir);
-            const destDir = options.global ? (magentGlobalDir(target, homeRoot) ?? scopeRoot) : scopeRoot;
-            const rootKind = resolveRootKindForDir(destDir, scopeRoot, homeRoot);
-            if (target === 'claude' && isClaudeImportStyle(sourceDir)) {
-                for (const name of CLAUDE_PACKAGE_FILES) {
-                    if (existsSync(join(sourceDir, name))) {
-                        addPlanned(target, join(destDir, name), rootKind, 'write', 'file');
-                    }
-                }
-            } else if (assembleMagentContent(sourceDir, target) !== null) {
-                addPlanned(target, join(destDir, magentOutputFilename(target)), rootKind, 'write', 'file');
-            }
+            if (assembleMagentContent(sourceDir, target) === null) continue;
+            const destination = resolveMagentDestination(instructionScope, target, targets);
+            if (destination.skipReason !== undefined) continue;
+            addPlanned(
+                target,
+                destination.path,
+                resolveRootKindForDir(dirname(destination.path), scopeRoot, homeRoot),
+                'write',
+                'file',
+            );
         }
 
         // 7. Plugin rules (plus legacy doubled global rule retirement).
         if (pluginRuleFiles.length > 0) {
             const rel = magentRulesRelDir(target, { global: options.global });
             if (rel) {
-                const destRoot = options.global ? (magentGlobalDir(target, homeRoot) ?? scopeRoot) : scopeRoot;
+                const destRoot = options.global ? magentGlobalDir(target, homeRoot) : scopeRoot;
                 const rootKind = resolveRootKindForDir(destRoot, scopeRoot, homeRoot);
                 const rulesDest = join(destRoot, rel);
                 for (const src of pluginRuleFiles) {
@@ -605,10 +713,25 @@ export function planInstallMutations(args: {
         }
     }
 
+    // 10. Instruction files earlier installs recorded that no target in this run writes any more.
+    const plannedWrites = new Set(allPlannedPaths);
+    const staleInstructions = new Map<Target, { remove: string[]; edited: string[] }>();
+    for (const target of targets) {
+        const stale = findStaleInstructionFiles(instructionScope, target, {
+            runTargets: targets,
+            plannedWrites,
+            personaSelected: selectedMagents.length > 0,
+        });
+        staleInstructions.set(target, stale);
+        for (const path of stale.remove) {
+            addPlanned(target, path, resolveRootKindForDir(dirname(path), scopeRoot, homeRoot), 'remove', 'file');
+        }
+    }
+
     // Build connected-component Commit Units over shared normalized local paths.
     const commitUnits = buildCommitUnits(targets, byTarget, targetPathSets, hasSharedScripts);
 
-    return { byTarget, commitUnits, allPlannedPaths, hasAnyHomePaths };
+    return { byTarget, commitUnits, allPlannedPaths, hasAnyHomePaths, staleInstructions };
 }
 
 function pathsShareOwnership(pathsA: ReadonlySet<string>, pathsB: ReadonlySet<string>): boolean {

@@ -26,7 +26,6 @@ import {
     assertSafeRootedPath,
     type BotSkillEntry,
     buildSnapshotFromEntries,
-    CLAUDE_PACKAGE_FILES,
     CURSOR_PLUGIN_MANIFEST,
     checkTargetCapabilities,
     collectBotSkillEntries,
@@ -52,7 +51,6 @@ import {
     type InstallTarget,
     installManifestPath,
     installTransactionsDir,
-    isClaudeImportStyle,
     isInstallTarget,
     isRuntimeRequirement,
     lintGrokBotPluginEntries,
@@ -63,7 +61,6 @@ import {
     type MarketplaceRegistration,
     type MarketplaceSource,
     magentGlobalDir,
-    magentOutputFilename,
     magentRulesRelDir,
     mapPluginToRulesync,
     materializeRepoSubdir,
@@ -116,9 +113,11 @@ import {
     type InstallUpdateGuard,
     NATIVE_HOST_TARGETS,
     nativeFileMapsEqual,
+    type PlannedInstallMutations,
     type PreservedPathRecord,
     planInstallMutations,
     readDeclaredPiExtensions,
+    resolveMagentDestination,
     selectStagedMagents,
     snapshotObservableNativeFiles,
     withInstallMutationGuards,
@@ -1206,6 +1205,7 @@ export async function executeInstall(
             unitTargets: Target[],
             unitContext: {
                 ownsSharedScripts: boolean;
+                staleInstructions: PlannedInstallMutations['staleInstructions'];
                 tx?: FilesystemTransaction;
                 reconciledNative?: ReadonlyMap<
                     string,
@@ -1755,7 +1755,15 @@ export async function executeInstall(
 
             // Step 5: Magents, plugin rules, and shared scripts for this commit unit.
             const preserved = options.updateGuard?.preservedPaths;
-            const magentFiles = emitMagents(plugin, unitTargets, outputDir, outputRoot, options, preserved);
+            const magentFiles = emitMagents(
+                plugin,
+                unitTargets,
+                outputDir,
+                outputRoot,
+                options,
+                preserved,
+                installedTargets,
+            );
             for (const [target, files] of magentFiles) {
                 addReceiptFiles(target, files);
                 recordExtraLocal(target, files);
@@ -1765,6 +1773,7 @@ export async function executeInstall(
                 addReceiptFiles(target, files);
                 recordExtraLocal(target, files);
             }
+            retireStaleInstructions(unitTargets, unitContext.staleInstructions, options.dryRun);
             if (unitContext.ownsSharedScripts) {
                 const scriptCount = stagePluginScripts(outputDir, plugin, outputRoot, options, mapResult.scripts, {
                     resolution,
@@ -1787,8 +1796,26 @@ export async function executeInstall(
 
         const needsSharedScriptsRoot = installedTargets.some((t) => !NATIVE_HOST_TARGETS.has(t));
 
+        const mutationPlan = planInstallMutations({
+            plugin,
+            pluginRoot,
+            outputDir,
+            targets: installedTargets,
+            targetInputRoots,
+            scopeRoot,
+            homeRoot,
+            options,
+            configuredFeatures,
+            mapResult,
+            hooksBlockedByCliVersion,
+            mappedSkillNames,
+        });
+
         if (options.dryRun) {
-            await runUnitTargets(installedTargets, { ownsSharedScripts: needsSharedScriptsRoot });
+            await runUnitTargets(installedTargets, {
+                ownsSharedScripts: needsSharedScriptsRoot,
+                staleInstructions: mutationPlan.staleInstructions,
+            });
             if (!needsSharedScriptsRoot && options.verbose && mapResult.scripts > 0) {
                 echo(
                     '  Plugin scripts: native targets include scripts/ via host plugin install (no shared-root stage)',
@@ -1818,21 +1845,6 @@ export async function executeInstall(
                         : {}),
                     ...(resolvedRef !== undefined ? { resolvedRef } : {}),
                 };
-                const mutationPlan = planInstallMutations({
-                    plugin,
-                    pluginRoot,
-                    outputDir,
-                    targets: installedTargets,
-                    targetInputRoots,
-                    scopeRoot,
-                    homeRoot,
-                    options,
-                    configuredFeatures,
-                    mapResult,
-                    hooksBlockedByCliVersion,
-                    mappedSkillNames,
-                });
-
                 const effectiveFeatures = ALL_MAP_FEATURES.filter((feature) => configuredFeatures.has(feature));
                 const installProfileByTarget = computeEffectiveInstallProfiles({
                     plugin,
@@ -1906,6 +1918,7 @@ export async function executeInstall(
 
                             const extraWritten = await runUnitTargets(unit.targets, {
                                 ownsSharedScripts: unit.ownsSharedScripts,
+                                staleInstructions: mutationPlan.staleInstructions,
                                 tx,
                                 reconciledNative: recovery.reconciledNativeDispatches,
                             });
@@ -2644,9 +2657,8 @@ function readMagentDescription(pkgDir: string): string {
 /**
  * Per-target magent emission from staged `.rulesync/magents/`.
  *
- * - **Claude import-style** (`CLAUDE.md` with `@IDENTITY.md` etc.): copy package
- *   layer files + CLAUDE.md into the dest dir so Claude expands `@` at session start.
- * - **Other targets / non-import packages:** assemble (concat or single-file) + shim.
+ * Every target gets one self-contained file: assemble (concat or single-file) + shim.
+ * `runTargets` is every target of the whole install; `targets` may be one commit unit of it.
  * Plugin rules (`plugins/<plugin>/rules/`) are emitted separately via
  * {@link emitPluginRules} — not from the magent package.
  */
@@ -2657,6 +2669,7 @@ export function emitMagents(
     outputRoot: string,
     options: InstallOptions,
     preservedPaths?: ReadonlyMap<string, PreservedPathRecord>,
+    runTargets: readonly Target[] = targets,
 ): Map<Target, string[]> {
     const written = new Map<Target, string[]>();
     if (options.magent === null) return written;
@@ -2715,32 +2728,6 @@ export function emitMagents(
     for (const target of targets) {
         for (const magentDir of selected) {
             const sourceDir = join(stagedRoot, magentDir);
-            const destDir = options.global ? (magentGlobalDir(target, resolveHomeDir()) ?? outputRoot) : outputRoot;
-
-            // Claude Code: prefer modular package + @ imports when CLAUDE.md uses them.
-            if (target === 'claude' && isClaudeImportStyle(sourceDir)) {
-                if (options.verbose) {
-                    echo(`  ${target}: magent ${magentDir} → ${join(destDir, 'CLAUDE.md')} (Claude @import package)`);
-                }
-                if (!options.dryRun) {
-                    const destFiles = written.get(target) ?? [];
-                    for (const name of CLAUDE_PACKAGE_FILES) {
-                        const src = join(sourceDir, name);
-                        if (!existsSync(src)) continue;
-                        const destPath = join(destDir, name);
-                        if (!isPathPreserved(destPath, preservedPaths)) {
-                            mkdirSync(destDir, { recursive: true });
-                            const raw = readFileSync(src, 'utf-8');
-                            writeFileSync(destPath, adaptMagentForTarget(raw, plugin, target));
-                        }
-                        destFiles.push(destPath);
-                    }
-                    written.set(target, destFiles);
-                }
-                emitted++;
-                continue;
-            }
-
             const assembly = assembleMagentContent(sourceDir, target);
             if (!assembly) {
                 if (options.verbose) {
@@ -2748,8 +2735,16 @@ export function emitMagents(
                 }
                 continue;
             }
-            const outName = magentOutputFilename(target);
-            const destPath = join(destDir, outName);
+            const destination = resolveMagentDestination(
+                { plugin, global: options.global, scopeRoot: outputRoot, homeRoot: resolveHomeDir() },
+                target,
+                runTargets,
+            );
+            if (destination.skipReason !== undefined) {
+                echo(`  ${target}: main-agent file not written — ${destination.skipReason}`);
+                continue;
+            }
+            const destPath = destination.path;
             if (options.verbose) {
                 const agentsSource = assembly.sources.find((s) => /(?:^|\/)(?:AGENTS|CLAUDE)(?:\.[^/]+)?\.md$/.test(s));
                 const primary = agentsSource ?? assembly.sources[assembly.sources.length - 1] ?? sourceDir;
@@ -2759,7 +2754,7 @@ export function emitMagents(
             if (!options.dryRun) {
                 if (!isPathPreserved(destPath, preservedPaths)) {
                     const adapted = adaptMagentForTarget(assembly.content, plugin, target);
-                    mkdirSync(destDir, { recursive: true });
+                    mkdirSync(dirname(destPath), { recursive: true });
                     writeFileSync(destPath, adapted);
                 }
                 const destFiles = written.get(target) ?? [];
@@ -2800,7 +2795,7 @@ export function emitPluginRules(
             }
             continue;
         }
-        const destRoot = options.global ? (magentGlobalDir(target, resolveHomeDir()) ?? outputRoot) : outputRoot;
+        const destRoot = options.global ? magentGlobalDir(target, resolveHomeDir()) : outputRoot;
         const rulesDest = join(destRoot, rel);
         if (options.verbose) {
             echo(`  ${target}: plugin rules → ${rulesDest} (${ruleFiles.length} file(s))`);
@@ -2836,7 +2831,7 @@ function retireDoubledGlobalRules(
 ): void {
     const globalRoot = magentGlobalDir(target, homeDir);
     const projectRel = magentRulesRelDir(target);
-    if (!globalRoot || !projectRel) return;
+    if (!projectRel) return;
     const legacyDir = join(globalRoot, projectRel);
     if (resolve(legacyDir) === resolve(correctDir) || !existsSync(legacyDir)) return;
 
@@ -2890,6 +2885,24 @@ function retireDoubledGlobalRules(
     removeEmptyDir(legacyDir);
     const extra = dirname(legacyDir);
     if (extra !== resolve(globalRoot) && extra !== globalRoot) removeEmptyDir(extra);
+}
+
+/** Delete the superseded instruction files the install plan found, and name the edited ones it keeps. */
+function retireStaleInstructions(
+    targets: readonly Target[],
+    stale: PlannedInstallMutations['staleInstructions'],
+    dryRun: boolean,
+): void {
+    const paths = (kind: 'remove' | 'edited') => new Set(targets.flatMap((target) => stale.get(target)?.[kind] ?? []));
+    for (const path of paths('remove')) {
+        echo(`Instructions: ${dryRun ? 'would remove' : 'removed'} superseded ${path}`);
+        if (dryRun) continue;
+        rmSync(path);
+        if (basename(dirname(path)) === 'rules') removeEmptyDir(dirname(path));
+    }
+    for (const path of paths('edited')) {
+        echo(`Instructions: left ${path} in place (edited since install; no longer managed). Remove it if unwanted.`);
+    }
 }
 
 /** Remove `dir` when it exists and has no entries. A non-empty directory is left alone. */
@@ -3925,10 +3938,7 @@ function computeEffectiveInstallProfiles(args: {
         let targetMagent: string | null = null;
         if (stagedDir !== undefined && bareMagent !== null) {
             const sourceDir = join(args.outputDir, 'magents', stagedDir);
-            const hasContent =
-                (target === 'claude' && isClaudeImportStyle(sourceDir)) ||
-                assembleMagentContent(sourceDir, target) !== null;
-            if (hasContent) targetMagent = bareMagent;
+            if (assembleMagentContent(sourceDir, target) !== null) targetMagent = bareMagent;
         }
         profiles.set(
             target,

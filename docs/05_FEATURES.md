@@ -38,7 +38,7 @@ Design: [design-doc-phase1.md](design/design-doc-phase1.md)
 | F3 | [superskill install command + target dispatch](features/F3_superskill-install-command-marketplace-registration.md) | G11, G12, G13, G14 | ✅ | `commands/install.ts` |
 | B | [Skill update notification — install manifest and update verb](features/B_skill-update-notification-install-manifest-and-update-verb.md) | F3 | ✅ | `operations/install-manifest.ts`, `operations/update.ts`, `commands/update.ts` |
 | D | [Grok Bot opt-in install target (ADR-036/037)](features/D_grok-bot-opt-in-install-target-task-0128-adr-036.md) | F3, B | 🔶 | 0128 and [0130](tasks/0130_prepare-safe-grok-bot-slash-registration-handoffs-within-ins.md) are locally complete; 0129 is cancelled; host visibility remains unverified. [0132](tasks/0132_complete-grok-bot-post-install-skill-registration-with-safe-.md) (P1, D R20–R31) has its primary-fallback registration path implemented and gates green locally; automatic host registration is unavailable by capability disposition, and live host acceptance remains pending. |
-| C | [SOTA refresh of the team-stark-children magent package](features/C_sota-refresh-of-the-team-stark-children-magent-package.md) | — | ✅ | `plugins/cc/magents/team-stark-children/**`, `plugins/cc/rules/01-discipline.md`, `plugins/cc/rules/02-harness-first.md` |
+| C | [SOTA refresh of the team-stark-children magent package](features/C_sota-refresh-of-the-team-stark-children-magent-package.md) | — | ✅ | `plugins/cc/magents/team-stark-children/**` |
 | E2 | [Tests + verification](features/E2_tests-verification.md) | G11–F3, G14 | ✅ | `tests/*` |
 | G14 | [Marketplace manifest resolver](features/G14_marketplace-manifest-resolver.md) | — | ✅ | `marketplace.ts` |
 

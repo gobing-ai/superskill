@@ -252,7 +252,8 @@ describe('executeInstall', () => {
         await executeInstall(
             'demo',
             ['claude', 'hermes', 'omp', 'codex'],
-            { marketplacePath, global: false, dryRun: true, verbose: false },
+            // The repo's own CLAUDE.md is a symlink, which planning refuses; preview into a clean root.
+            { marketplacePath, global: false, dryRun: true, verbose: false, outputRoot: join(tmpDir, 'filter-out') },
             { runRulesync: mockRunRulesync },
         );
         expect(capturedTargets).toEqual(['codex', 'opencode']);
@@ -886,7 +887,7 @@ describe('executeInstall', () => {
         }
 
         // The project scope carries B; the global scope still carries A, byte for byte.
-        expect(readFileSync(join(projectRoot, 'CLAUDE.md'), 'utf-8')).toContain('@IDENTITY.md');
+        expect(readFileSync(join(projectRoot, 'CLAUDE.md'), 'utf-8')).toBe('# Second identity\n\n# Second soul\n');
         expect(readFileSync(join(fakeHome, '.claude', 'CLAUDE.md'), 'utf-8')).toContain('Claude-tuned');
     });
 
@@ -922,12 +923,9 @@ describe('executeInstall', () => {
             deps,
         );
 
-        // CLAUDE.md alone decides what loads: it is B's entry, and its @ imports are B's layers.
-        const entry = readFileSync(join(outRoot, 'CLAUDE.md'), 'utf-8');
-        const imports = [...entry.matchAll(/^@(\S+)$/gm)].map((m) => m[1] ?? '');
-        expect(imports).toEqual(['IDENTITY.md', 'SOUL.md']);
-        expect(entry).not.toContain('Claude-tuned');
-        expect(readFileSync(join(outRoot, 'IDENTITY.md'), 'utf-8')).toBe('# Second identity\n');
+        // CLAUDE.md alone decides what loads: it is B's layers, flattened, with nothing beside it.
+        expect(readFileSync(join(outRoot, 'CLAUDE.md'), 'utf-8')).toBe('# Second identity\n\n# Second soul\n');
+        expect(existsSync(join(outRoot, 'IDENTITY.md'))).toBe(false);
     });
 
     it('0081 AC2: common AGENTS.md is selected as fallback for pi', async () => {

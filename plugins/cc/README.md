@@ -47,7 +47,6 @@ plugins/cc/
 │   └── openai-publish-plugin/       # OpenAI submission and publication workflow
 ├── commands/                        # Slash command definitions (17)
 ├── agents/                          # Expert subagent definitions (5)
-├── rules/                           # Plugin always-on rules → target rules dirs
 │   ├── 01-discipline.md
 │   ├── 02-harness-first.md
 │   ├── 03-safety.md
@@ -186,27 +185,6 @@ The guard checks for:
 
 **Design principle:** Scripts are **deterministic enforcement**. Unlike skills (which are advisory knowledge consumed by the LLM), scripts run as code and make binary allow/deny decisions. They are the hard gate that the soft skill cannot enforce on its own.
 
-### 6. Rules (`rules/`)
-
-**Purpose:** Always-on instruction modules that apply regardless of which `--magent` is selected — harness-first discipline, safety boundaries, and verification gates. Unlike skills (advisory, model-invoked), rules are injected into the target's auto-loading rules directory so they bind on session start.
-
-| Rule | Intent |
-|------|-------|
-| `01-discipline.md` | Think / simple / surgical / fail-loud |
-| `02-harness-first.md` | Prefer `spur` + `superskill`; CLI-gated corpus work |
-| `03-safety.md` | CRITICAL safety boundaries |
-| `04-verification.md` | Done = gates green; no silent skips |
-
-**Install destinations** (emitted by `superskill install cc` via `emitPluginRules`, independent of `--magent`):
-
-| Target | Directory |
-|--------|-----------|
-| claude | `.claude/rules/` (global: `~/.claude/rules/`) |
-| antigravity-cli / -ide | `.agents/rules/` (global: `~/.gemini/antigravity-cli/rules/` and `~/.gemini/config/rules/`) |
-| codex, pi, opencode, hermes, omp, grok | skipped (no modular rules folder) |
-
-**Design principle:** Rules are **harness constraints, not persona content**. They live outside the magent tree so they apply on every install, even with `--magent <name>`. Targets without a modular rules folder (codex, pi, omp, grok, …) silently skip — rules never block an install.
-
 ## Relationship Diagram
 
 ```mermaid
@@ -337,7 +315,6 @@ OpenClaw is implicitly supported — it reads skills from `~/.agents/skills/`, t
 | `agents/*.md` | `~/.claude/agents/` | In the native plugin tree | Adapted as Skills 2.0 skill entries (model-invocable) via `pipeline/adapt-subagent.ts`; Pi additionally gets native agent format via `pipeline/pi-subagent.ts` |
 | `hooks/hooks.json` | `~/.claude/hooks/` | In the native plugin tree | Routed in a separate `hooks`-only pass through `TARGET_TO_RULESYNC_HOOKS` so Antigravity reaches its native generator (`.agents/hooks.json` project / `.gemini/config/hooks.json` global). Pi gets generated native extension modules, omp generated `hooks/pre|post` modules; Hermes gets `hooks.json` copied verbatim. Hook commands resolve to `superskill hook run …` (PATH), not plugin-root scripts |
 | `scripts/` | `${CLAUDE_PLUGIN_ROOT}/scripts/` (in the native plugin tree) | In the native plugin tree | Staged to `.agents/scripts/cc/` (project) or `~/.agents/scripts/cc/` (global) for rulesync+hermes via `stagePluginScripts`; resolved at runtime via `$(superskill script path cc <rel>)` (fail-closed, exit 2 if missing) or invoked directly via `superskill script run cc <id>` (fail-open on version skew). See ADR-023 |
-| `rules/*.md` | `.claude/rules/` (global: `~/.claude/rules/`) | skipped | project `.agents/rules/`; global `~/.gemini/antigravity-cli/rules/` and `~/.gemini/config/rules/`. Skipped on codex/pi/opencode/hermes/omp/grok (no modular rules folder). Emitted via `emitPluginRules`, independent of `--magent` |
 
 Each skill declares its own platform support in `metadata.platforms` frontmatter — not all skills support all platforms. See the per-skill table above.
 

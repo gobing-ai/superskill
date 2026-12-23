@@ -178,9 +178,10 @@ colliding; `--magent <name>` still matches the bare name through the `endsWith('
 
 After selection, emission:
 
-1. **Claude import-style** (`CLAUDE.md` contains `@IDENTITY.md` etc.): copy modular package files + `CLAUDE.md` into dest (`~/.claude` global or project root). Claude expands `@` at session start.
-2. **Other targets / non-import packages:** `assembleMagentContent` — multi-file concat `IDENTITY → SOUL → AGENTS → USER` (overrides win) or single-file `AGENTS.<target>.md`. Codex strips bare `@file` lines.
-3. **Plugin rules:** copy `plugins/<plugin>/rules/*.md` into each target’s rules directory when one exists. Project: claude → `.claude/rules/`; antigravity → `.agents/rules/`. Global: claude → `~/.claude/rules/`; antigravity-cli → `~/.gemini/antigravity-cli/rules/`; antigravity-ide → `~/.gemini/config/rules/`. Independent of `--magent`. Skip with a verbose note when the target has no rules folder. A skipped target (host CLI absent) gets no rules and no magent write.
+1. **One file per target:** `assembleMagentContent` concatenates `IDENTITY → SOUL → AGENTS → USER` (overrides win) or uses a single-file `AGENTS.<target>.md`. No `@` imports are emitted. Destinations are listed in [04 §Main-agent destinations](../04_DESIGN.md#main-agent-destinations-adr-046).
+2. **Skips:** a Hermes `SOUL.md` you wrote or edited is left alone, and Grok gets no file of its own while Claude's is installed, because it loads that one too. Each skip prints a note.
+3. **Cleanup:** files an earlier install wrote and this one no longer does (such as `~/AGENTS.md`) are removed if unmodified. Edited ones stay, with a note. `--dry-run` lists removals.
+4. **Plugin rules:** copy `plugins/<plugin>/rules/*.md`, when the plugin ships any, into each target’s rules directory. Project: claude → `.claude/rules/`; antigravity → `.agents/rules/`. Global: claude → `~/.claude/rules/`; antigravity → `~/.gemini/config/rules/`. Independent of `--magent`. Skip with a verbose note when the target has no rules folder. A skipped target (host CLI absent) gets no rules and no magent write.
 
 Examples:
 

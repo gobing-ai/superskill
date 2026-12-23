@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { MAGENT_LAYER_FILES, removeEnvVar, setEnvVar, stageMagentsFromDir, TARGETS } from '@gobing-ai/superskill-core';
+import { removeEnvVar, setEnvVar, stageMagentsFromDir, TARGETS } from '@gobing-ai/superskill-core';
 import { emitMagents, emitPluginRules, type InstallOptions } from '../../src/commands/install';
 import { canonicalRoot, type PreservedPathRecord } from '../../src/install-transaction';
 
@@ -37,14 +37,12 @@ afterEach(() => {
 });
 
 describe('emitMagents', () => {
-    it('emits identical team-stark source layers for each target into separate fresh destinations', () => {
+    it('emits the identical team-stark persona for each target into separate fresh destinations', () => {
         const root = makeTempRoot();
         const sourceRoot = join(import.meta.dir, '../../../..', 'plugins/cc/magents');
         const sourceDir = join(sourceRoot, 'team-stark-children');
         const outputDir = join(root, 'staging');
-        const expected = `${MAGENT_LAYER_FILES.map((name) =>
-            readFileSync(join(sourceDir, name), 'utf-8').trimEnd(),
-        ).join('\n\n')}\n`;
+        const expected = `${readFileSync(join(sourceDir, 'AGENTS.md'), 'utf-8').trimEnd()}\n`;
         // ADR-041: the plugin tree is the only discovery root, and packages are always staged
         // plugin-prefixed so two plugins' personas cannot collide.
         expect(stageMagentsFromDir(sourceRoot, 'cc', outputDir)).toBe(1);
@@ -53,17 +51,10 @@ describe('emitMagents', () => {
         for (const target of TARGETS) {
             const destination = join(root, target);
             emitMagents('cc', [target], outputDir, destination, opts({ magent: 'team-stark-children' }));
-            if (target === 'claude') {
-                const entry = readFileSync(join(destination, 'CLAUDE.md'), 'utf-8');
-                const imports = [...entry.matchAll(/^@(\S+)$/gm)].map((match) => match[1] ?? '');
-                expect(imports).toEqual([...MAGENT_LAYER_FILES]);
-                const expanded = `${imports
-                    .map((name) => readFileSync(join(destination, name), 'utf-8').trimEnd())
-                    .join('\n\n')}\n`;
-                expect(expanded).toBe(expected);
-            } else {
-                expect(readFileSync(join(destination, 'AGENTS.md'), 'utf-8')).toBe(expected);
-            }
+            const outName = target === 'claude' ? 'CLAUDE.md' : 'AGENTS.md';
+            expect(readFileSync(join(destination, outName), 'utf-8')).toBe(expected);
+            // One self-contained file per host: no loose layers for a second host to pick up.
+            expect(readdirSync(destination)).toEqual([outName]);
         }
     });
 
@@ -142,18 +133,18 @@ describe('emitMagents', () => {
         expect(existsSync(join(outputRoot, 'AGENTS.md'))).toBe(false);
     });
 
-    it('emits Claude import-style package files when CLAUDE.md uses @-imports', () => {
+    it('flattens an @-import package into one CLAUDE.md for claude', () => {
         const root = makeTempRoot();
         const outputDir = join(root, 'out');
         const outputRoot = join(root, 'dest');
         const stagedRoot = join(outputDir, 'magents', 'demo-persona');
         mkdirSync(stagedRoot, { recursive: true });
-        // @-import line triggers isClaudeImportStyle === true for the 'claude' target.
-        writeFileSync(join(stagedRoot, 'CLAUDE.md'), '# Entry\n\n@IDENTITY.md\n');
+        writeFileSync(join(stagedRoot, 'CLAUDE.md'), '# Entry\n\n@IDENTITY.md\n@AGENTS.md\n');
         writeFileSync(join(stagedRoot, 'IDENTITY.md'), '# Identity\n');
+        writeFileSync(join(stagedRoot, 'AGENTS.md'), '# Operations\n');
         emitMagents('demo', ['claude'], outputDir, outputRoot, opts());
-        expect(existsSync(join(outputRoot, 'CLAUDE.md'))).toBe(true);
-        expect(existsSync(join(outputRoot, 'IDENTITY.md'))).toBe(true);
+        expect(readdirSync(outputRoot)).toEqual(['CLAUDE.md']);
+        expect(readFileSync(join(outputRoot, 'CLAUDE.md'), 'utf-8')).toBe('# Identity\n\n# Operations\n');
     });
 
     it('respects dry-run: no files written but emission counted', () => {
@@ -282,9 +273,8 @@ describe('emitPluginRules', () => {
             join(root, 'unused'),
             opts({ global: true }),
         );
-        expect(existsSync(join(fakeHome, '.gemini', 'antigravity-cli', 'rules', 'safety.md'))).toBe(true);
         expect(existsSync(join(fakeHome, '.gemini', 'config', 'rules', 'safety.md'))).toBe(true);
-        expect(existsSync(join(fakeHome, '.gemini', 'antigravity-cli', '.agents', 'rules'))).toBe(false);
+        expect(existsSync(join(fakeHome, '.gemini', 'antigravity-cli'))).toBe(false);
         expect(existsSync(join(fakeHome, '.gemini', 'config', '.agents', 'rules'))).toBe(false);
         removeEnvVar('HOME_DIR');
     });
@@ -331,13 +321,13 @@ describe('emitPluginRules', () => {
         const source = '# global safety\n';
         writeFileSync(join(pluginRoot, 'rules', 'safety.md'), source);
         const fakeHome = join(root, 'home');
-        const legacy = join(fakeHome, '.gemini', 'antigravity-cli', '.agents', 'rules');
+        const legacy = join(fakeHome, '.gemini', 'config', '.agents', 'rules');
         mkdirSync(legacy, { recursive: true });
         writeFileSync(join(legacy, 'safety.md'), source);
         setEnvVar('HOME_DIR', fakeHome);
         emitPluginRules(pluginRoot, ['antigravity-cli'], join(root, 'unused'), opts({ global: true }));
-        expect(existsSync(join(fakeHome, '.gemini', 'antigravity-cli', 'rules', 'safety.md'))).toBe(true);
-        expect(existsSync(join(fakeHome, '.gemini', 'antigravity-cli', '.agents'))).toBe(false);
+        expect(existsSync(join(fakeHome, '.gemini', 'config', 'rules', 'safety.md'))).toBe(true);
+        expect(existsSync(join(fakeHome, '.gemini', 'config', '.agents'))).toBe(false);
         removeEnvVar('HOME_DIR');
     });
 

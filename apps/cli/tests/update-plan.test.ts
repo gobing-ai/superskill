@@ -150,7 +150,7 @@ describe('update-plan (task 0175)', () => {
                 expect(rels).toContain('.gemini/antigravity-cli/skills/rich-s1/SKILL.md');
                 expect(rels).toContain('.gemini/config/mcp_config.json');
                 expect(rels).toContain('.gemini/config/hooks.json');
-                expect(rels).toContain('.gemini/antigravity-cli/rules/r1.md');
+                expect(rels).toContain(['.gemini/config', 'rules/r1.md'].join('/'));
             } else {
                 expect(rels).toContain('.gemini/config/skills/rich-s1/SKILL.md');
                 expect(rels).toContain('.gemini/config/mcp_config.json');

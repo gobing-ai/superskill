@@ -1011,6 +1011,24 @@ interface MarketplaceInstallAction {
     botUnmet?: GrokBotUnmetPolicy;
 }
 
+/** Actions with equal keys are applied by one `install` run. */
+function actionGroupKey(action: PendingTargetAction): string {
+    return JSON.stringify([
+        action.plugin,
+        action.locator,
+        action.scopeRoot,
+        action.profile ?? null,
+        action.expectedSource,
+        action.target === 'grok-bot'
+            ? {
+                  materialize: action.botMaterialize ?? null,
+                  provides: action.botProvides ?? null,
+                  unmet: action.botUnmet ?? null,
+              }
+            : null,
+    ]);
+}
+
 /**
  * Validate cross-target shared-path write compatibility and group compatible target actions
  * ONLY when plugin, locator, scope, literal effective profile, source identity, and grok-bot
@@ -1040,6 +1058,7 @@ function buildCompatibleMarketplaceActions(
         rejected.set(actionIndex, entry);
     };
 
+    const groupKeys = pending.map(actionGroupKey);
     const intentsByPath = new Map<string, PathIntent[]>();
 
     for (let i = 0; i < pending.length; i += 1) {
@@ -1080,7 +1099,12 @@ function buildCompatibleMarketplaceActions(
                 const left = intents[a];
                 const right = intents[b];
                 if (!left || !right) continue;
-                const compatible = left.kind === right.kind && left.hash === right.hash;
+                // One install run writes its targets in order and the last one wins, exactly as `install`
+                // does, so differing renderings (Codex `$x` vs Pi `/skill:x`) only collide across runs.
+                const compatible =
+                    left.kind === right.kind &&
+                    (left.hash === right.hash ||
+                        (left.kind === 'write' && groupKeys[left.actionIndex] === groupKeys[right.actionIndex]));
                 if (!compatible) {
                     const reason =
                         `shared path '${left.displayPath}' has incompatible update plans across targets ` +
@@ -1142,20 +1166,7 @@ function buildCompatibleMarketplaceActions(
         if (rejected.has(i)) continue;
         const action = pending[i];
         if (!action) continue;
-        const key = JSON.stringify([
-            action.plugin,
-            action.locator,
-            action.scopeRoot,
-            action.profile ?? null,
-            action.expectedSource,
-            action.target === 'grok-bot'
-                ? {
-                      materialize: action.botMaterialize ?? null,
-                      provides: action.botProvides ?? null,
-                      unmet: action.botUnmet ?? null,
-                  }
-                : null,
-        ]);
+        const key = actionGroupKey(action);
         let group = grouped.get(key);
         let effects = groupEffects.get(key);
         if (!group || !effects) {

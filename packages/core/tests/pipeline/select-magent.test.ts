@@ -5,7 +5,6 @@ import { dirname, join } from 'node:path';
 import {
     adaptMagentForTarget,
     assembleMagentContent,
-    isClaudeImportStyle,
     isMultiFileMagent,
     listRuleMarkdownFiles,
     magentGlobalDir,
@@ -193,6 +192,12 @@ describe('magentOutputFilename', () => {
             expect(magentOutputFilename(target)).toBe('AGENTS.md');
         }
     });
+
+    it('writes SOUL.md for hermes at global scope only (HERMES_HOME has no AGENTS.md slot)', () => {
+        expect(magentOutputFilename('hermes', { global: true })).toBe('SOUL.md');
+        expect(magentOutputFilename('claude', { global: true })).toBe('CLAUDE.md');
+        expect(magentOutputFilename('grok', { global: true })).toBe('AGENTS.md');
+    });
 });
 
 describe('magentGlobalDir', () => {
@@ -214,8 +219,8 @@ describe('magentGlobalDir', () => {
         expect(magentGlobalDir('hermes', home)).toBe(join(home, '.hermes'));
     });
 
-    it('resolves the antigravity-cli per-user config directory (under .gemini)', () => {
-        expect(magentGlobalDir('antigravity-cli', home)).toBe(join(home, '.gemini', 'antigravity-cli'));
+    it('resolves the antigravity-cli global rules directory (shared .gemini/config)', () => {
+        expect(magentGlobalDir('antigravity-cli', home)).toBe(join(home, '.gemini', 'config'));
     });
 
     it('resolves the antigravity-ide per-user config directory (.gemini/config)', () => {
@@ -226,23 +231,13 @@ describe('magentGlobalDir', () => {
         expect(magentGlobalDir('claude', home)).toBe(join(home, '.claude'));
     });
 
-    it('returns null for omp, grok (no pinned global magent path)', () => {
-        expect(magentGlobalDir('omp', home)).toBeNull();
-        expect(magentGlobalDir('grok', home)).toBeNull();
+    it('resolves omp and grok to their own config dirs, never the bare home directory', () => {
+        expect(magentGlobalDir('omp', home)).toBe(join(home, '.omp', 'agent'));
+        expect(magentGlobalDir('grok', home)).toBe(join(home, '.grok'));
     });
 });
 
-describe('isClaudeImportStyle / rules helpers', () => {
-    it('detects CLAUDE.md @-import packages', () => {
-        const dir = makeTmpMagentDir({
-            'CLAUDE.md': '@IDENTITY.md\n@AGENTS.md\n',
-            'IDENTITY.md': '# I',
-            'AGENTS.md': '# A',
-        });
-        expect(isClaudeImportStyle(dir)).toBe(true);
-        rmSync(dir, { recursive: true, force: true });
-    });
-
+describe('rules helpers', () => {
     it('lists rule markdown files and maps rules dest dirs', () => {
         const dir = makeTmpMagentDir({
             '01-a.md': 'a',

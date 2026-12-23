@@ -207,6 +207,57 @@ describe('runRulesync', () => {
         expect(Object.keys(written.mcpServers)).toEqual(['demo']);
     });
 
+    it('keeps explicit-invocation-only skills explicit on every host rulesync writes', async () => {
+        tmpDir = mkdtempSync(join(tmpdir(), 'superskill-rulesync-explicit-'));
+        const inputRoot = join(tmpDir, 'in');
+        const skills = join(inputRoot, '.rulesync', 'skills');
+        mkdirSync(join(skills, 'demo-cmd'), { recursive: true });
+        mkdirSync(join(skills, 'demo-auto'), { recursive: true });
+        writeFileSync(
+            join(skills, 'demo-cmd', 'SKILL.md'),
+            '---\nname: demo-cmd\ndescription: command\ndisable-model-invocation: true\n---\nbody\n',
+        );
+        // The flag in body text is documentation, not a declaration.
+        writeFileSync(
+            join(skills, 'demo-auto', 'SKILL.md'),
+            '---\nname: demo-auto\ndescription: skill\n---\ndisable-model-invocation: true\n',
+        );
+        const flagInFrontmatter = (file: string) =>
+            /^disable-model-invocation: true$/m.test(readFileSync(file, 'utf8').split('\n---')[0] ?? '');
+
+        for (const [target, base] of [
+            ['codex', '.agents/skills'],
+            ['pi', '.agents/skills'],
+            ['opencode', '.opencode/skills'],
+            ['antigravity-cli', '.agents/skills'],
+        ] as const) {
+            const outRoot = join(tmpDir, `out-${target}`);
+            const plan = planRulesyncPaths([target], ['skills'], inputRoot, { global: false, outputRoot: outRoot });
+            const run = () =>
+                runRulesync([target], ['skills'], inputRoot, {
+                    global: false,
+                    dryRun: false,
+                    verbose: false,
+                    outputRoot: outRoot,
+                });
+            await run();
+            await run(); // a reinstall must not duplicate the key
+            const cmd = readFileSync(join(outRoot, base, 'demo-cmd', 'SKILL.md'), 'utf8');
+            expect(cmd.match(/^disable-model-invocation: true$/gm)).toHaveLength(1);
+            expect(flagInFrontmatter(join(outRoot, base, 'demo-cmd', 'SKILL.md'))).toBe(true);
+            expect(flagInFrontmatter(join(outRoot, base, 'demo-auto', 'SKILL.md'))).toBe(false);
+            const sidecar = join(outRoot, base, 'demo-cmd', 'agents', 'openai.yaml');
+            // Codex ignores the frontmatter flag and reads its own policy file.
+            if (base === '.agents/skills' && target !== 'antigravity-cli') {
+                expect(readFileSync(sidecar, 'utf8')).toContain('allow_implicit_invocation: false');
+            } else {
+                expect(existsSync(sidecar)).toBe(false);
+            }
+            expect(existsSync(join(outRoot, base, 'demo-auto', 'agents'))).toBe(false);
+            expect(walkAllFilesRelative(outRoot).sort()).toEqual([...(plan.byTarget.get(target) ?? [])].sort());
+        }
+    });
+
     it('planRulesyncPaths matches actual emitted project paths for skills, commands, mcp, and hooks', async () => {
         tmpDir = mkdtempSync(join(tmpdir(), 'superskill-rulesync-plan-proj-'));
         const inputRoot = join(tmpDir, 'in');

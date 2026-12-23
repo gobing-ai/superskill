@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import type { Feature, GenerateResult, ToolTarget } from 'rulesync';
@@ -105,6 +105,64 @@ function rulesyncSkillsBaseRel(toolTarget: ToolTarget, effectiveGlobal: boolean)
             return effectiveGlobal ? '.gemini/config/skills' : '.agents/skills';
         default:
             return null;
+    }
+}
+
+/** Codex's per-skill policy file, relative to the skill directory. */
+const CODEX_SKILL_POLICY_REL = 'agents/openai.yaml';
+const EXPLICIT_ONLY_LINE = 'disable-model-invocation: true';
+
+/** Split `---`-fenced frontmatter from the rest, or null when there is none. */
+function splitFrontmatter(content: string): { head: string; rest: string } | null {
+    const match = /^---\r?\n[\s\S]*?(?=^---\s*$)/m.exec(content);
+    return match && match.index === 0 ? { head: match[0], rest: content.slice(match[0].length) } : null;
+}
+
+/** Staged skills whose frontmatter declares `disable-model-invocation: true`. */
+function listExplicitOnlySkills(inputRoot: string): string[] {
+    const skillsDir = join(inputRoot, '.rulesync', 'skills');
+    if (!existsSync(skillsDir)) return [];
+    return readdirSync(skillsDir)
+        .sort()
+        .filter((name) => {
+            const file = join(skillsDir, name, 'SKILL.md');
+            if (!existsSync(file)) return false;
+            const front = splitFrontmatter(readFileSync(file, 'utf8'));
+            return front !== null && /^disable-model-invocation:\s*true\s*$/m.test(front.head);
+        });
+}
+
+/**
+ * Restore explicit-only invocation on generated skills. rulesync keeps only the
+ * frontmatter keys each tool's schema names, which drops `disable-model-invocation`
+ * and puts every command wrapper back in the model's always-loaded skill list. Codex
+ * does not read that key at all; it uses `policy.allow_implicit_invocation`
+ * (https://developers.openai.com/codex/skills).
+ */
+function restoreExplicitOnlySkills(
+    toolTargets: readonly ToolTarget[],
+    inputRoot: string,
+    root: string,
+    global: boolean,
+) {
+    const names = listExplicitOnlySkills(inputRoot);
+    for (const toolTarget of new Set(toolTargets)) {
+        const base = rulesyncSkillsBaseRel(toolTarget, global);
+        if (!base) continue;
+        for (const name of names) {
+            const skillDir = join(root, base, name);
+            const file = join(skillDir, 'SKILL.md');
+            if (!existsSync(file)) continue;
+            const front = splitFrontmatter(readFileSync(file, 'utf8'));
+            if (front && !/^disable-model-invocation:/m.test(front.head)) {
+                writeFileSync(file, `${front.head}${EXPLICIT_ONLY_LINE}\n${front.rest}`);
+            }
+            const policy = join(skillDir, CODEX_SKILL_POLICY_REL);
+            if (toolTarget === 'codexcli' && !existsSync(policy)) {
+                mkdirSync(dirname(policy), { recursive: true });
+                writeFileSync(policy, 'policy:\n  allow_implicit_invocation: false\n');
+            }
+        }
     }
 }
 
@@ -216,6 +274,11 @@ export function planRulesyncPaths(
             const base = rulesyncSkillsBaseRel(toolTarget, effectiveGlobal);
             if (base) {
                 for (const rel of stagedSkillFiles) planned.add(`${base}/${rel}`);
+                if (toolTarget === 'codexcli') {
+                    for (const name of listExplicitOnlySkills(inputRoot)) {
+                        planned.add(`${base}/${name}/${CODEX_SKILL_POLICY_REL}`);
+                    }
+                }
             }
         }
         if (stagedCommandFiles.length > 0 && toolTarget === 'opencode') {
@@ -343,7 +406,7 @@ export async function runRulesync(
     }
 
     try {
-        return await rulesyncGenerate({
+        const result = await rulesyncGenerate({
             targets: mappedTargets,
             features,
             inputRoot,
@@ -353,6 +416,10 @@ export async function runRulesync(
             verbose: options.verbose,
             delete: false,
         });
+        if (!options.dryRun && features.includes('skills')) {
+            restoreExplicitOnlySkills(mappedTargets, inputRoot, root, rulesyncGlobal);
+        }
+        return result;
     } finally {
         if (options.dryRun) {
             for (const abs of absentBefore) {

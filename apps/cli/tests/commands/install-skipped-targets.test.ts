@@ -161,7 +161,7 @@ describe('skipped native targets get no writes', () => {
 
         expect(err).toContain("skipping target 'grok'");
         expect(out).not.toContain('installing both grok');
-        expect(existsSync(join(home, 'AGENTS.md'))).toBe(false);
+        expect(existsSync(join(home, '.grok', 'AGENTS.md'))).toBe(false);
         expect(existsSync(join(home, '.pi', 'agent', 'AGENTS.md'))).toBe(true);
     });
 
@@ -182,6 +182,7 @@ describe('skipped native targets get no writes', () => {
         stdout.mockRestore();
 
         expect(out).toContain('installing both grok');
-        expect(existsSync(join(home, 'AGENTS.md'))).toBe(true);
+        expect(existsSync(join(home, '.grok', 'AGENTS.md'))).toBe(true);
+        expect(existsSync(join(home, 'AGENTS.md'))).toBe(false);
     });
 });

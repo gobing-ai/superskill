@@ -922,3 +922,13 @@ an entry at all.
 **Why.** Claim-scoped verification and reusable proof can reduce unsupported claims and redundant model turns while preserving standalone operation and upstream ownership.
 
 **Detail.** [Anti-hallucination v2](design/anti-hallucination-v2.md).
+
+## ADR-046: Each host loads the persona exactly once, from one self-contained file
+
+**Status:** Accepted · **Date:** 2026-12-22
+
+**Decision.** Install writes one assembled main-agent file per target, to the location that host documents, and never to the home directory itself. Claude receives a flattened `CLAUDE.md` instead of an `@`-import entry plus layer files. Hermes' global file is `SOUL.md`, and one this plugin did not write is never overwritten. Grok gets its own global file only when Claude's, which it also loads, is absent. The cc plugin ships no separate rule modules; the persona carries those instructions, so they are not installed without a persona. Install removes instruction files an earlier install recorded and no longer writes, only while their bytes still match the receipt. This supersedes ADR-040's "always-loaded cc rule" clause and ADR-041's clause that leftover layer files are not deleted. The generic `plugins/<plugin>/rules/` install surface stays for other plugins.
+
+**Why.** Several hosts loaded the persona twice, through `~/AGENTS.md` or persona plus rules, while Hermes, OMP and Antigravity CLI were sent files at paths they do not document reading. Duplicated instructions cost tokens every session and drift apart.
+
+**Detail:** [04 §Main-agent destinations](04_DESIGN.md#main-agent-destinations-adr-046).

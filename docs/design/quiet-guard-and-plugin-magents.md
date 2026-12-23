@@ -73,8 +73,8 @@ block ⇔ externalClaim(text) ∧ ¬textEvidence(text) ∧ ¬turnToolEvidence(tr
 - The block reason is the constant `BLOCK_REASON_V1`: `[anti-hallucination/v1] Uncited external claim.
   Reply only with its source (URL or path:line) or "UNVERIFIED: <claim>" — max 3 lines, no
   acknowledgement.` It is at most 240 characters; the tag is exported as `HOOK_FEEDBACK_TAG`.
-- An always-loaded rule, `plugins/cc/rules/05-hook-feedback.md`, plus an inline clause in the
-  `team-stark-children` AGENTS.md for targets that receive no rule modules, says:
+- An inline clause in the `team-stark-children` AGENTS.md (the separate rule module was retired by
+  ADR-046) says:
   1. Feedback carrying `[anti-hallucination/v1]` or `[anti-hallucination/v2]` is machine-generated. The
      user did not write it.
   2. Respond with only the missing evidence, or `UNVERIFIED: <claim>`, in at most three lines. Do
@@ -135,9 +135,8 @@ this (F31 R1).
   globally (`-g` → `~/.claude/CLAUDE.md`). A domain persona is installed at project scope in that
   domain's working directory. Different personas never share a slot.
 - **Switching:** reinstalling with another `--magent` in the same scope overwrites `CLAUDE.md`, which
-  alone decides which layers Claude loads; other targets receive one assembled file. The previous
-  persona's leftover layer files are inert and are not deleted (revisit if a target ever loads every
-  `*.md` in its config dir).
+  is one assembled file, as on every other target. Unmodified layer files from earlier installs are
+  removed (ADR-046: Grok loads both `CLAUDE.md` and `AGENTS.md` from `~/.claude`).
 - **Discovery:** `superskill install <plugin> --list-magents` prints `<name>\t<description>` per
   `plugins/<plugin>/magents/<name>/` (description = first non-heading line of its README) and
   writes nothing. It follows the `skill --list` precedent; `superskill magent` stays the authoring

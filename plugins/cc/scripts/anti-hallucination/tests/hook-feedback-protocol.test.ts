@@ -6,9 +6,8 @@ import { BLOCK_REASON_V1, HOOK_FEEDBACK_TAG, HOOK_FEEDBACK_TAG_V2 } from '../ah_
 /**
  * WHY this file exists (drift gate, not coverage theatre).
  *
- * The versioned tags are quoted in three places that must move together: the guard that emits them, the
- * always-loaded rule module, and the persona instructions that reach targets without a rules
- * directory. Both tags must appear in the rule and persona instructions.
+ * The versioned tags are quoted in two places that must move together: the guard that emits them and
+ * the persona instructions every target loads (ADR-046 retired the separate rule module).
  *
  * The persona path is resolved at runtime: the package lives under the plugin tree since ADR-041,
  * and the legacy repo-root path is kept so the test reports a real failure rather than a missing
@@ -16,7 +15,6 @@ import { BLOCK_REASON_V1, HOOK_FEEDBACK_TAG, HOOK_FEEDBACK_TAG_V2 } from '../ah_
  */
 
 const PLUGIN_ROOT = join(import.meta.dir, '..', '..', '..');
-const RULE_PATH = join(PLUGIN_ROOT, 'rules', '05-hook-feedback.md');
 const PERSONA_CANDIDATES = [
     join(PLUGIN_ROOT, 'magents', 'team-stark-children', 'AGENTS.md'),
     join(import.meta.dir, '..', '..', '..', '..', '..', 'magents', 'team-stark-children', 'AGENTS.md'),
@@ -44,13 +42,6 @@ const REQUIRED_STATEMENTS: Array<[label: string, pattern: RegExp]> = [
 describe('hook-feedback protocol — tag and instruction stay in sync', () => {
     it('the block reason starts with the exported tag', () => {
         expect(BLOCK_REASON_V1.startsWith(HOOK_FEEDBACK_TAG)).toBe(true);
-    });
-
-    it('the rule module states every required instruction', () => {
-        const rule = readFileSync(RULE_PATH, 'utf-8');
-        for (const [label, pattern] of REQUIRED_STATEMENTS) {
-            expect(`${label}:${pattern.test(rule)}`).toBe(`${label}:true`);
-        }
     });
 
     it('the persona instructions state every required instruction', () => {

@@ -17,14 +17,12 @@ import {
     adaptSubagentToPi,
     assembleMagentContent,
     assertSafeRootedPath,
-    CLAUDE_PACKAGE_FILES,
     compareTargetSnapshots,
     computeContentHash,
     type InstallChannel,
     type InstallManifestV1,
     type InstallProfile,
     type InstallSnapshot,
-    isClaudeImportStyle,
     listRuleMarkdownFiles,
     type MapFeature,
     magentGlobalDir,
@@ -47,8 +45,10 @@ import { compareSemver, isPluginOwnedPath, prepareTargetRulesyncInput } from './
 import { applyHookTargetPolicy, emitHermesHooks, readCanonicalHooks, writeHooksForTarget } from './hooks';
 import {
     canonicalRoot,
+    findStaleInstructionFiles,
     type PreservedPathRecord,
     readDeclaredPiExtensions,
+    resolveMagentDestination,
     resolveRootKindForDir,
     selectStagedMagents,
 } from './install-transaction';
@@ -556,13 +556,16 @@ export function resolveEffectiveManifestProfile(args: {
     // 1. Magent unambiguity check.
     const upstreamMagents = listDirMagents(pluginRoot);
     const recordedMagents = listSnapshotMagents(manifest.upstream);
-    const magentDestDir = global ? (magentGlobalDir(target, realHome) ?? realScope) : realScope;
-    const magentOutName = magentOutputFilename(target);
+    const magentDestDir = global ? magentGlobalDir(target, realHome) : realScope;
+    const magentOutName = magentOutputFilename(target, { global });
     const magentAbs = join(magentDestDir, magentOutName);
     const magentRel = relative(manifestBase, magentAbs).split(sep).join('/');
     const hadInstalledMagent =
         Object.hasOwn(manifest.installed.files, magentRel) ||
-        Object.keys(manifest.installed.files).some((rel) => basename(rel) === magentOutName);
+        Object.keys(manifest.installed.files).some((rel) =>
+            // Receipts from before ADR-046 recorded AGENTS.md for hosts that now use another name.
+            [magentOutName, 'AGENTS.md'].includes(basename(rel)),
+        );
 
     let resolvedMagent: string | null = null;
     if (upstreamMagents.length >= 2) {
@@ -1072,26 +1075,19 @@ export async function planTargetEmittedFiles(args: {
             }
             for (const magentDir of selectedMagents) {
                 const sourceDir = join(outputDir, 'magents', magentDir);
-                const destDir = global ? (magentGlobalDir(target, realHome) ?? realScope) : realScope;
-                const rootKind = resolveRootKindForDir(destDir, realScope, realHome);
-                if (target === 'claude' && isClaudeImportStyle(sourceDir)) {
-                    for (const name of CLAUDE_PACKAGE_FILES) {
-                        const src = join(sourceDir, name);
-                        if (!existsSync(src)) continue;
-                        const adapted = adaptMagentForTarget(readFileSync(src, 'utf-8'), plugin, target);
-                        recordFile(join(destDir, name), rootKind, Buffer.from(adapted, 'utf-8'));
-                    }
-                } else {
-                    const assembly = assembleMagentContent(sourceDir, target);
-                    if (assembly) {
-                        const adapted = adaptMagentForTarget(assembly.content, plugin, target);
-                        recordFile(
-                            join(destDir, magentOutputFilename(target)),
-                            rootKind,
-                            Buffer.from(adapted, 'utf-8'),
-                        );
-                    }
-                }
+                const assembly = assembleMagentContent(sourceDir, target);
+                if (!assembly) continue;
+                const destination = resolveMagentDestination(
+                    { plugin, global, scopeRoot: realScope, homeRoot: realHome },
+                    target,
+                    [target],
+                );
+                if (destination.skipReason !== undefined) continue;
+                recordFile(
+                    destination.path,
+                    resolveRootKindForDir(dirname(destination.path), realScope, realHome),
+                    Buffer.from(adaptMagentForTarget(assembly.content, plugin, target), 'utf-8'),
+                );
             }
         }
 
@@ -1100,7 +1096,7 @@ export async function planTargetEmittedFiles(args: {
         if (pluginRuleFiles.length > 0) {
             const rel = magentRulesRelDir(target, { global });
             if (rel) {
-                const destRoot = global ? (magentGlobalDir(target, realHome) ?? realScope) : realScope;
+                const destRoot = global ? magentGlobalDir(target, realHome) : realScope;
                 const rootKind = resolveRootKindForDir(destRoot, realScope, realHome);
                 const rulesDest = join(destRoot, rel);
                 for (const src of pluginRuleFiles) {
@@ -1401,6 +1397,18 @@ export async function evaluateTargetUpdate(args: {
         }
     }
 
+    const staleInstructions = new Set(
+        findStaleInstructionFiles(
+            { plugin: manifest.plugin, global, scopeRoot: realScope, homeRoot: realHome },
+            target,
+            {
+                runTargets: [target],
+                plannedWrites: new Set(plan.files.keys()),
+                personaSelected: profile.magent !== null,
+            },
+        ).remove,
+    );
+
     // 3. Read live preimage hash `L` for every participating path and build B/L/N inputs.
     const expectedPreimages = new Map<string, string | null>();
     const displayToNormalized = new Map<string, string>();
@@ -1452,7 +1460,8 @@ export async function evaluateTargetUpdate(args: {
         const wouldRemove =
             entry.unownedPruneVictim === true ||
             (entry.baselineHash !== null && entry.plannedFile === undefined
-                ? ownedPathWouldBeRemoved(entry.relativePath, manifest, target, plan, effectiveGlobal)
+                ? staleInstructions.has(entry.normalizedPath) ||
+                  ownedPathWouldBeRemoved(entry.relativePath, manifest, target, plan, effectiveGlobal)
                 : false);
 
         states.push({
