@@ -7,7 +7,7 @@
     "plugins": [
         {
             "name": "cc",
-            "version": "0.4.8",
+            "version": "0.4.9",
             "source": "./plugins/cc"
         }
     ]
