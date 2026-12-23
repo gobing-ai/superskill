@@ -47,10 +47,6 @@ plugins/cc/
 │   └── openai-publish-plugin/       # OpenAI submission and publication workflow
 ├── commands/                        # Slash command definitions (17)
 ├── agents/                          # Expert subagent definitions (5)
-│   ├── 01-discipline.md
-│   ├── 02-harness-first.md
-│   ├── 03-safety.md
-│   └── 04-verification.md
 ├── hooks/                           # Hook definitions
 │   └── hooks.json
 ├── scripts/                         # Executable TypeScript (hook enforcement)
