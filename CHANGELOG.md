@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+## [0.4.10] - 2026-12-22
+
+### Fixed
+
+- Keep the main-agent file when reinstalling into a host whose config folder is a symlink; 0.4.9 deleted it on every second install (8563c443)
+  <!-- src: apps/cli/src/install-transaction.ts · confidence: HIGH -->
+
+### Changed
+
+- Score main-agent configs on contradictions, duplication and unguarded risky actions instead of keywords (rubric version 4); earlier scores are not comparable (33618229)
+  <!-- src: packages/core/src/quality/magent.ts · confidence: HIGH -->
+
 ## [0.4.8] - 2026-12-22
 
 ### Added
