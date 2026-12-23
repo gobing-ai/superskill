@@ -183,6 +183,22 @@ describe('superskill install cc — what each host loads', () => {
         }
     }, 120_000);
 
+    it('keeps the persona on every reinstall when host config folders are symlinks', () => {
+        const home = makeHome();
+        for (const dir of ['.claude', '.codex', '.pi', '.omp', '.config/opencode', '.gemini']) {
+            const real = join(home, 'dotfiles', dir);
+            mkdirSync(real, { recursive: true });
+            mkdirSync(dirname(join(home, dir)), { recursive: true });
+            symlinkSync(real, join(home, dir));
+        }
+        for (const attempt of [1, 2]) {
+            cli(home, 'install', 'cc', '--targets', 'all');
+            for (const host of TARGETS) {
+                expect({ attempt, host, loaded: loadedBy(host, home) }).toEqual({ attempt, host, loaded: [PERSONA] });
+            }
+        }
+    }, 60_000);
+
     it('never overwrites a Hermes SOUL.md it did not write', () => {
         const home = makeHome();
         mkdirSync(join(home, '.hermes'));

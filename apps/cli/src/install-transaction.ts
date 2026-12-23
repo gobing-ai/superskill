@@ -317,13 +317,15 @@ export function findStaleInstructionFiles(
             ...readReceiptHashes(scope, other).keys(),
         ]),
     );
+    // Receipt keys are realpaths, planned paths keep symlinked tool dirs (~/.claude); compare like with like.
+    const plannedWrites = new Set([...args.plannedWrites].map(canonicalRoot));
     const remove: string[] = [];
     const edited: string[] = [];
     for (const [path, hash] of readReceiptHashes(scope, target)) {
         const isPersona = personaDirs.has(dirname(path)) && INSTRUCTION_FILE_NAMES.has(basename(path));
         const isRule = ruleDirs.has(dirname(path)) && path.endsWith('.md');
         if (!isRule && !(isPersona && args.personaSelected)) continue;
-        if (args.plannedWrites.has(path) || claimedElsewhere.has(path) || !existsSync(path)) continue;
+        if (plannedWrites.has(path) || claimedElsewhere.has(path) || !existsSync(path)) continue;
         (isUnmodified(path, hash) ? remove : edited).push(path);
     }
     return { remove, edited };
