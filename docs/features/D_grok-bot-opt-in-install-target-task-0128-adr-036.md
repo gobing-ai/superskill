@@ -2,11 +2,11 @@
 schema_version: 1
 id: "D"
 name: "Grok Bot opt-in install target (task 0128; ADR-036)"
-status: active
+status: done
 priority: P2
 tags: []
 created_at: "2026-09-09T00:18:21.958Z"
-updated_at: "2026-09-11T04:24:18.774Z"
+updated_at: "2026-12-23T04:26:48.708Z"
 ---
 
 # D: Grok Bot opt-in install target (task 0128; ADR-036)
@@ -266,4 +266,6 @@ Scenario: R31 — Host acceptance distinguishes observed success from unavailabl
 - 2026-09-10T15:41:30.790Z active → verifying (system)
 - 2026-09-10T15:41:31.013Z verifying → done (system)
 - 2026-09-11T04:24:18.034Z done → active (system)
+- 2026-12-23T04:26:47.767Z active → verifying (system)
+- 2026-12-23T04:26:48.708Z verifying → done (system)
 

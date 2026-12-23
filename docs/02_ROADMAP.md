@@ -2,10 +2,10 @@
 doc: 02_ROADMAP
 owns: WHEN — phases, current vs deferred, sequencing
 authority: derived
-version: 3.11.0
+version: 3.12.0
 derived_from: [00_ADR, 01_PRD]
 owner: Robin Min
-updated_at: 2026-12-15
+updated_at: 2026-12-22
 read_before: placing work in a phase; edit when phase status changes
 edit_rules: 99 §6.3
 sync: [T5]
@@ -117,7 +117,7 @@ sync: [T5]
 **Design:** _(deferred — inventory in design-doc-phase5.md §5)_
 
 - [x] Remote marketplace locators (`--marketplace <github-url|owner/repo>`) — fetch + cache layer (task 0113, ADR-034). In-manifest object `source` (Layer B) remains deferred.
-- [ ] Grok Bot registration follow-up ([0132](tasks/0132_complete-grok-bot-post-install-skill-registration-with-safe-.md)), after completed 0130; planned for the next release work, with no version assigned. Scope: [feature D](features/D_grok-bot-opt-in-install-target-task-0128-adr-036.md).
+- [x] Grok Bot registration follow-up ([0132](tasks/0132_complete-grok-bot-post-install-skill-registration-with-safe-.md)): safe bootstrap fallback after completed 0130; local verification PASS, live host acceptance pending. Scope: [feature D](features/D_grok-bot-opt-in-install-target-task-0128-adr-036.md).
 - [x] Grok Bot plugin-native distribution and host probe (feature D1): a read-only host probe whose receipt `doctor` reports additively, `--materialize plugin` emitting a Cursor-plugin bundle, and `requires:` catalog filtering/degradation. Scope: [feature D1](features/D1_grok-bot-plugin-native-distribution-and-host-probe.md).
   - Remaining: one real-Bot probe receipt, so the live-host claims (plugin install route, skill-save
     tool, CLI persistence, MCP support) move from unverified to observed. Default materialization
