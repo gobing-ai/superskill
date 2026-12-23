@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+## [0.4.8] - 2026-12-22
+
+### Added
+
+- Install one self-contained main-agent file per host at the path that host reads, flattening Claude `@`-imports and retiring unmodified stale instruction files (b0efa78d)
+  <!-- src: docs/00_ADR.md:926 · confidence: HIGH -->
+- Drop the retired cc rule modules from the bundled plugin README file tree (e4e94270)
+  <!-- src: plugins/cc/README.md · confidence: MEDIUM -->
+
+### Changed
+
+- Upgrade the `@gobing-ai/ts-*` catalog dependencies to 0.9.6 (ec90dd69)
+  <!-- src: package.json:12 · confidence: HIGH -->
+
 ## [0.4.7] - 2026-12-18
 
 ### Added
