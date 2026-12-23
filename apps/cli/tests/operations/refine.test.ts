@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:te
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { chdir, cwd } from 'node:process';
 import { evaluate } from '../../src/operations/evaluate';
 import {
     applyAutoFixes,
@@ -425,15 +426,20 @@ describe('runInteractive', () => {
 
 describe('refine — auto mode', () => {
     let tmpDir: string;
+    let prevCwd: string;
 
     beforeEach(() => {
         tmpDir = mkdtempSync(join(tmpdir(), 'superskill-refine-auto-'));
+        mkdirSync(join(tmpDir, '.superskill')); // --save must not reach the real ~/.superskill
+        prevCwd = cwd();
+        chdir(tmpDir);
         spyOn(process.stdout, 'write').mockImplementation(() => true);
         spyOn(process.stderr, 'write').mockImplementation(() => true);
     });
 
     afterEach(() => {
         mock.restore();
+        chdir(prevCwd);
         if (tmpDir) rmSync(tmpDir, { recursive: true, force: true });
     });
 

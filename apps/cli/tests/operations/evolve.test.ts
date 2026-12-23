@@ -2371,6 +2371,7 @@ describe('evolve — staged verification & concurrent drift (task 0176)', () => 
     beforeEach(async () => {
         prevCwd = cwd();
         dir = mkdtempSync(join(tmpdir(), 'superskill-evolve-0176-'));
+        mkdirSync(join(dir, '.superskill'), { recursive: true }); // keeps proposals out of the real ~/.superskill
         mkdirSync(join(dir, 'skills', 'widget', 'eval'), { recursive: true });
         skillPath = join(dir, 'skills', 'widget', 'SKILL.md');
         writeFileSync(skillPath, INITIAL_SKILL);
