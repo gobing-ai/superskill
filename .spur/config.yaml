@@ -27,58 +27,6 @@ bootstrap:
   scheduler:
     enabled: false
 
-# ── Teams (feature M) — declarative rosters materialized by `spur team up` ──
-# The sample team below keeps the Teams board tabs (Roster / Messages /
-# Activity / Terminal) populated. `spur team up demo` writes agent specs to
-# .spur/agents/<teamId>-<localId>.yaml — those files are runtime scratch
-# (gitignored, ADR-086); this roster is the committed source of truth.
-# Members are NOT autostarted (autostart defaults to false) — start one
-# explicitly with `spur team start <agent-id>` to populate live data.
-agent:
-  # Project-level executor overrides — merge into the global `executors` block by `name`
-  # (config-global config.yaml carries the canonical agent/model/tier list).
-  # These overrides add `executionCapabilities` to specific executors so capability
-  # attestation (0706 R5) can satisfy stage `requiresCapabilities` (fsWrite,
-  # processSpawn, fsRead). The pi agent actively edits files and spawns processes,
-  # so native-known is the honest provenance; operator-configured would also work.
-  executors:
-    - name: pi-dsv4-flash-volc
-      agent: pi
-      tier: standard
-      # Disabled 2026-09-10: volc account monthly quota exhausted (HTTP 429
-      # AccountQuotaExceeded, resets 2026-09-18). Every agent.run stage started
-      # here and burned ~10min before the escalation ladder climbed. Flip back
-      # to `disabled: false` after the reset.
-      disabled: true
-      executionCapabilities:
-        version: 1
-        axes:
-          fsRead:
-            state: available
-            provenance: native-known
-          fsWrite:
-            state: available
-            provenance: native-known
-          processSpawn:
-            state: available
-            provenance: native-known
-    - name: pi-zai
-      agent: pi
-      tier: standard
-      disabled: false
-      executionCapabilities:
-        version: 1
-        axes:
-          fsRead:
-            state: available
-            provenance: native-known
-          fsWrite:
-            state: available
-            provenance: native-known
-          processSpawn:
-            state: available
-            provenance: native-known
-
 rules:
   paths:
     - .spur/rules/**/*.yaml
