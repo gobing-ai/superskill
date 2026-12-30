@@ -18,13 +18,14 @@ superskill hook <operation> [args] [options]
 ## `validate` — schema and format compliance
 
 ```bash
-superskill hook validate block-force-push --strict --json
+superskill hook validate hooks/hooks.json --json
 ```
 
 Flags: `--json`, `-t, --target <agent>` (default `claude`), `--strict`.
 
-`validate` currently expects markdown frontmatter, so it rejects a `hooks.json` file. To check one, use
-`hook evaluate <path>` and `hook emit <plugin> --target <agent> --dry-run`.
+Checks the `hooks.json` structure and names the path of each error, such as
+`hooks.Stop[0].hooks[0].command`; an unknown event is a warning. `--strict` and `--target` add no checks for
+`hooks.json`. To see what a target would get, use `hook emit <plugin> --target <agent> --dry-run`.
 
 ## `evaluate` — score quality dimensions
 

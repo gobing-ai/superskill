@@ -961,3 +961,56 @@ describe('validate — layoutPolicy, containment, literal pstack probes, and tar
         expect(resolvedFindings[0]?.message).toContain('not found on PATH');
     });
 });
+
+describe('validate — hooks.json', () => {
+    const hooksJson = (hook: Record<string, unknown>, event = 'Stop', block: Record<string, unknown> = {}) =>
+        JSON.stringify({ hooks: { [event]: [{ ...block, hooks: [hook] }] } });
+
+    it('accepts the hooks.json this repo ships', async () => {
+        const shipped = join(import.meta.dir, '../../../../plugins/cc/hooks/hooks.json');
+        expect(await validate('hook', shipped, { strict: true })).toEqual({ valid: true, findings: [] });
+    });
+
+    it('accepts a block without a matcher and does not read shell syntax as a markdown link', async () => {
+        const dir = mkdtempSync(join(tmpdir(), 'hooks-json-'));
+        try {
+            const file = join(dir, 'hooks.json');
+            writeFileSync(file, hooksJson({ type: 'command', command: 'case "$x" in [a](b) ) exit 2;; esac' }));
+            expect(await validate('hook', file)).toEqual({ valid: true, findings: [] });
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    it.each([
+        ['invalid JSON', '{ "hooks": ', 'hooks.json'],
+        ['a non-object document', '[]', 'hooks'],
+        ['no hooks object', '{}', 'hooks'],
+        ['an event that is not a list', '{"hooks":{"Stop":{}}}', 'hooks.Stop'],
+        ['a flat entry with no inner hooks list', '{"hooks":{"Stop":[{"type":"command"}]}}', 'hooks.Stop[0].hooks'],
+        ['a null hook', '{"hooks":{"Stop":[{"hooks":[null]}]}}', 'hooks.Stop[0].hooks[0]'],
+        ['a hook with no type', hooksJson({ command: 'x' }), 'hooks.Stop[0].hooks[0].type'],
+        ['a command hook with no command', hooksJson({ type: 'command' }), 'hooks.Stop[0].hooks[0].command'],
+        ['a prompt hook with no prompt', hooksJson({ type: 'prompt' }), 'hooks.Stop[0].hooks[0].prompt'],
+        [
+            'a timeout that is not a positive number',
+            hooksJson({ type: 'command', command: 'x', timeout: '10' }),
+            'hooks.Stop[0].hooks[0].timeout',
+        ],
+        [
+            'a matcher that is not a string',
+            hooksJson({ type: 'command', command: 'x' }, 'Stop', { matcher: 1 }),
+            'hooks.Stop[0].matcher',
+        ],
+    ])('rejects %s and names the location', (_label, content, field) => {
+        const result = _validateContent('hook', content);
+        expect(result.valid).toBe(false);
+        expect(result.findings.map((f) => f.field)).toEqual([field]);
+    });
+
+    it('warns about an unknown event without failing', () => {
+        const result = _validateContent('hook', hooksJson({ type: 'command', command: 'x' }, 'Stopp'));
+        expect(result.valid).toBe(true);
+        expect(result.findings).toMatchObject([{ severity: 'warning', field: 'hooks.Stopp' }]);
+    });
+});

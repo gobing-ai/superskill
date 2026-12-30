@@ -16,7 +16,7 @@ superskill hook <operation> <name> [options]
 
 The standard operations (`validate`, `evaluate`, `refine`, `evolve`) mirror the other type commands, with two exceptions for hooks: `refine` is **suggest-only** (surfaces findings, no auto-apply — task 0061) and `evolve` is **analyze-only** (no apply/history/rollback — task 0056). There is no `scaffold` operation for hooks (task 0066 decision B) — author hooks directly in `hooks.json`. The two hook-only operations are documented below: `emit` (install a hook to one target) and `run` (the runtime dispatcher). See [`cmd_agent.md`](cmd_agent.md#how-to-use-it) for the shared option table.
 
-**Required frontmatter:** `name`, `description`, `event`.
+**What `validate` checks:** valid JSON, a top-level `hooks` object, and for each event a list of matcher blocks whose `hooks` entries have a `type`, a non-empty `command` or `prompt` to match it, and a positive `timeout` in seconds if set. Errors name the path, such as `hooks.Stop[0].hooks[0].command`, and exit 1. An unknown event is only a warning.
 
 **Quality dimensions:**
 
@@ -29,11 +29,11 @@ The standard operations (`validate`, `evaluate`, `refine`, `evolve`) mirror the 
 
 ```bash
 # Validate and score
-superskill hook validate block-force-push --strict   # markdown only; rejects a hooks.json file
-superskill hook evaluate block-force-push --save
+superskill hook validate hooks/hooks.json
+superskill hook evaluate hooks/hooks.json --save
 
 # Surface findings as suggestions (suggest-only — no auto-apply for hooks)
-superskill hook refine block-force-push
+superskill hook refine hooks/hooks.json
 ```
 
 ### `emit` — emit hooks to a single target (hook-only)

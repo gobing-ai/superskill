@@ -37,7 +37,7 @@ export interface ValidateOptions {
 /** A single validation finding with severity, affected field, and human-readable message. */
 export interface Finding {
     severity: 'error' | 'warning';
-    /** Frontmatter key, 'frontmatter' for parse failures, or '_file' for filesystem errors. */
+    /** Frontmatter key, hooks.json path, 'frontmatter' for parse failures, or '_file' for filesystem errors. */
     field: string;
     /** Human-readable sentence. */
     message: string;
@@ -330,6 +330,9 @@ export async function validate(
             ((refType, refName) => resolveContentPath(refType, refName, { baseDir }) !== null),
     });
 
+    // hooks.json has no markdown body; shell text such as `[a](b)` is not a link.
+    if (type === 'hook' && !hasFrontmatter(content)) return result;
+
     // Body-link integrity check (E6): flag broken markdown links in the body.
     // Extract body using the same logic as parseFrontmatter to stay consistent.
     let bodyForLinks = content;
@@ -365,6 +368,9 @@ export async function validate(
  * Skips file-resolution — callers handle file access separately.
  */
 export function _validateContent(type: ContentType, content: string, opts?: ValidateOptions): ValidationResult {
+    const frontmatterPresent = hasFrontmatter(content);
+    if (type === 'hook' && !frontmatterPresent) return validateHooksJson(content);
+
     const findings: Finding[] = [];
 
     // 2. Frontmatter presence. Magents are frontmatter-OPTIONAL (AGENTS.md/CLAUDE.md/GEMINI.md are
@@ -372,7 +378,6 @@ export function _validateContent(type: ContentType, content: string, opts?: Vali
     // but fails to parse) is still a real error for every type.
     let data: Record<string, unknown>;
     let body: string;
-    const frontmatterPresent = content.startsWith('---\n') || content.startsWith('---\r\n');
     try {
         if (frontmatterPresent) {
             const parsed = parseFrontmatter(content);
@@ -439,6 +444,85 @@ export function _validateContent(type: ContentType, content: string, opts?: Vali
 
     const valid = !findings.some((f) => f.severity === 'error');
     return { valid, findings };
+}
+
+function hasFrontmatter(content: string): boolean {
+    return content.startsWith('---\n') || content.startsWith('---\r\n');
+}
+
+// ── hooks.json Validation ────────────────────────────────────────────────────
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+    typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const isNonEmptyString = (value: unknown): boolean => typeof value === 'string' && value.trim().length > 0;
+
+/** Check the Claude Code hooks.json shape: event → matcher blocks → hooks. */
+function validateHooksJson(content: string): ValidationResult {
+    const findings: Finding[] = [];
+    const error = (field: string, message: string) => findings.push({ severity: 'error', field, message });
+
+    let parsed: unknown;
+    try {
+        parsed = JSON.parse(content);
+    } catch (e) {
+        error('hooks.json', `JSON parse error: ${e instanceof Error ? e.message : String(e)}`);
+        return { valid: false, findings };
+    }
+    if (!isRecord(parsed) || !isRecord(parsed.hooks)) {
+        error('hooks', "Expected a top-level 'hooks' object that maps events to matcher blocks");
+        return { valid: false, findings };
+    }
+
+    for (const [event, blocks] of Object.entries(parsed.hooks)) {
+        const eventPath = `hooks.${event}`;
+        if (!(KNOWN_HOOK_EVENTS as readonly string[]).includes(event)) {
+            findings.push(unknownHookEvent(eventPath, event));
+        }
+        if (!Array.isArray(blocks)) {
+            error(eventPath, 'Expected a list of matcher blocks');
+            continue;
+        }
+        for (const [i, block] of blocks.entries()) {
+            const blockPath = `${eventPath}[${i}]`;
+            if (!isRecord(block)) {
+                error(blockPath, 'Expected a matcher block object');
+                continue;
+            }
+            if (block.matcher !== undefined && typeof block.matcher !== 'string') {
+                error(`${blockPath}.matcher`, 'Expected a string');
+            }
+            if (!Array.isArray(block.hooks)) {
+                error(`${blockPath}.hooks`, 'Expected a list of hooks');
+                continue;
+            }
+            for (const [j, hook] of block.hooks.entries()) {
+                const hookPath = `${blockPath}.hooks[${j}]`;
+                if (!isRecord(hook)) {
+                    error(hookPath, 'Expected a hook object');
+                    continue;
+                }
+                if (!isNonEmptyString(hook.type)) error(`${hookPath}.type`, 'Expected a non-empty string');
+                for (const kind of ['command', 'prompt']) {
+                    if (hook.type === kind && !isNonEmptyString(hook[kind])) {
+                        error(`${hookPath}.${kind}`, `A '${kind}' hook needs a non-empty '${kind}' string`);
+                    }
+                }
+                if (hook.timeout !== undefined && !(typeof hook.timeout === 'number' && hook.timeout > 0)) {
+                    error(`${hookPath}.timeout`, 'Expected a positive number of seconds');
+                }
+            }
+        }
+    }
+    return { valid: !findings.some((f) => f.severity === 'error'), findings };
+}
+
+function unknownHookEvent(field: string, event: string): Finding {
+    return {
+        severity: 'warning',
+        field,
+        message: `'${event}' is not a recognized hook event type. Known events: ${KNOWN_HOOK_EVENTS.join(', ')}`,
+    };
 }
 
 // ── Field Type Validation ────────────────────────────────────────────────────
@@ -628,11 +712,7 @@ function checkLinkValidity(
     // Check event field for hooks
     if (type === 'hook' && typeof data.event === 'string') {
         if (!(KNOWN_HOOK_EVENTS as readonly string[]).includes(data.event)) {
-            findings.push({
-                severity: 'warning',
-                field: 'event',
-                message: `'${data.event}' is not a recognized hook event type. Known events: ${KNOWN_HOOK_EVENTS.join(', ')}`,
-            });
+            findings.push(unknownHookEvent('event', data.event));
         }
     }
 

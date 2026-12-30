@@ -171,12 +171,10 @@ then check them.
 ### Check
 
 ```bash
-superskill hook evaluate ./hooks/hooks.json                      # parses and scores the JSON file
+superskill hook validate ./hooks/hooks.json                      # checks the structure; errors name the path
+superskill hook evaluate ./hooks/hooks.json                      # scores quality
 superskill hook emit my-plugin --target codex --dry-run          # shows what a target would get
 ```
-
-Do not use `superskill hook validate` on `hooks.json` for now: it expects markdown frontmatter and
-rejects every JSON file.
 
 ### Emit (single-definition, multi-agent deployment)
 

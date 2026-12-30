@@ -53,7 +53,7 @@ Pass the original frontmatter and negative constraints **verbatim** to the Skept
 
 Before declaring success, verify:
 
-- [ ] `superskill hook evaluate` parses the config, and `superskill hook emit … --dry-run` lists the expected hooks
+- [ ] `superskill hook validate` passes, and `superskill hook emit … --dry-run` lists the expected hooks
 - [ ] Unsupported events are documented (not silently dropped)
 - [ ] Prompt hooks are preserved for Claude Code, noted for other platforms
 
@@ -63,11 +63,8 @@ Invoke `superskill hook` with the appropriate operation. The CLI is on PATH; no 
 
 ```bash
 # Check a hook config (hooks are authored by hand in hooks.json — no scaffold)
-superskill hook evaluate hooks/hooks.json
+superskill hook validate hooks/hooks.json
 ```
-
-`superskill hook validate` expects markdown frontmatter and currently rejects every `hooks.json`; use
-`evaluate` to check one.
 
 On platforms where the `superskill` binary is not on PATH, invoke the `cc:cc-hooks` skill directly as a fallback — agents are optional wrappers.
 
@@ -75,7 +72,7 @@ On platforms where the `superskill` binary is not on PATH, invoke the `cc:cc-hoo
 
 | User says... | Operation | Description |
 |--------------|-----------|-------------|
-| "validate hooks", "check hook config" | **evaluate** | Parse and score the JSON config (`validate` rejects JSON files) |
+| "validate hooks", "check hook config" | **validate** | Check the `hooks.json` structure; errors name the path |
 | "score hooks", "evaluate hooks", "check hook quality" | **evaluate** | Two-call seam: `--rubric --json` envelope → Scorer → `--ingest --save` |
 | "fix hooks", "refine hooks", "improve hook quality" | **refine** | Suggest-only: surface findings as recommendations (no auto-apply, task 0061 C) |
 | "evolve hooks", "improve hooks", "longitudinal improvement" | **evolve** | Two-call seam: `--propose-only --json` → Author → Skeptic → (Judge) → `--ingest --accept` |
