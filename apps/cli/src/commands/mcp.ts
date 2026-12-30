@@ -441,8 +441,11 @@ export function runMcpListAction(
     const scopeRoot =
         scope === 'global' ? (overrides?.home ?? resolveHomeDir()) : (overrides?.projectRoot ?? process.cwd());
     const servers = orExit('invalid_state', options, exitFn, () => listMcpOwned(scopeRoot)).map((row) => {
-        const receipt = readMcpReceipt(scopeRoot, row.owners[0]?.target ?? '', row.server);
-        const readiness = mcpReceiptReadiness(receipt);
+        // Targets can share one config file; the entry is ready only when each owning target is.
+        const states = row.owners.map((owner) =>
+            mcpReceiptReadiness(readMcpReceipt(scopeRoot, owner.target, row.server)),
+        );
+        const readiness = states.find((entry) => entry.state !== 'ready') ?? states[0] ?? mcpReceiptReadiness(null);
         return {
             ...row,
             verification: {

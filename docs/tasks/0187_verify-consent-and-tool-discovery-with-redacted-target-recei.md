@@ -4,7 +4,7 @@ name: Verify consent and tool discovery with redacted target receipts
 status: done
 template: standard
 created_at: 2026-12-29T20:18:16.031Z
-updated_at: "2026-12-30T18:04:19.630Z"
+updated_at: "2026-12-30T18:40:01.025Z"
 feature_id: G6
 priority: P0
 
@@ -136,6 +136,8 @@ Verification repairs (2026-12-30, `/sp:dev-verify --force --fix all`). Line rang
 | `packages/core/src/mcp/probe.ts` | Same-origin redirects are followed (3 at most); 401/403 is `auth-required` without a credential and `auth-failed` with one; a failed `notifications/initialized` is reported; endless pagination ends as `response-too-large`; a later failure keeps the stage and tools already proven |
 | `apps/cli/src/commands/mcp.ts` | `verify` reads the entry back through the same parser as the writer (`mcpConfigDeclares`); the human output says a probe does not prove that the client itself connected |
 | `packages/core/tests/mcp/probe.test.ts`, `apps/cli/tests/commands/mcp-verify.test.ts` | Tests for the repairs above |
+
+**Follow-up (2026-12-30), `mcp list` on a shared file.** When two targets share one config file, `mcp list` read only the first owner's receipt and could show `ready` while the other target had failed. It now reports `ready` only when every owning target is (`runMcpListAction`, `apps/cli/src/commands/mcp.ts`). Test: `apps/cli/tests/commands/mcp-failures.test.ts`.
 
 ### Testing
 

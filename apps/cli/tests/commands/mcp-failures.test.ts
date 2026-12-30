@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, spyOn } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { mcpOwnershipPath } from '@gobing-ai/superskill-core';
+import { type McpReceiptV1, mcpExpiresAt, mcpOwnershipPath, writeMcpReceipt } from '@gobing-ai/superskill-core';
 import { Command } from 'commander';
 import {
     registerMcp,
@@ -112,6 +112,47 @@ describe('mcp plan reports what mcp install will decide', () => {
             'unsupported',
         ]);
         expect(readdirSync(box.projectRoot)).toEqual([]);
+    });
+});
+
+describe('mcp list on a config file two targets share', () => {
+    it('reports ready only when every owning target is, whichever target was added first', async () => {
+        const box = sandbox();
+        const both = 'antigravity-cli,antigravity-ide';
+        await capture((exit) =>
+            runMcpMutateAction('install', box.source, { ...project, targets: both }, exit, box.roots),
+        );
+        const state = async () => {
+            const result = await capture((exit) => runMcpListAction(project, exit, box.roots));
+            const { servers } = JSON.parse(result.stdout);
+            expect(servers).toHaveLength(1);
+            expect(servers[0].owners).toHaveLength(2);
+            return servers[0].verification.state;
+        };
+        const observe = (target: string, reason?: 'timeout') =>
+            writeMcpReceipt(box.projectRoot, {
+                schemaVersion: 1,
+                server: 'ours',
+                source: box.source,
+                target,
+                scope: 'project',
+                mode: 'stdio',
+                current: {
+                    stage: 'installed',
+                    at: new Date().toISOString(),
+                    expiresAt: mcpExpiresAt(new Date()),
+                    ...(reason ? { reason } : {}),
+                } as McpReceiptV1['current'],
+                history: [],
+            });
+        observe('antigravity-cli');
+        observe('antigravity-ide', 'timeout');
+        expect(await state()).toBe('failed');
+        observe('antigravity-cli', 'timeout');
+        observe('antigravity-ide');
+        expect(await state()).toBe('failed');
+        observe('antigravity-cli');
+        expect(await state()).toBe('ready');
     });
 });
 
