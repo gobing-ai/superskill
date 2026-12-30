@@ -1376,7 +1376,7 @@ export async function executeInstall(
                 // Task 0192: Codex and Antigravity hooks are merged by owner into their native hook
                 // files — no rulesync hooks pass, and `.codex/config.toml` is never written.
                 if (target === 'codex' || target === 'antigravity-cli' || target === 'antigravity-ide') {
-                    if (mapResult.hooks && !hooksBlockedByCliVersion) {
+                    if (!hooksBlockedByCliVersion) {
                         const canonicalDir = rulesyncSourceRoot(targetInputRoots.get(target), outputDir);
                         const emitOptions = { dryRun: options.dryRun === true, global: options.global };
                         const hookResult =
@@ -1391,14 +1391,14 @@ export async function executeInstall(
                             recordExtraLocal(target, expandedHooks);
                         }
                         if (options.verbose) echo(`  ${hookResult.message}`);
-                    } else if (options.verbose && mapResult.hooks) {
+                    } else if (options.verbose) {
                         echo(`  ${target} hooks: skipped (CLI below plugin minCliVersion)`);
                     }
                 }
                 // Task 0191: OpenCode 2.x hook modules are generated per plugin (rulesync's shared
                 // rulesync-hooks.js does not load there). A legacy generated file is retired here.
                 if (target === 'opencode') {
-                    if (mapResult.hooks && !hooksBlockedByCliVersion) {
+                    if (!hooksBlockedByCliVersion) {
                         const hookResult = emitOpenCodeNativeHooks(
                             rulesyncSourceRoot(targetInputRoots.get('opencode'), outputDir),
                             outputRoot,
@@ -1410,14 +1410,17 @@ export async function executeInstall(
                             addReceiptFiles(target, hookResult.files);
                             recordExtraLocal(target, hookResult.files);
                         }
-                        const legacy = retireLegacyOpenCodeHookFile(
-                            outputRoot,
-                            options.global,
-                            plugin,
-                            options.dryRun === true,
-                        );
-                        if (legacy.state === 'removed') echo(legacy.message);
-                        else if (legacy.state === 'kept-hand-edited') echoError(legacy.message);
+                        // The legacy file is shared: only a plugin that ships hooks replaces it.
+                        if (mapResult.hooks) {
+                            const legacy = retireLegacyOpenCodeHookFile(
+                                outputRoot,
+                                options.global,
+                                plugin,
+                                options.dryRun === true,
+                            );
+                            if (legacy.state === 'removed') echo(legacy.message);
+                            else if (legacy.state === 'kept-hand-edited') echoError(legacy.message);
+                        }
                         if (options.verbose) echo(`  ${hookResult.message}`);
                         for (const skipped of hookResult.skipped) {
                             if (options.verbose) echo(`  opencode: ${skipped}`);
@@ -1519,7 +1522,7 @@ export async function executeInstall(
                             plugin,
                         );
                         hookEmitResults.push(hookResult);
-                        if (hookResult.path) {
+                        if (hookResult.emitted && hookResult.path) {
                             const expanded = expandInstallPaths(outputRoot, [hookResult.path]);
                             addReceiptFiles(target, expanded);
                             recordExtraLocal(target, expanded);

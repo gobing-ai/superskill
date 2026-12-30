@@ -32,6 +32,7 @@ import {
     type EmitHooksOptions,
     type EmitHooksResult,
     flattenCanonicalHookEntries,
+    hasNoHooks,
     hookRunKey,
     type PiHookEntry,
     readCanonicalHooks,
@@ -232,7 +233,8 @@ export function emitPiNativeHooks(
         files.push(filePath);
     }
     if (files.length === 0) {
-        return { target: 'pi', emitted: false, count: 0, files, path: dir, message: 'pi: no mappable hooks' };
+        const message = hasNoHooks(config) ? 'pi: no hooks in plugin' : 'pi: no mappable hooks';
+        return { target: 'pi', emitted: false, count: 0, files, path: dir, message };
     }
     return {
         target: 'pi',

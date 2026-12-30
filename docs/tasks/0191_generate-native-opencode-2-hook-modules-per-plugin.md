@@ -4,7 +4,7 @@ name: Generate native OpenCode 2 hook modules per plugin
 status: done
 template: feature-impl
 created_at: 2026-12-29T23:13:28.444Z
-updated_at: "2026-12-30T18:04:31.519Z"
+updated_at: "2026-12-30T18:42:01.260Z"
 feature_id: G7
 priority: P0
 tags:
@@ -173,6 +173,8 @@ Correction (2026-12-29, forced re-verification): the first landing skipped all f
 
 Rollback repair (2026-12-30): `apps/cli/src/install-transaction.ts` looked for the staged hooks under a doubled `.rulesync` folder, so the plugin modules were never in the install transaction. It now covers the modules written, the ones removed and the legacy `rulesync-hooks.js`, and a failed install restores all of them (`apps/cli/tests/opencode-hooks.test.ts`, "0191 AC4").
 
+**Follow-up (2026-12-30), dropped `hooks.json`.** A plugin that stops shipping `hooks.json` now loses the OpenCode modules (and Pi modules) an earlier install generated; before, they stayed and kept running. `packages/core/src/mapper.ts` stages an empty hook set for such a plugin and the emitters prune from it. `update` lists the modules as removals. The shared legacy `rulesync-hooks.js` is still retired only by a plugin that ships hooks. Tests: `apps/cli/tests/commands/install-hooks.test.ts` ("a plugin that drops its whole hooks.json …").
+
 ### Testing
 
 **Pipeline verify results**
@@ -181,10 +183,10 @@ Rollback repair (2026-12-30): `apps/cli/src/install-transaction.ts` looked for t
 
 | Requirement | Status | Evidence |
 |-------------|--------|----------|
-| R1 | MET | apps/cli/src/opencode-hooks.ts:48, apps/cli/src/opencode-hooks.ts:120 |
-| R2 | MET | apps/cli/src/opencode-hooks.ts:177, apps/cli/src/opencode-hooks.ts:213 |
-| R3 | MET | apps/cli/src/opencode-hooks.ts:271 |
-| R4 | MET | apps/cli/src/opencode-hooks.ts:184 |
+| R1 | MET | apps/cli/src/opencode-hooks.ts:49, apps/cli/src/opencode-hooks.ts:121 |
+| R2 | MET | apps/cli/src/opencode-hooks.ts:178, apps/cli/src/opencode-hooks.ts:214 |
+| R3 | MET | apps/cli/src/opencode-hooks.ts:272 |
+| R4 | MET | apps/cli/src/opencode-hooks.ts:185 |
 
 | Acceptance Criteria | Status | Evidence Type | Evidence |
 |---------------------|--------|---------------|----------|

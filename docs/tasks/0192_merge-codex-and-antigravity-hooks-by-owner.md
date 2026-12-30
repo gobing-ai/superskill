@@ -4,7 +4,7 @@ name: Merge Codex and Antigravity hooks by owner
 status: done
 template: feature-impl
 created_at: 2026-12-29T23:13:28.445Z
-updated_at: "2026-12-30T18:04:34.491Z"
+updated_at: "2026-12-30T18:42:03.787Z"
 feature_id: G7
 priority: P1
 tags:
@@ -147,13 +147,13 @@ Expand each `|` alternative of a matcher through this table. Leave out and repor
 
 ### Plan
 
-- [ ] 1. (R3) Record real agy payloads for its shell and file tools, and correct the tool table where they differ. If agy cannot run without real credentials, use the documented shapes and record the live check as unverified.
-- [ ] 2. (R1, R2) Add failing tests for lost entries and for an unreadable file.
-- [ ] 3. (R1, R2) Generalize the merge in `hooks.ts` and make unreadable input an error, for Hermes as well.
-- [ ] 4. (R3, R5) Add the tool table and the `antigravity` case to host detection, `normalizeHookPayload`, `translateHookResult` and `preToolUseByExitCode`. Remove both Antigravity entries from the `cc/anti-hallucination` policy.
-- [ ] 5. (R4, R6) Switch install, planning, update and `hook emit`; add the Codex trust notice; delete `TARGET_TO_RULESYNC_HOOKS` and `rulesyncHooksRelPaths` when unused.
-- [ ] 6. (R4) Update `docs/03_ARCHITECTURE.md`, `docs/04_DESIGN.md` and `docs/05_FEATURES.md`, and close the 2026-12-22 buglog entry.
-- [ ] 7. Run the project gate.
+- [x] 1. (R3) Record real agy payloads for its shell and file tools, and correct the tool table where they differ. If agy cannot run without real credentials, use the documented shapes and record the live check as unverified. (Live check recorded as unverified: agy needs an interactive login.)
+- [x] 2. (R1, R2) Add failing tests for lost entries and for an unreadable file.
+- [x] 3. (R1, R2) Generalize the merge in `hooks.ts` and make unreadable input an error, for Hermes as well.
+- [x] 4. (R3, R5) Add the tool table and the `antigravity` case to host detection, `normalizeHookPayload`, `translateHookResult` and `preToolUseByExitCode`. Remove both Antigravity entries from the `cc/anti-hallucination` policy.
+- [x] 5. (R4, R6) Switch install, planning, update and `hook emit`; add the Codex trust notice; delete `TARGET_TO_RULESYNC_HOOKS` and `rulesyncHooksRelPaths` when unused.
+- [x] 6. (R4) Update `docs/03_ARCHITECTURE.md`, `docs/04_DESIGN.md` and `docs/05_FEATURES.md`, and close the 2026-12-22 buglog entry.
+- [x] 7. Run the project gate.
 
 ### Solution
 
@@ -203,6 +203,8 @@ Verification repairs, second pass (2026-12-30):
 | `apps/cli/tests/commands/install-hooks.test.ts` | AC1 and AC4 run for Codex and Antigravity in project and global scope: cc, sp, kk, cc with a user entry and an unknown key, one cc hook dropped, then the `update` planner reports nothing to apply, missing, conflicting or changed |
 | `docs/04_DESIGN.md:602` | States which parts of a hook file are shape-checked |
 
+**Follow-up (2026-12-30), dropped `hooks.json`.** The same applies to Codex, Antigravity and Hermes: the plugin's own entries are removed, other plugins' and user entries stay, and `update` announces the change first. A shared hook file that names no hook of a hookless plugin is neither parsed nor written, so an unrelated broken file cannot fail that install (`mayHoldOwnedHooks`, `apps/cli/src/hooks.ts`). Tests: `apps/cli/tests/commands/install-hooks.test.ts`.
+
 ### Testing
 
 **Pipeline verify results**
@@ -211,12 +213,12 @@ Verification repairs, second pass (2026-12-30):
 
 | Requirement | Status | Evidence |
 |-------------|--------|----------|
-| R1 | MET | apps/cli/src/hooks.ts:727, apps/cli/src/hooks.ts:830 |
-| R2 | MET | apps/cli/src/hooks.ts:662, apps/cli/src/hooks.ts:393 |
-| R3 | MET | apps/cli/src/hooks.ts:563, apps/cli/src/hook-host.ts:182, apps/cli/src/hook-host.ts:335 |
-| R4 | MET | apps/cli/src/hooks.ts:908, apps/cli/src/hooks.ts:958 |
-| R5 | MET | apps/cli/src/hooks.ts:545, apps/cli/src/hooks.ts:144 |
-| R6 | MET | apps/cli/src/hooks.ts:908 |
+| R1 | MET | apps/cli/src/hooks.ts:737, apps/cli/src/hooks.ts:848 |
+| R2 | MET | apps/cli/src/hooks.ts:672, apps/cli/src/hooks.ts:398 |
+| R3 | MET | apps/cli/src/hooks.ts:573, apps/cli/src/hook-host.ts:182, apps/cli/src/hook-host.ts:335 |
+| R4 | MET | apps/cli/src/hooks.ts:929, apps/cli/src/hooks.ts:981 |
+| R5 | MET | apps/cli/src/hooks.ts:555, apps/cli/src/hooks.ts:149 |
+| R6 | MET | apps/cli/src/hooks.ts:929 |
 
 | Acceptance Criteria | Status | Evidence Type | Evidence |
 |---------------------|--------|---------------|----------|

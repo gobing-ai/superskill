@@ -737,7 +737,6 @@ export async function planTargetEmittedFiles(args: {
 
         // 1b. Codex / Antigravity hooks (task 0192): merged by owner into their native hook files.
         if (
-            mapResult.hooks &&
             !hooksBlockedByCliVersion &&
             (target === 'codex' || target === 'antigravity-cli' || target === 'antigravity-ide')
         ) {
@@ -761,12 +760,11 @@ export async function planTargetEmittedFiles(args: {
                     // Caught during live inspection.
                 }
             }
-            if (target === 'codex') {
-                emitCodexHooks(canonicalDir, scratchRoot, { dryRun: false, global }, plugin);
-            } else {
-                emitAntigravityHooks(canonicalDir, scratchRoot, { dryRun: false, global }, plugin, target);
-            }
-            if (existsSync(scratchPath)) {
+            const hookResult =
+                target === 'codex'
+                    ? emitCodexHooks(canonicalDir, scratchRoot, { dryRun: false, global }, plugin)
+                    : emitAntigravityHooks(canonicalDir, scratchRoot, { dryRun: false, global }, plugin, target);
+            if ((hookResult.count > 0 || hookResult.changed) && existsSync(scratchPath)) {
                 recordFile(livePath, rootKind, readFileSync(scratchPath), {
                     isSharedConfig: true,
                     sharedConfigSource: 'hooks',
@@ -819,7 +817,7 @@ export async function planTargetEmittedFiles(args: {
         }
 
         // 2b. OpenCode 2.x native hook modules (task 0191).
-        if (target === 'opencode' && mapResult.hooks && !hooksBlockedByCliVersion) {
+        if (target === 'opencode' && !hooksBlockedByCliVersion) {
             const opencodeInput = prepareTargetRulesyncInput(outputDir, 'opencode', plugin);
             const scratchOpenCode = join(stageParent, 'scratch', 'opencode-hooks');
             mkdirSync(scratchOpenCode, { recursive: true });
@@ -1157,6 +1155,15 @@ function ownedPathWouldBeRemoved(
         if (
             relPath.startsWith(`.pi/agent/extensions/${piHookModulePrefix(manifest.plugin)}`) ||
             relPath.startsWith(`.pi/extensions/${piHookModulePrefix(manifest.plugin)}`)
+        ) {
+            return true;
+        }
+    }
+    if (target === 'opencode' && !plan.hooksBlockedByCliVersion) {
+        const prefix = openCodeHookModulePrefix(manifest.plugin);
+        if (
+            relPath.startsWith(`.opencode/plugins/${prefix}`) ||
+            relPath.startsWith(`.config/opencode/plugins/${prefix}`)
         ) {
             return true;
         }

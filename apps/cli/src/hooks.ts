@@ -132,6 +132,11 @@ export function readCanonicalHooks(rulesyncDir: string): CanonicalHooksConfig | 
     }
 }
 
+/** True when the plugin declares no hooks at all (the mapper stages an empty `hooks` object). */
+export function hasNoHooks(config: CanonicalHooksConfig): boolean {
+    return Object.keys(config.hooks ?? {}).length === 0;
+}
+
 // ── Per-target hook gating (which targets a hook enforces on) ─────────────────
 /**
  * Per-target emit policy for hooks that cannot run on every target. Keyed by `<plugin>/<hookId>`,
@@ -482,7 +487,10 @@ export function emitHermesHooks(
     const hooksDir = join(outputRoot, '.hermes');
     const hooksPath = join(hooksDir, 'hooks.json');
 
-    if (!options.dryRun && (hookCount > 0 || existsSync(hooksPath))) {
+    const touches =
+        hookCount > 0 || (existsSync(hooksPath) && mayHoldOwnedHooks(readFileSync(hooksPath, 'utf-8'), plugin));
+
+    if (!options.dryRun && touches) {
         mkdirSync(hooksDir, { recursive: true });
         const merged = mergeCanonicalHooks(hooksPath, applicable, plugin);
         writeFileSync(hooksPath, `${JSON.stringify(merged, null, 2)}\n`);
@@ -493,8 +501,10 @@ export function emitHermesHooks(
             target: 'hermes',
             emitted: false,
             count: 0,
-            path: hooksPath,
-            message: 'hermes: 0 hooks emitted after reconciliation',
+            ...(touches ? { path: hooksPath } : {}),
+            message: hasNoHooks(config)
+                ? 'hermes: no hooks in plugin (0 hooks emitted after reconciliation)'
+                : 'hermes: 0 hooks emitted after reconciliation',
         };
     }
 
@@ -744,6 +754,9 @@ export function buildCodexHooksFile(
         (group.hooks as unknown[]).push(call.handler);
     }
 
+    if (calls.length === 0 && !mayHoldOwnedHooks(existingText, plugin)) {
+        return { text: existingText, count: 0, skipped, changed: false };
+    }
     const existing = existingText === null ? {} : parseHookFileObject('codex', path, existingText);
     const existingHooks: Record<string, JsonRecord[]> = {};
     if (existing.hooks !== undefined) {
@@ -785,6 +798,11 @@ export function buildCodexHooksFile(
     const next = existing.hooks === undefined && calls.length === 0 ? existing : { ...existing, hooks: merged };
     const text = calls.length > 0 || existingText !== null ? hookFileText(existingText, existing, next) : null;
     return { text, count: calls.length, skipped, changed: text !== existingText };
+}
+
+/** Cheap pre-check: a file that names no hook of `plugin` has nothing to prune, so it is never parsed. */
+function mayHoldOwnedHooks(text: string | null, plugin: string): boolean {
+    return text !== null && (text.includes(`run ${plugin} `) || text.includes(`superskill-${plugin}`));
 }
 
 /** The file text for `next`; the user's own bytes when nothing in it changed. */
@@ -865,6 +883,9 @@ export function buildAntigravityHooksFile(
         count++;
     }
 
+    if (count === 0 && !mayHoldOwnedHooks(existingText, plugin)) {
+        return { text: existingText, count: 0, skipped, changed: false };
+    }
     const existing = existingText === null ? {} : parseHookFileObject(target, path, existingText);
     const pluginGroup = `superskill-${plugin}`;
     // Every other top-level key is the user's or another plugin's and is copied through unread.
@@ -947,10 +968,12 @@ export function emitCodexHooks(
         emitted: build.count > 0,
         count: build.count,
         path,
-        files: build.text !== null ? [path] : [],
+        files: build.count > 0 ? [path] : [],
         skipped: build.skipped,
         changed: build.changed,
-        message: `codex: ${build.count} hook(s) merged${trust}${skippedText}`,
+        message: hasNoHooks(config)
+            ? `codex: no hooks in plugin${build.changed ? ' (earlier ones removed)' : ''}`
+            : `codex: ${build.count} hook(s) merged${trust}${skippedText}`,
     };
 }
 
@@ -995,10 +1018,12 @@ export function emitAntigravityHooks(
         emitted: build.count > 0,
         count: build.count,
         path,
-        files: build.text !== null ? [path] : [],
+        files: build.count > 0 ? [path] : [],
         skipped: build.skipped,
         changed: build.changed,
-        message: `${target}: ${build.count} hook(s) merged${skippedText}`,
+        message: hasNoHooks(config)
+            ? `${target}: no hooks in plugin${build.changed ? ' (earlier ones removed)' : ''}`
+            : `${target}: ${build.count} hook(s) merged${skippedText}`,
     };
 }
 

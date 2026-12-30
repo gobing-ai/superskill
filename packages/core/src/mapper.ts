@@ -132,7 +132,8 @@ function setSkillName(content: string, newName: string): string {
  * - mcp.json is deep-merged with existing output files (if any remain after cleanup)
  *
  * Missing optional directories (e.g. no `agents/`, no `hooks.json`) are handled
- * gracefully — nothing is created for absent inputs.
+ * gracefully — nothing is created for absent inputs, except an empty `hooks.json` that tells the
+ * hook emitters to prune what the plugin owned before.
  * Pi and Codex additionally receive native agent files at install time (adapted from
  * `agents/*.md` in `install.ts`, not via this mapper) - the skill floor here is the
  * universal base; the native dispatch is an additive overlay for those two targets.
@@ -301,18 +302,11 @@ export function mapPluginToRulesync(
     const hooksRootPath = join(pluginPath, 'hooks.json');
     const hooksSubdirPath = join(pluginPath, 'hooks', 'hooks.json');
     const hooksPath = existsSync(hooksRootPath) ? hooksRootPath : hooksSubdirPath;
-    if (existsSync(hooksPath)) {
-        if (features.has('hooks')) {
-            const claudeHooks = readJsonObject(hooksPath);
-            const canonical = convertClaudeHooksToCanonical(claudeHooks);
-            writeFileSync(join(outputDir, 'hooks.json'), `${JSON.stringify(canonical, null, 4)}\n`);
-            result.hooks = true;
-        } else {
-            // Preserve an explicit empty desired state so surrogate emitters can prune
-            // hooks previously owned by this plugin during a feature-disabled reinstall.
-            writeFileSync(join(outputDir, 'hooks.json'), `${JSON.stringify({ hooks: {} }, null, 4)}\n`);
-        }
-    }
+    result.hooks = features.has('hooks') && existsSync(hooksPath);
+    // Without hooks (none shipped, or the feature is off) stage an explicit empty desired state, so
+    // the emitters prune hooks this plugin owned from an earlier install.
+    const canonicalHooks = result.hooks ? convertClaudeHooksToCanonical(readJsonObject(hooksPath)) : { hooks: {} };
+    writeFileSync(join(outputDir, 'hooks.json'), `${JSON.stringify(canonicalHooks, null, 4)}\n`);
 
     // mcp.json — check both the plugin root and `mcp/mcp.json` for symmetry.
     const mcpRootPath = join(pluginPath, 'mcp.json');

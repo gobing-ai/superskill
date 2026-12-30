@@ -23,6 +23,7 @@ import {
     type EmitHooksOptions,
     type EmitHooksResult,
     flattenCanonicalHookEntries,
+    hasNoHooks,
     hookRunKey,
     readCanonicalHooks,
 } from './hooks';
@@ -247,7 +248,7 @@ export function emitOpenCodeNativeHooks(
         skipped: skippedMessagesList,
         path: dir,
         message: empty
-            ? `opencode: no mappable hooks${skippedText}`
+            ? `opencode: ${hasNoHooks(config) ? 'no hooks in plugin' : 'no mappable hooks'}${skippedText}`
             : `opencode: ${files.length} hook(s) emitted as native OpenCode module(s) in ${dir}${skippedText}`,
     };
 }

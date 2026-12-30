@@ -463,7 +463,7 @@ export function planInstallMutations(args: {
     const hasOpencodeTarget = targets.includes('opencode');
     const selectedMagents = selectStagedMagents(outputDir, plugin, options.magent);
     const pluginRuleFiles = listRuleMarkdownFiles(join(pluginRoot, 'rules'));
-    const canonicalHooks = mapResult.hooks && !hooksBlockedByCliVersion ? readCanonicalHooks(outputDir) : null;
+    const canonicalHooks = hooksBlockedByCliVersion ? null : readCanonicalHooks(outputDir);
 
     for (const target of targets) {
         // 1. Prune paths on flattened skills destinations (--prune).
@@ -552,7 +552,7 @@ export function planInstallMutations(args: {
                     target === 'codex'
                         ? buildCodexHooksFile(existingText, canonicalHooks, plugin, hooksPath)
                         : buildAntigravityHooksFile(existingText, canonicalHooks, plugin, target, hooksPath);
-                if (build.count > 0 || existsSync(hooksPath)) {
+                if (build.count > 0 || build.changed) {
                     addPlanned(
                         target,
                         hooksPath,
@@ -578,9 +578,11 @@ export function planInstallMutations(args: {
             const rootKind = resolveRootKindForDir(opencodeLiveRoot, scopeRoot, homeRoot);
             const written = new Set(plannedHooks.files.map((file) => file.path));
             for (const path of written) addPlanned(target, path, rootKind, 'write', 'file');
-            const legacy = retireLegacyOpenCodeHookFile(opencodeLiveRoot, options.global, plugin, true);
             const removed = listOpenCodeHookModules(opencodePluginsDir(opencodeLiveRoot, options.global), plugin);
-            if (legacy.state === 'removed') removed.push(legacy.path);
+            if (mapResult.hooks) {
+                const legacy = retireLegacyOpenCodeHookFile(opencodeLiveRoot, options.global, plugin, true);
+                if (legacy.state === 'removed') removed.push(legacy.path);
+            }
             for (const path of removed) {
                 if (!written.has(path)) addPlanned(target, path, rootKind, 'remove', 'file');
             }

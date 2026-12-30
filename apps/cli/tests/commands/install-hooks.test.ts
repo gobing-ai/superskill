@@ -591,6 +591,108 @@ describe('executeInstall — Codex/Antigravity hook ownership (task 0192)', () =
         }
     }
 
+    const DROP_CASES = [
+        {
+            target: 'codex',
+            file: '.codex/hooks.json',
+            userText: '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"echo user"}]}]}}',
+        },
+        {
+            target: 'antigravity-cli',
+            file: '.agents/hooks.json',
+            userText: '{"mine":{"Stop":[{"type":"command","command":"echo user"}]}}',
+        },
+        {
+            target: 'hermes',
+            file: '.hermes/hooks.json',
+            userText: '{"hooks":{"stop":[{"type":"command","command":"echo user"}]}}',
+        },
+        { target: 'pi', file: '.pi/extensions/user.ts', userText: '// echo user' },
+        { target: 'opencode', file: '.opencode/plugins/user.js', userText: '// echo user' },
+    ] as const;
+
+    for (const { target, file, userText } of DROP_CASES) {
+        it(`${target}: a plugin that drops its whole hooks.json loses its hooks on reinstall; update announces it first`, async () => {
+            const workspace = createTempWorkspace();
+            const scope = join(workspace, 'scope');
+            const path = join(scope, file);
+            mkdirSync(join(path, '..'), { recursive: true });
+            writeFileSync(path, userText);
+            const pluginRoot = createPluginWithHooks(workspace, 'cc', guardHooks('cc'));
+            createPluginWithHooks(workspace, 'sp', guardHooks('sp'));
+            const run = (plugin: string) =>
+                executeInstall(plugin, [target], { global: false, outputRoot: scope, dryRun: false, verbose: false });
+            const hookText = () =>
+                listRegularFilesUnder(join(path, '..'))
+                    .map((f) => readFileSync(f, 'utf-8'))
+                    .join('\n');
+            const pending = async () => {
+                const manifest = readInstallManifest(installManifestPath(scope, target, 'cc'));
+                const { comparison } = await evaluateTargetUpdate({
+                    manifest,
+                    target,
+                    pluginRoot,
+                    profile: manifest.installProfile ?? { features: [...ALL_MAP_FEATURES], magent: null, prune: false },
+                    currentUpstream: snapshotFiles(pluginRoot, listRegularFilesUnder(pluginRoot)),
+                    resolution: { channel: 'marketplace', upstreamVersion: '1.0.0' },
+                    global: false,
+                    scopeRoot: scope,
+                    homeRoot: scope,
+                    outputRoot: scope,
+                    cliVersion,
+                });
+                return comparison.entries.filter((e) => e.decision !== 'unchanged').map((e) => e.path);
+            };
+            const stdout = spyOn(process.stdout, 'write').mockImplementation(() => true);
+            try {
+                await run('sp');
+                await run('cc');
+                expect(hookText()).toContain('hook run cc guard');
+
+                rmSync(join(pluginRoot, 'hooks.json'));
+                expect((await pending()).length).toBe(1);
+                await run('cc');
+                expect(hookText()).not.toContain('hook run cc');
+                expect(hookText()).toContain('hook run sp guard');
+                expect(hookText()).toContain('echo user');
+                expect(await pending()).toEqual([]);
+            } finally {
+                stdout.mockRestore();
+            }
+        });
+    }
+
+    it('a plugin that never had hooks neither creates, rewrites nor fails on a hook file', async () => {
+        const workspace = createTempWorkspace();
+        const scope = join(workspace, 'scope');
+        createPlugin(workspace, 'plain');
+        const files = ['.codex/hooks.json', '.agents/hooks.json', '.hermes/hooks.json'].map((f) => join(scope, f));
+        const run = () =>
+            executeInstall('plain', ['codex', 'antigravity-cli', 'hermes', 'pi', 'opencode'], {
+                global: false,
+                outputRoot: scope,
+                dryRun: false,
+                verbose: false,
+            });
+        const stdout = spyOn(process.stdout, 'write').mockImplementation(() => true);
+        try {
+            await run();
+            for (const f of files) expect(existsSync(f)).toBe(false);
+            for (const f of files) {
+                mkdirSync(join(f, '..'), { recursive: true });
+                writeFileSync(f, '{ broken');
+            }
+            await run();
+            for (const f of files) expect(readFileSync(f, 'utf-8')).toBe('{ broken');
+            const owned = Object.keys(
+                readInstallManifest(installManifestPath(scope, 'codex', 'plain')).installed.files,
+            );
+            expect(owned.filter((f) => f.endsWith('hooks.json'))).toEqual([]);
+        } finally {
+            stdout.mockRestore();
+        }
+    });
+
     it('AC2: refuses to overwrite an unreadable hook file for Codex, Antigravity and Hermes', async () => {
         for (const [target, rel] of [
             ['codex', join('.codex', 'hooks.json')],
