@@ -1,0 +1,38 @@
+# Absorbed from ~/.config/spur/rules/boundary/sp-runtime-path.yaml: workflow gates run with
+# SPUR_SKIP_GLOBAL_CONFIG=true, which drops the user layer and its apps/cli/plugins exclude.
+# Runtime-path boundary rule (task 0217, R6) — zero `config/(plugins|rules|tasks|templates|workflows)`
+# references in agent-facing instructions and runtime source code. `config/` is the build-time
+# bundled-asset source-of-truth (ADR-015); `.spur/` is the runtime configuration directory that
+# agents and runtime code MUST reference. A `config/...` literal in scope teaches the wrong
+# convention and propagates confusion into every project created via `/sp:spur-init`.
+#
+# Blanket scope (all file types across apps/packages/plugins/sp) chosen deliberately:
+# even build-time JSDoc and test-fixture `config/` literals are caught, forcing rephrase rather
+# than false-positive triage. See task 0217 Design "Standing enforcement (R6)" for rationale.
+#
+# This is a STANDING gate (not transitional like rg-migration.yaml) — it runs on every pre-check.
+include:
+  - "apps/**"
+  - "packages/**"
+  - "plugins/sp/**"
+# `apps/cli/plugins/**` is the build-staged copy of the out-of-scope `plugins/cc/**` tree
+# (gitignored, produced by apps/cli's `build:bundle`). Scanning the copy would flag
+# `plugins/cc` doc prose the rule deliberately does not govern. Same exclude as
+# boundary/env-var-hygiene.yaml.
+exclude:
+  - "**/node_modules/**"
+  - "**/dist/**"
+  - "apps/cli/plugins/**"
+rules:
+  - id: sp-runtime-path
+    description: >
+      Use `.spur/` paths for runtime configuration references, not `config/`. `config/` is the
+      build-time bundled-asset source-of-truth (ADR-015); `.spur/` is the runtime directory.
+      Agent-facing instructions (`plugins/sp/`) and runtime code (`apps/`, `packages/`) MUST NOT
+      contain literal `config/plugins`, `config/rules`, `config/tasks`, `config/templates`, or
+      `config/workflows` path references.
+    severity: error
+    evaluator:
+      type: rg
+      config:
+        pattern: "config/(plugins|rules|tasks|templates|workflows)"
