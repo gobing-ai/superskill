@@ -59,7 +59,6 @@ export type McpReasonCode =
     | 'protocol-error'
     | 'stdio-probe-unsupported'
     | 'not-installed'
-    | 'unsupported-transport'
     | 'inbound-endpoint'
     | 'guided-only'
     | 'account-dependent'
@@ -70,6 +69,12 @@ export interface McpDefinitionRejection {
     entry: number;
     name: string | null;
     reason: McpReasonCode;
+}
+
+/** One line naming a rejected server and its stable reason code, never the rejected value. */
+export function describeMcpRejection(item: McpDefinitionRejection): string {
+    const label = item.name === null ? `entry ${item.entry}` : `entry ${item.entry} '${item.name}'`;
+    return `MCP definition rejected (${label}): ${item.reason}`;
 }
 
 /** Source kind: a standalone JSON file or a plugin root directory. */
@@ -129,7 +134,8 @@ function parseValueMap(
     header: boolean,
 ): { ok: true; map: Record<string, McpValueRef> } | { ok: false; reason: McpReasonCode } {
     const map: Record<string, McpValueRef> = Object.create(null);
-    if (!isRecord(raw)) return { ok: true, map };
+    if (raw === undefined) return { ok: true, map };
+    if (!isRecord(raw)) return { ok: false, reason: 'unsupported-reference' };
     for (const [key, value] of Object.entries(raw)) {
         if (typeof value !== 'string') return { ok: false, reason: 'unsupported-reference' };
         const classified = classifyValue(key, value, header);
@@ -139,8 +145,8 @@ function parseValueMap(
     return { ok: true, map };
 }
 
-/** Check one stdio argument for an unsupported reference or an embedded secret flag value. */
-function classifyArgument(arg: string): McpReasonCode | null {
+/** Check one stdio argument (and the value following a secret flag) for a bad reference or embedded secret. */
+function classifyArgument(arg: string, following: string | undefined): McpReasonCode | null {
     const rest = arg.replaceAll(MCP_PLUGIN_ROOT_TOKEN, '');
     if (/\$\{|\$\(|`/.test(rest) && !REF_RE.test(arg)) return 'unsupported-reference';
     if (/\$\(|`/.test(rest)) return 'unsupported-reference';
@@ -149,7 +155,7 @@ function classifyArgument(arg: string): McpReasonCode | null {
             arg,
         );
     if (flag) {
-        const literal = flag[1];
+        const literal = flag[1] ?? (following?.startsWith('-') ? '' : following);
         if (literal !== undefined && literal !== '' && !REF_RE.test(literal)) return 'embedded-secret';
     }
     if (SECRET_VALUE_RE.test(arg)) return 'embedded-secret';
@@ -189,14 +195,18 @@ function parseEntry(
         if (typeof raw.command !== 'string' || raw.command.trim() === '')
             return { ok: false, reason: 'missing-transport' };
         if (hasUnsupportedReference(raw.command)) return { ok: false, reason: 'unsupported-reference' };
-        const args = Array.isArray(raw.args) ? raw.args.filter((arg): arg is string => typeof arg === 'string') : [];
-        for (const arg of args) {
-            const reason = classifyArgument(arg);
+        const args: unknown = raw.args ?? [];
+        if (!Array.isArray(args) || !args.every((arg): arg is string => typeof arg === 'string')) {
+            return { ok: false, reason: 'unsupported-reference' };
+        }
+        if (raw.cwd !== undefined && typeof raw.cwd !== 'string') return { ok: false, reason: 'unsupported-reference' };
+        for (const [index, arg] of args.entries()) {
+            const reason = classifyArgument(arg, args[index + 1]);
             if (reason !== null) return { ok: false, reason };
         }
         const env = parseValueMap(raw.env, false);
         if (!env.ok) return env;
-        const cwd = typeof raw.cwd === 'string' && raw.cwd !== '' ? raw.cwd : undefined;
+        const cwd = raw.cwd === '' ? undefined : raw.cwd;
         if (cwd !== undefined && hasUnsupportedReference(cwd)) return { ok: false, reason: 'unsupported-reference' };
         return {
             ok: true,

@@ -156,7 +156,9 @@ describe('mcp verify — consent, discovery, revocation receipts (R1)', () => {
         };
 
         // 1) Pending consent: 401 without credential → auth-required recorded, not ready.
-        const pending = await capture((exitFn) => runMcpVerifyAction(source, options, exitFn, overrides));
+        const pending = await capture((exitFn) =>
+            runMcpVerifyAction(source, { ...options, bearerEnv: undefined }, exitFn, overrides),
+        );
         expect(pending.exits).toEqual([2]);
         const pendingPayload = JSON.parse(pending.stdout);
         expect(pendingPayload.outcomes[0]).toMatchObject({
@@ -431,8 +433,26 @@ describe('mcp verify — trusted actions only (R2)', () => {
         );
         expect(result.exits).toEqual([0]);
         expect(JSON.parse(result.stdout).outcomes[0]).toMatchObject({
-            stage: 'installed',
+            stage: 'generated',
             reason: 'stdio-probe-unsupported',
+        });
+    });
+
+    it('0187 AC1: a failed probe of a server missing from the client config stays generated and is not ready', async () => {
+        const state: FixtureState = { mode: 'pending', requests: [], calledTools: [], requireToolName: null };
+        const server = startFixture(state);
+        const { source, home, projectRoot } = sandbox(`http://127.0.0.1:${server.port}/mcp`);
+        const result = await capture((exitFn) =>
+            runMcpVerifyAction(source, { targets: 'pi', global: false, json: true, probe: true }, exitFn, {
+                home,
+                projectRoot,
+            }),
+        );
+        expect(result.exits).toEqual([2]);
+        expect(JSON.parse(result.stdout).outcomes[0]).toMatchObject({
+            stage: 'generated',
+            reason: 'auth-required',
+            ready: false,
         });
     });
 });

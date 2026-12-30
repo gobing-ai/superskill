@@ -154,7 +154,8 @@ describe('renderMcpEntry — per target shapes (R1)', () => {
         expect((Bun.TOML.parse(codex.text) as { mcp_servers: Record<string, unknown> }).mcp_servers.ours).toEqual({
             command: 'node',
             args: ['server.js'],
-            env: { TOKEN: ref('TOKEN'), REGION: 'us' },
+            env_vars: ['TOKEN'],
+            env: { REGION: 'us' },
         });
         const opencode = renderMcpEntry('opencode', stdio);
         expect(opencode.clientEntry).toEqual({

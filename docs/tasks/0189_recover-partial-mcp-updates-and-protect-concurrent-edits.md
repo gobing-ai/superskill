@@ -4,7 +4,7 @@ name: Recover partial MCP updates and protect concurrent edits
 status: done
 template: standard
 created_at: 2026-12-29T20:18:16.032Z
-updated_at: "2026-12-30T04:33:54.320Z"
+updated_at: "2026-12-30T18:04:25.661Z"
 feature_id: G6
 priority: P1
 
@@ -121,6 +121,14 @@ Checks run (narrow, inside the execution tree):
 
 Plan step 6: the full `bun run spur-check` and `bun run build` run in the pipeline's `gate` state, not inside implement.
 
+Verification repairs (2026-12-30, `/sp:dev-verify --force --fix all`). Line ranges in the table above predate these edits.
+
+| File | Repair |
+| --- | --- |
+| `packages/core/src/mcp/recovery.ts` | The pending intent stores the previous ownership record, so rollback restores owners as well as bytes; pending entries are matched by path and run id; restored files keep their mode |
+| `packages/core/src/mcp/install.ts` | A write that fails keeps its journal and pending intent when the rollback could not finish |
+| `packages/core/tests/mcp/recovery.test.ts`, `packages/core/tests/mcp/client-fidelity.test.ts` | Tests for the repairs above |
+
 ### Testing
 
 **Pipeline verify results**
@@ -129,11 +137,11 @@ Plan step 6: the full `bun run spur-check` and `bun run build` run in the pipeli
 
 | Requirement | Status | Evidence |
 |-------------|--------|----------|
-| R1 | MET | cd packages/core && bun test --coverage --coverage-reporter=text tests/mcp/definition.test.ts tests/mcp/install.test.ts tests/mcp/ownership.test.ts tests/mcp/probe.test.ts tests/mcp/receipt.test.ts tests/mcp/recovery.test.ts tests/mcp/targets.test.ts tests/mcp/writers.test.ts tests/operations/dsh-mcp-patch.test.ts tests/operations/install-manifest.test.ts (PASS), cd apps/cli && bun test --coverage --coverage-reporter=text tests/cli-smoke.test.ts tests/cli.test.ts tests/commands/install-delivery-e2e.test.ts tests/commands/install-grok-bot-requires.test.ts tests/commands/install-grok-bot.test.ts tests/commands/install-grok-helpers.test.ts tests/commands/install-hooks.test.ts tests/commands/install-magents-rules.test.ts tests/commands/install-manifest.test.ts tests/commands/install-min-cli-version-behavior.test.ts tests/commands/install-min-cli-version.test.ts tests/commands/install-omp-helpers.test.ts tests/commands/install-pi-extension-bundle.test.ts tests/commands/install-pi-package-reconcile.test.ts tests/commands/install-post-actions.test.ts tests/commands/install-prune.test.ts tests/commands/install-skipped-targets.test.ts tests/commands/install.integration.test.ts tests/commands/install.test.ts tests/commands/mcp-project-scope.test.ts tests/commands/mcp-recovery.test.ts tests/commands/mcp-verify.test.ts tests/commands/mcp.test.ts tests/install-transaction.test.ts tests/update-plan.test.ts (PASS) |
+| R1 | MET | packages/core/src/mcp/recovery.ts:195, packages/core/src/mcp/recovery.ts:162 |
 
 | Acceptance Criteria | Status | Evidence Type | Evidence |
 |---------------------|--------|---------------|----------|
-| AC1 | MET | command | cd apps/cli && bun test --coverage --coverage-reporter=text tests/cli-smoke.test.ts tests/cli.test.ts tests/commands/install-delivery-e2e.test.ts tests/commands/install-grok-bot-requires.test.ts tests/commands/install-grok-bot.test.ts tests/commands/install-grok-helpers.test.ts tests/commands/install-hooks.test.ts tests/commands/install-magents-rules.test.ts tests/commands/install-manifest.test.ts tests/commands/install-min-cli-version-behavior.test.ts tests/commands/install-min-cli-version.test.ts tests/commands/install-omp-helpers.test.ts tests/commands/install-pi-extension-bundle.test.ts tests/commands/install-pi-package-reconcile.test.ts tests/commands/install-post-actions.test.ts tests/commands/install-prune.test.ts tests/commands/install-skipped-targets.test.ts tests/commands/install.integration.test.ts tests/commands/install.test.ts tests/commands/mcp-project-scope.test.ts tests/commands/mcp-recovery.test.ts tests/commands/mcp-verify.test.ts tests/commands/mcp.test.ts tests/install-transaction.test.ts tests/update-plan.test.ts (PASS), cd packages/core && bun test --coverage --coverage-reporter=text tests/mcp/definition.test.ts tests/mcp/install.test.ts tests/mcp/ownership.test.ts tests/mcp/probe.test.ts tests/mcp/receipt.test.ts tests/mcp/recovery.test.ts tests/mcp/targets.test.ts tests/mcp/writers.test.ts tests/operations/dsh-mcp-patch.test.ts tests/operations/install-manifest.test.ts (PASS) |
+| AC1 | MET | command | ${spurBin:-spur} self exec check (PASS) |
 - Coverage: N/A (verdict-based; verify pipeline does not measure code coverage)
 
 ### Review

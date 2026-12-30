@@ -24,6 +24,7 @@ export interface McpProbeLimits {
     readinessTtlMs: number;
 }
 
+/** Fixed probe limits: time, response size, pages, receipt history and readiness lifetime. */
 export const MCP_PROBE_LIMITS: McpProbeLimits = {
     totalTimeoutMs: 10_000,
     maxResponseBytes: 1024 * 1024,
@@ -31,6 +32,9 @@ export const MCP_PROBE_LIMITS: McpProbeLimits = {
     maxHistory: 20,
     readinessTtlMs: 24 * 60 * 60 * 1000,
 };
+
+/** Same-origin redirects followed for one message before the probe gives up. */
+const MAX_REDIRECTS = 3;
 
 /** Reason codes a probe can report. */
 export type McpProbeReasonCode = Extract<
@@ -193,7 +197,6 @@ export async function probeMcpServer(options: McpProbeOptions): Promise<McpProbe
         return { ok: false, stage: 'installed', reason: 'protocol-error', ...base };
     }
 
-    const origin = endpoint.origin;
     let sessionId: string | undefined;
     const headers: Record<string, string> = {
         'content-type': 'application/json',
@@ -203,123 +206,89 @@ export async function probeMcpServer(options: McpProbeOptions): Promise<McpProbe
         headers.authorization = `Bearer ${options.bearerToken}`;
     }
 
-    /** POST one JSON-RPC message; returns the parsed response or throws a typed failure. */
+    /** POST one JSON-RPC message, following same-origin redirects; throws a typed failure on a bad status. */
+    const post = async (signal: AbortSignal, message: Record<string, unknown>): Promise<Response> => {
+        let target = endpoint;
+        for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+            const response = await fetchImpl(target.toString(), {
+                method: 'POST',
+                headers: sessionId === undefined ? headers : { ...headers, 'mcp-session-id': sessionId },
+                body: JSON.stringify({ jsonrpc: '2.0', ...message }),
+                redirect: 'manual',
+                signal,
+            });
+            if (response.type !== 'opaqueredirect' && (response.status < 300 || response.status >= 400)) {
+                if (response.status === 401 || response.status === 403) {
+                    throw new ProbeFailure(headers.authorization === undefined ? 'auth-required' : 'auth-failed');
+                }
+                if (response.status >= 400) throw new ProbeFailure('protocol-error');
+                return response;
+            }
+            // Same-origin redirects are followed manually; cross-origin or unreadable ones never are.
+            const location = response.headers.get('location');
+            if (location === null || !URL.canParse(location, target.href))
+                throw new ProbeFailure('cross-origin-redirect');
+            target = new URL(location, target);
+            if (target.origin !== endpoint.origin) throw new ProbeFailure('cross-origin-redirect');
+        }
+        throw new ProbeFailure('protocol-error');
+    };
+
+    /** Send one request and return its `result` object. */
     const rpc = async (
         signal: AbortSignal,
         id: number,
         method: string,
-        params: Record<string, unknown> | undefined,
+        params?: Record<string, unknown>,
     ): Promise<Record<string, unknown>> => {
-        const requestHeaders: Record<string, string> = { ...headers };
-        if (sessionId !== undefined) requestHeaders['mcp-session-id'] = sessionId;
-        const response = await fetchImpl(endpoint.toString(), {
-            method: 'POST',
-            headers: requestHeaders,
-            body: JSON.stringify({ jsonrpc: '2.0', id, method, ...(params !== undefined ? { params } : {}) }),
-            redirect: 'manual',
-            signal,
-        });
-        if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
-            const location = response.headers.get('location');
-            if (location === null) throw new ProbeFailure('cross-origin-redirect');
-            let target: URL;
-            try {
-                target = new URL(location, endpoint);
-            } catch {
-                throw new ProbeFailure('cross-origin-redirect');
-            }
-            // Same-origin redirects are followed manually; cross-origin ones never are.
-            if (target.origin !== origin) throw new ProbeFailure('cross-origin-redirect');
-            return rpc(signal, id, method, params);
-        }
-        if (response.status === 401) throw new ProbeFailure('auth-required');
-        if (response.status === 403) throw new ProbeFailure('auth-failed');
-        if (response.status >= 400) throw new ProbeFailure('protocol-error');
+        const response = await post(signal, { id, method, ...(params !== undefined ? { params } : {}) });
         const sid = response.headers.get('mcp-session-id');
         if (sid !== null && sid !== '') sessionId = sid;
-        if (response.status === 202) return {};
         const body = await readBounded(response, limits.maxResponseBytes);
         const parsed = parseRpcBody(response.headers.get('content-type') ?? '', body, id);
-        if (parsed === null) throw new ProbeFailure('protocol-error');
-        if (parsed.error !== undefined) throw new ProbeFailure('protocol-error');
-        return parsed;
+        if (parsed === null || parsed.error !== undefined) throw new ProbeFailure('protocol-error');
+        return (parsed.result ?? {}) as Record<string, unknown>;
     };
 
-    /** POST one notification (no id, no response body expected). */
-    const notify = async (signal: AbortSignal, method: string): Promise<void> => {
-        const requestHeaders: Record<string, string> = { ...headers };
-        if (sessionId !== undefined) requestHeaders['mcp-session-id'] = sessionId;
-        const response = await fetchImpl(endpoint.toString(), {
-            method: 'POST',
-            headers: requestHeaders,
-            body: JSON.stringify({ jsonrpc: '2.0', method }),
-            redirect: 'manual',
-            signal,
-        });
-        if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
-            throw new ProbeFailure('cross-origin-redirect');
-        }
-        if (response.status === 401) throw new ProbeFailure('auth-required');
-        if (response.status === 403) throw new ProbeFailure('auth-failed');
-    };
-
+    // What the run has proven so far; a later failure keeps it.
+    const tools: string[] = [];
+    const calledTools: string[] = [];
+    let proven: McpStage = 'installed';
     try {
-        return await withDeadline(limits.totalTimeoutMs, async (signal) => {
+        await withDeadline(limits.totalTimeoutMs, async (signal) => {
             let id = 1;
             await rpc(signal, id++, 'initialize', {
                 protocolVersion: '2025-06-18',
                 capabilities: {},
                 clientInfo: { name: 'superskill', version: '1' },
             });
-            await notify(signal, 'notifications/initialized');
+            await post(signal, { method: 'notifications/initialized' });
 
-            const tools: string[] = [];
-            let cursor: string | undefined;
+            let cursor: unknown;
             for (let page = 0; page < limits.maxPages; page++) {
-                const response = await rpc(signal, id++, 'tools/list', cursor === undefined ? undefined : { cursor });
-                const result = (response.result ?? {}) as { tools?: unknown; nextCursor?: unknown };
-                if (Array.isArray(result.tools)) {
-                    for (const entry of result.tools) {
-                        if (entry !== null && typeof entry === 'object') {
-                            const name = (entry as { name?: unknown }).name;
-                            if (typeof name === 'string' && name !== '') tools.push(sanitizeToolName(name));
-                        }
-                    }
+                const result = await rpc(signal, id++, 'tools/list', cursor === undefined ? undefined : { cursor });
+                for (const entry of Array.isArray(result.tools) ? result.tools : []) {
+                    const name = (entry as { name?: unknown } | null)?.name;
+                    if (typeof name === 'string' && name !== '') tools.push(sanitizeToolName(name));
                 }
-                cursor =
-                    typeof result.nextCursor === 'string' && result.nextCursor !== '' ? result.nextCursor : undefined;
+                proven = 'discovered';
+                cursor = result.nextCursor || undefined;
                 if (cursor === undefined) break;
             }
+            if (cursor !== undefined) throw new ProbeFailure('response-too-large');
+            if (options.expectTools?.some((name) => !tools.includes(name))) throw new ProbeFailure('missing-tool');
 
-            const expected = options.expectTools ?? [];
-            const missing = expected.some((name) => !tools.includes(name));
-            if (missing) {
-                return { ok: false, stage: 'discovered', reason: 'missing-tool', ...base, tools, calledTools: [] };
-            }
-
-            const calledTools: string[] = [];
             for (const name of options.callTools ?? []) {
-                const response = await rpc(signal, id++, 'tools/call', { name, arguments: {} });
-                const result = (response.result ?? {}) as { isError?: unknown };
-                if (result.isError === true) {
-                    return {
-                        ok: false,
-                        stage: 'discovered',
-                        reason: 'protocol-error',
-                        ...base,
-                        tools,
-                        calledTools,
-                    };
-                }
+                const result = await rpc(signal, id++, 'tools/call', { name, arguments: {} });
+                if (result.isError === true) throw new ProbeFailure('protocol-error');
                 calledTools.push(sanitizeToolName(name));
             }
-
-            const stage: McpStage = calledTools.length > 0 ? 'action-verified' : 'discovered';
-            return { ok: true, stage, ...base, tools, calledTools };
+            if (calledTools.length > 0) proven = 'action-verified';
         });
+        return { ok: true, stage: proven, tools, calledTools, at: now };
     } catch (err) {
         const reason: McpProbeReasonCode = err instanceof ProbeFailure ? err.reason : 'protocol-error';
-        const stage: McpStage = reason === 'auth-required' || reason === 'auth-failed' ? 'installed' : 'installed';
-        return { ok: false, stage, reason, ...base };
+        const stage: McpStage = reason === 'auth-required' || reason === 'auth-failed' ? 'installed' : proven;
+        return { ok: false, stage, reason, tools, calledTools, at: now };
     }
 }

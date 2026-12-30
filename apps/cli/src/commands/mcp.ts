@@ -1,13 +1,12 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import {
+    describeMcpRejection,
     getEnvVar,
     type InstallTarget,
     installMcpSource,
     isHostedMcpPlatform,
     isInstallTarget,
     listMcpOwned,
-    type McpDefinitionParseResult,
     type McpDefinitionRejection,
     type McpPlanEntry,
     type McpPlannedEntry,
@@ -19,6 +18,7 @@ import {
     type McpServerDefinition,
     type McpStage,
     type McpValueRef,
+    mcpConfigDeclares,
     mcpExpiresAt,
     mcpReceiptReadiness,
     mcpTargetPaths,
@@ -33,6 +33,7 @@ import {
 } from '@gobing-ai/superskill-core';
 import { echo, echoError } from '@gobing-ai/ts-utils';
 import type { Command } from 'commander';
+import { manifestNames } from './hook-run';
 import { resolveHomeDir } from './install';
 
 /** JSON result of `superskill mcp validate`. */
@@ -50,6 +51,14 @@ export interface McpPlanResult {
     scope: McpScope;
     entries: Record<string, unknown>[];
     rejected: McpDefinitionRejection[];
+}
+
+/**
+ * Owner identity of a source: a plugin root is its manifest name, the same owner `superskill install`
+ * records, so either command can update or remove the other's entries. Anything else is its path.
+ */
+function mcpOwnerLabel(source: { kind: 'standalone' | 'plugin'; path: string }): string {
+    return (source.kind === 'plugin' ? manifestNames(source.path)[0] : undefined) ?? source.path;
 }
 
 /** Redact an env/header map: names survive, literal values never leave the process. */
@@ -83,9 +92,22 @@ function redactDefinition(definition: McpServerDefinition): Record<string, unkno
 
 /** Print every rejection on stderr — stable reason code only, never the rejected value. */
 function reportRejections(rejected: readonly McpDefinitionRejection[]): void {
-    for (const item of rejected) {
-        const label = item.name === null ? `entry ${item.entry}` : `entry ${item.entry} '${item.name}'`;
-        echoError(`MCP definition rejected (${label}): ${item.reason}`);
+    for (const item of rejected) echoError(describeMcpRejection(item));
+}
+
+/** Report one usage or state error on stderr (and as JSON on stdout), then exit 1. */
+function fail(error: string, message: string, options: { json?: boolean }, exitFn: (code: number) => never): never {
+    if (options.json) echo(JSON.stringify({ error, message }));
+    echoError(message);
+    return exitFn(1);
+}
+
+/** Run one core call; a thrown error becomes a reported failure with code `error`. */
+function orExit<T>(error: string, options: { json?: boolean }, exitFn: (code: number) => never, run: () => T): T {
+    try {
+        return run();
+    } catch (err) {
+        return fail(error, err instanceof Error ? err.message : String(err), options, exitFn);
     }
 }
 
@@ -101,16 +123,7 @@ export function runMcpValidateAction(
     options: { json?: boolean },
     exitFn: (code: number) => never,
 ): void {
-    let parsed: McpDefinitionParseResult;
-    try {
-        // Core owns parsing/validation; the CLI action stays a thin surface.
-        parsed = parseMcpDefinitions(source);
-    } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        if (options.json) echo(JSON.stringify({ error: 'invalid_source', message }));
-        echoError(message);
-        exitFn(1);
-    }
+    const parsed = orExit('invalid_source', options, exitFn, () => parseMcpDefinitions(source));
     const result: McpValidateResult = {
         valid: parsed.ok,
         source: parsed.source,
@@ -147,34 +160,44 @@ export function runMcpPlanAction(
     const targets: McpPlanTarget[] = [];
     if (rawTargets.length === 0) {
         const message = 'missing --targets <list> (comma-separated install targets or hosted platform names)';
-        if (options.json) echo(JSON.stringify({ error: 'invalid_args', message }));
-        echoError(message);
-        exitFn(1);
+        fail('invalid_args', message, options, exitFn);
     }
     for (const raw of rawTargets) {
         if (!isInstallTarget(raw) && !isHostedMcpPlatform(raw)) {
             const message = `unknown plan target '${raw}'`;
-            if (options.json) echo(JSON.stringify({ error: 'invalid_args', message }));
-            echoError(message);
-            exitFn(1);
+            fail('invalid_args', message, options, exitFn);
         }
         if (!targets.includes(raw)) targets.push(raw);
     }
 
-    let parsed: McpDefinitionParseResult;
-    try {
-        parsed = parseMcpDefinitions(source);
-    } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        if (options.json) echo(JSON.stringify({ error: 'invalid_source', message }));
-        echoError(message);
-        exitFn(1);
-    }
+    const parsed = orExit('invalid_source', options, exitFn, () => parseMcpDefinitions(source));
     const scope: McpScope = options.global === false ? 'project' : 'global';
-    const entries: McpPlanEntry[] = planMcp(parsed.servers, targets, scope, {
-        sourceKind: parsed.source.kind,
-        home: overrides?.home,
-        projectRoot: overrides?.projectRoot,
+    const home = overrides?.home ?? resolveHomeDir();
+    const projectRoot = overrides?.projectRoot ?? process.cwd();
+    // The matrix knows paths and guidance; ownership decides the action, exactly as install would.
+    const decided = orExit(
+        'invalid_state',
+        options,
+        exitFn,
+        () =>
+            installMcpSource({
+                definitions: parsed.servers,
+                sourceKind: parsed.source.kind,
+                sourceLabel: mcpOwnerLabel(parsed.source),
+                targets: targets.filter(isInstallTarget),
+                scope,
+                scopeRoot: scope === 'global' ? home : projectRoot,
+                home,
+                projectRoot,
+                dryRun: true,
+            }).outcomes,
+    );
+    const planned = planMcp(parsed.servers, targets, scope, { sourceKind: parsed.source.kind, home, projectRoot });
+    const entries = planned.map((entry): McpPlanEntry => {
+        const outcome = decided.find((row) => row.server === entry.server && row.target === entry.target);
+        if (outcome === undefined) return entry;
+        const { action, reason, path, revision } = outcome;
+        return { ...entry, action, path, revision, reason };
     });
     const result: McpPlanResult = {
         valid: parsed.ok,
@@ -225,9 +248,7 @@ function parseMcpTargets(
         .filter((value) => value !== '');
     if (tokens.length === 0) {
         const message = 'missing --targets <list> (comma-separated install targets)';
-        if (options.json) echo(JSON.stringify({ error: 'invalid_args', message }));
-        echoError(message);
-        exitFn(1);
+        fail('invalid_args', message, options, exitFn);
     }
     const targets: InstallTarget[] = [];
     for (const token of tokens) {
@@ -239,9 +260,7 @@ function parseMcpTargets(
         }
         if (!isInstallTarget(token)) {
             const message = `unknown install target '${token}'`;
-            if (options.json) echo(JSON.stringify({ error: 'invalid_args', message }));
-            echoError(message);
-            exitFn(1);
+            fail('invalid_args', message, options, exitFn);
         }
         if (!targets.includes(token)) targets.push(token);
     }
@@ -294,7 +313,7 @@ export function runMcpRollbackAction(
     const scope: McpScope = options.global === false ? 'project' : 'global';
     const scopeRoot =
         scope === 'global' ? (overrides?.home ?? resolveHomeDir()) : (overrides?.projectRoot ?? process.cwd());
-    const outcomes = recoverMcpTransactions({ scopeRoot }, 'rollback');
+    const outcomes = orExit('invalid_state', options, exitFn, () => recoverMcpTransactions({ scopeRoot }, 'rollback'));
     const unresolved = outcomes.filter((outcome) => outcome.outcome === 'conflict').length;
     const result: McpRollbackResult = { scope, outcomes, unresolved };
     if (options.json) echo(JSON.stringify(result));
@@ -327,32 +346,23 @@ export function runMcpMutateAction(
 ): void {
     if (options.plan !== undefined && options.rollback === true) {
         const message = '--plan and --rollback are mutually exclusive';
-        if (options.json) echo(JSON.stringify({ error: 'invalid_args', message }));
-        echoError(message);
-        exitFn(1);
+        fail('invalid_args', message, options, exitFn);
+    }
+    if (options.plan !== undefined && mode !== 'install') {
+        fail('invalid_args', '--plan applies to `mcp install` only', options, exitFn);
     }
     if (options.rollback === true) {
         if (mode !== 'install') {
             const message = '--rollback applies to `mcp install` only';
-            if (options.json) echo(JSON.stringify({ error: 'invalid_args', message }));
-            echoError(message);
-            exitFn(1);
+            fail('invalid_args', message, options, exitFn);
         }
         runMcpRollbackAction(options, exitFn, overrides);
         return;
     }
     const targets = parseMcpTargets(options.targets, options, exitFn);
-    let plan: { entries: readonly McpPlannedEntry[] } | undefined;
-    if (options.plan !== undefined) {
-        try {
-            plan = readMcpPlanFile(options.plan);
-        } catch (err) {
-            const message = err instanceof Error ? err.message : String(err);
-            if (options.json) echo(JSON.stringify({ error: 'invalid_plan', message }));
-            echoError(message);
-            exitFn(1);
-        }
-    }
+    const planFile = options.plan;
+    const plan =
+        planFile === undefined ? undefined : orExit('invalid_plan', options, exitFn, () => readMcpPlanFile(planFile));
     // Test-only kill point (`SUPERSKILL_MCP_TEST_INTERRUPT=after-write|after-ownership`): emulates a
     // hard interruption of the child process so recovery can be exercised end to end.
     const interruptPhase = getEnvVar('SUPERSKILL_MCP_TEST_INTERRUPT');
@@ -366,15 +376,7 @@ export function runMcpMutateAction(
                   return undefined as never;
               }
             : undefined;
-    let parsed: McpDefinitionParseResult;
-    try {
-        parsed = parseMcpDefinitions(source);
-    } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        if (options.json) echo(JSON.stringify({ error: 'invalid_source', message }));
-        echoError(message);
-        exitFn(1);
-    }
+    const parsed = orExit('invalid_source', options, exitFn, () => parseMcpDefinitions(source));
     const scope: McpScope = options.global === false ? 'project' : 'global';
     const home = overrides?.home ?? resolveHomeDir();
     const projectRoot = overrides?.projectRoot ?? process.cwd();
@@ -382,7 +384,7 @@ export function runMcpMutateAction(
     const shared = {
         definitions: parsed.servers,
         sourceKind: parsed.source.kind,
-        sourceLabel: resolve(source),
+        sourceLabel: mcpOwnerLabel(parsed.source),
         targets,
         scope,
         scopeRoot,
@@ -392,7 +394,9 @@ export function runMcpMutateAction(
         ...(plan !== undefined ? { plan } : {}),
         ...(onInterrupt !== undefined ? { onInterrupt } : {}),
     };
-    const result = mode === 'install' ? installMcpSource(shared) : uninstallMcpSource(shared);
+    const result = orExit('invalid_state', options, exitFn, () =>
+        mode === 'install' ? installMcpSource(shared) : uninstallMcpSource(shared),
+    );
     const unresolved =
         result.outcomes.some((outcome) => outcome.action === 'conflict') ||
         (result.recovery ?? []).some((item) => item.outcome === 'conflict');
@@ -436,7 +440,7 @@ export function runMcpListAction(
     const scope: McpScope = options.global === false ? 'project' : 'global';
     const scopeRoot =
         scope === 'global' ? (overrides?.home ?? resolveHomeDir()) : (overrides?.projectRoot ?? process.cwd());
-    const servers = listMcpOwned(scopeRoot).map((row) => {
+    const servers = orExit('invalid_state', options, exitFn, () => listMcpOwned(scopeRoot)).map((row) => {
         const receipt = readMcpReceipt(scopeRoot, row.owners[0]?.target ?? '', row.server);
         const readiness = mcpReceiptReadiness(receipt);
         return {
@@ -485,29 +489,6 @@ export interface McpVerifyResult {
     rejected: McpDefinitionRejection[];
 }
 
-/** True when the live target config already declares this server (0186 read-back). */
-function configDeclares(file: string, name: string): boolean {
-    if (!existsSync(file)) return false;
-    try {
-        const text = readFileSync(file, 'utf-8');
-        if (text.trim() === '') return false;
-        if (file.endsWith('.toml')) {
-            const parsed = Bun.TOML.parse(text) as Record<string, unknown>;
-            const table = parsed.mcp_servers;
-            return table !== null && typeof table === 'object' && Object.hasOwn(table, name);
-        }
-        if (file.endsWith('.yml') || file.endsWith('.yaml')) return new RegExp(`serverName:\\s*"?${name}"?`).test(text);
-        const parsed = Bun.JSONC.parse(text) as Record<string, unknown>;
-        for (const container of ['mcpServers', 'mcp']) {
-            const table = parsed[container];
-            if (table !== null && typeof table === 'object' && Object.hasOwn(table, name)) return true;
-        }
-        return false;
-    } catch {
-        return false;
-    }
-}
-
 /**
  * Run the `mcp verify` action: read config back, optionally probe, store a redacted receipt.
  *
@@ -533,15 +514,7 @@ export async function runMcpVerifyAction(
     overrides?: { home?: string; projectRoot?: string; now?: () => Date; fetchImpl?: typeof fetch },
 ): Promise<void> {
     const targets = parseMcpTargets(options.targets, options, exitFn);
-    let parsed: McpDefinitionParseResult;
-    try {
-        parsed = parseMcpDefinitions(source);
-    } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        if (options.json) echo(JSON.stringify({ error: 'invalid_source', message }));
-        echoError(message);
-        exitFn(1);
-    }
+    const parsed = orExit('invalid_source', options, exitFn, () => parseMcpDefinitions(source));
     const scope: McpScope = options.global === false ? 'project' : 'global';
     const home = overrides?.home ?? resolveHomeDir();
     const projectRoot = overrides?.projectRoot ?? process.cwd();
@@ -553,9 +526,7 @@ export async function runMcpVerifyAction(
         !['generated', 'installed', 'authenticated', 'discovered', 'action-verified'].includes(observed)
     ) {
         const message = `unknown --observed stage '${observed}'`;
-        if (options.json) echo(JSON.stringify({ error: 'invalid_args', message }));
-        echoError(message);
-        exitFn(1);
+        fail('invalid_args', message, options, exitFn);
     }
     const bearerToken = options.bearerEnv !== undefined ? getEnvVar(options.bearerEnv) : undefined;
     const outcomes: McpVerifyOutcome[] = [];
@@ -565,7 +536,9 @@ export async function runMcpVerifyAction(
             const identity = { server: definition.name, source: parsed.source.path, target, scope, mode: 'verify' };
             const existingReceipt = readMcpReceipt(scopeRoot, target, definition.name);
             const candidates = mcpTargetPaths(target, scope, { home, projectRoot });
-            const installed = candidates.some((candidate) => configDeclares(candidate, definition.name));
+            const installed = candidates.some(
+                (candidate) => existsSync(candidate) && mcpConfigDeclares(candidate, target, definition.name) === true,
+            );
             let stage: McpStage = installed ? 'installed' : 'generated';
             let reason: McpVerifyOutcome['reason'] = installed ? undefined : 'not-installed';
             let origin: McpVerifyOutcome['origin'] = 'config-readback';
@@ -576,7 +549,6 @@ export async function runMcpVerifyAction(
             if (options.probe === true) {
                 if (definition.transport === 'stdio') {
                     reason = 'stdio-probe-unsupported';
-                    stage = 'installed';
                 } else {
                     const result = await probeMcpServer({
                         url: definition.url,
@@ -586,7 +558,8 @@ export async function runMcpVerifyAction(
                         now,
                         ...(overrides?.fetchImpl !== undefined ? { fetchImpl: overrides.fetchImpl } : {}),
                     });
-                    stage = result.stage;
+                    // A probe never proves the client config: below discovery, the read-back stage stands.
+                    if (result.stage !== 'installed') stage = result.stage;
                     reason = result.reason;
                     tools = result.tools;
                     calledTools = result.calledTools;
@@ -641,6 +614,7 @@ export async function runMcpVerifyAction(
             const reasonText = outcome.reason === undefined ? '' : ` (${outcome.reason})`;
             echo(`mcp verify: ${outcome.server} ${outcome.target} ${outcome.stage} ${outcome.origin}${reasonText}`);
         }
+        if (options.probe === true) echo('note: a Superskill probe does not show that the target client is connected');
     }
     const failed =
         !parsed.ok ||
@@ -655,12 +629,12 @@ export async function runMcpVerifyAction(
 }
 
 /**
- * Register `superskill mcp` (`validate`, `plan`) on the program.
+ * Register `superskill mcp` (`validate`, `plan`, `install`, `uninstall`, `list`, `verify`) on the program.
  * @param ci Inject the exit function for tests — defaults to `process.exit`.
  */
 export function registerMcp(program: Command, ci?: { exit(code: number): never }): void {
     const exitFn = ci?.exit ?? process.exit;
-    const group = program.command('mcp').description('Portable MCP definition validation and target planning');
+    const group = program.command('mcp').description('Validate, plan, install, verify and remove portable MCP servers');
     group
         .command('validate <source>')
         .description('Validate an MCP definition file or plugin root offline')
@@ -691,7 +665,7 @@ export function registerMcp(program: Command, ci?: { exit(code: number): never }
             .option('--targets <list>', 'Comma-separated target agents (required)')
             .option('--no-global', 'Use project-level instead of user-level global config')
             .option('--dry-run', 'Preview without writing')
-            .option('--plan <file>', 'Apply against a saved `mcp plan --json` result; revision drift is stale-revision')
+            .option('--plan <file>', 'Apply against a saved `mcp plan --json` result (install only)')
             .option('--rollback', 'Restore pending MCP journals in the selected scope (install only)')
             .option('--json', 'Output as JSON object')
             .action(

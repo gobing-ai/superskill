@@ -251,11 +251,12 @@ describe('recoverMcpTransactions — retry and rollback (R1)', () => {
         tx2.prepare();
 
         const outcomes = recoverMcpTransactions({ scopeRoot: root }, 'retry');
-        expect(outcomes.map((outcome) => [outcome.target, outcome.outcome])).toEqual([
-            ['pi', 'conflict'],
-            ['codex', 'converged'],
-        ]);
-        const instruction = outcomes[0]?.instruction ?? '';
+        // Journals are listed by file name, so assert per target rather than on list order.
+        expect(outcomes).toHaveLength(2);
+        const byTarget = Object.fromEntries(outcomes.map((outcome) => [outcome.target, outcome]));
+        expect(byTarget.pi?.outcome).toBe('conflict');
+        expect(byTarget.codex?.outcome).toBe('converged');
+        const instruction = byTarget.pi?.instruction ?? '';
         expect(instruction).toContain('target pi');
         expect(instruction).toContain(piFile);
         expect(instruction).not.toContain('codex');

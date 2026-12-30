@@ -4,7 +4,7 @@ name: Apply server ownership through native MCP configuration writers
 status: done
 template: standard
 created_at: 2026-12-29T20:18:16.031Z
-updated_at: "2026-12-30T04:04:35.134Z"
+updated_at: "2026-12-30T18:29:06.314Z"
 feature_id: G6
 priority: P0
 
@@ -141,6 +141,29 @@ Checks run (narrow, inside the execution tree):
 - CLI probe against temporary homes: `mcp install` → `mcp install` (unchanged) → `mcp uninstall` on codex/opencode and dsh; before/after SHA-256 of all three configs identical; artifact `.spur/run/0186-mcp-lifecycle-evidence.json`.
 Plan item 7: the full `bun run spur-check` and `bun run build` run in the pipeline's `gate` state, not inside implement.
 
+Verification repairs (2026-12-30, `/sp:dev-verify --force --fix all`). Line ranges in the table above predate these edits.
+
+| File | Repair |
+| --- | --- |
+| `packages/core/src/mcp/writers.ts` | Entries are rendered in the form each client reads, checked live against Codex, OpenCode, Grok and Pi: Codex `env_vars`/`http_headers`/`env_http_headers`, OpenCode `{env:NAME}` in every field plus `cwd`, Grok `headers` table. `mcpClientExpresses` rejects a field the client cannot carry. Comments inside JSON values and non-bare TOML keys no longer break the splice |
+| `packages/core/src/mcp/install.ts` | A config that does not parse is `conflict: unsafe-splice` instead of a crash; dsh writes check plan drift and links; a failed write restores the previous ownership; dry-run uninstall reports what would change |
+| `packages/core/src/mcp/ownership.ts` | A damaged ownership file is reported by path and never overwritten; re-adding an entry keeps its other owners |
+| `packages/core/src/mcp/definition.ts` | Wrongly typed `env`, `headers`, `args` and `cwd` are rejected; `--token value` pairs count as embedded secrets |
+| `packages/core/src/mcp/targets.ts` | Mechanism and evidence no longer name the deleted `rulesync.ts` |
+| `packages/core/tests/mcp/client-fidelity.test.ts`, `apps/cli/tests/commands/mcp-failures.test.ts` | Tests for the repairs above |
+
+Unverified: variable expansion in Antigravity and Claude Code (Antigravity needs an interactive login).
+
+Verification repairs, second pass (2026-12-30):
+
+| File | Repair |
+| --- | --- |
+| `apps/cli/src/commands/install.ts` | An MCP write error (for example a damaged ownership file) now fails `superskill install` and rolls the install unit back. Before, it was printed, the exit code was 0 and a success manifest was written. A rejected server in a plugin's `mcp.json` is named on stderr instead of being dropped silently |
+| `packages/core/src/mcp/definition.ts`, `apps/cli/src/commands/mcp.ts` | Shared `describeMcpRejection` text for `mcp` and `install` |
+| `apps/cli/tests/commands/install.integration.test.ts` | Failing-first test for both cases |
+
+**Owner identity across commands (feature G6 audit).** `superskill install` recorded the plugin name as owner while `superskill mcp` recorded the plugin root's absolute path, so `mcp uninstall <plugin root>` refused the server with `unowned-entry`. `mcpOwnerLabel` in `apps/cli/src/commands/mcp.ts` now uses the manifest name for a plugin root; standalone files keep their path. Covered by the cross-command test in `apps/cli/tests/commands/install.integration.test.ts`.
+
 ### Testing
 
 **Pipeline verify results**
@@ -149,13 +172,13 @@ Plan item 7: the full `bun run spur-check` and `bun run build` run in the pipeli
 
 | Requirement | Status | Evidence |
 |-------------|--------|----------|
-| R1 | MET | cd apps/cli && bun test --coverage --coverage-reporter=text tests/cli-smoke.test.ts tests/cli.test.ts tests/commands/install-delivery-e2e.test.ts tests/commands/install-grok-bot-requires.test.ts tests/commands/install-grok-bot.test.ts tests/commands/install-grok-helpers.test.ts tests/commands/install-hooks.test.ts tests/commands/install-magents-rules.test.ts tests/commands/install-manifest.test.ts tests/commands/install-min-cli-version-behavior.test.ts tests/commands/install-min-cli-version.test.ts tests/commands/install-omp-helpers.test.ts tests/commands/install-pi-extension-bundle.test.ts tests/commands/install-pi-package-reconcile.test.ts tests/commands/install-post-actions.test.ts tests/commands/install-prune.test.ts tests/commands/install-skipped-targets.test.ts tests/commands/install.integration.test.ts tests/commands/install.test.ts tests/commands/mcp-project-scope.test.ts tests/commands/mcp.test.ts tests/install-transaction.test.ts tests/update-plan.test.ts (PASS), cd packages/core && bun test --coverage --coverage-reporter=text tests/mcp/definition.test.ts tests/mcp/install.test.ts tests/mcp/ownership.test.ts tests/mcp/targets.test.ts tests/mcp/writers.test.ts tests/operations/dsh-mcp-patch.test.ts tests/operations/install-manifest.test.ts (PASS) |
-| R2 | MET | cd packages/core && bun test --coverage --coverage-reporter=text tests/mcp/definition.test.ts tests/mcp/install.test.ts tests/mcp/ownership.test.ts tests/mcp/targets.test.ts tests/mcp/writers.test.ts tests/operations/dsh-mcp-patch.test.ts tests/operations/install-manifest.test.ts (PASS), cd apps/cli && bun test --coverage --coverage-reporter=text tests/cli-smoke.test.ts tests/cli.test.ts tests/commands/install-delivery-e2e.test.ts tests/commands/install-grok-bot-requires.test.ts tests/commands/install-grok-bot.test.ts tests/commands/install-grok-helpers.test.ts tests/commands/install-hooks.test.ts tests/commands/install-magents-rules.test.ts tests/commands/install-manifest.test.ts tests/commands/install-min-cli-version-behavior.test.ts tests/commands/install-min-cli-version.test.ts tests/commands/install-omp-helpers.test.ts tests/commands/install-pi-extension-bundle.test.ts tests/commands/install-pi-package-reconcile.test.ts tests/commands/install-post-actions.test.ts tests/commands/install-prune.test.ts tests/commands/install-skipped-targets.test.ts tests/commands/install.integration.test.ts tests/commands/install.test.ts tests/commands/mcp-project-scope.test.ts tests/commands/mcp.test.ts tests/install-transaction.test.ts tests/update-plan.test.ts (PASS) |
+| R1 | MET | packages/core/src/mcp/writers.ts:444, packages/core/src/mcp/install.ts:314, apps/cli/src/commands/install.ts:1348 |
+| R2 | MET | packages/core/src/mcp/ownership.ts:158, packages/core/src/mcp/ownership.ts:203 |
 
 | Acceptance Criteria | Status | Evidence Type | Evidence |
 |---------------------|--------|---------------|----------|
-| AC1 | MET | command | cd apps/cli && bun test --coverage --coverage-reporter=text tests/cli-smoke.test.ts tests/cli.test.ts tests/commands/install-delivery-e2e.test.ts tests/commands/install-grok-bot-requires.test.ts tests/commands/install-grok-bot.test.ts tests/commands/install-grok-helpers.test.ts tests/commands/install-hooks.test.ts tests/commands/install-magents-rules.test.ts tests/commands/install-manifest.test.ts tests/commands/install-min-cli-version-behavior.test.ts tests/commands/install-min-cli-version.test.ts tests/commands/install-omp-helpers.test.ts tests/commands/install-pi-extension-bundle.test.ts tests/commands/install-pi-package-reconcile.test.ts tests/commands/install-post-actions.test.ts tests/commands/install-prune.test.ts tests/commands/install-skipped-targets.test.ts tests/commands/install.integration.test.ts tests/commands/install.test.ts tests/commands/mcp-project-scope.test.ts tests/commands/mcp.test.ts tests/install-transaction.test.ts tests/update-plan.test.ts (PASS), cd apps/cli && bun run typecheck (PASS) |
-| AC2 | MET | command | cd packages/core && bun test --coverage --coverage-reporter=text tests/mcp/definition.test.ts tests/mcp/install.test.ts tests/mcp/ownership.test.ts tests/mcp/targets.test.ts tests/mcp/writers.test.ts tests/operations/dsh-mcp-patch.test.ts tests/operations/install-manifest.test.ts (PASS), cd apps/cli && bun test --coverage --coverage-reporter=text tests/cli-smoke.test.ts tests/cli.test.ts tests/commands/install-delivery-e2e.test.ts tests/commands/install-grok-bot-requires.test.ts tests/commands/install-grok-bot.test.ts tests/commands/install-grok-helpers.test.ts tests/commands/install-hooks.test.ts tests/commands/install-magents-rules.test.ts tests/commands/install-manifest.test.ts tests/commands/install-min-cli-version-behavior.test.ts tests/commands/install-min-cli-version.test.ts tests/commands/install-omp-helpers.test.ts tests/commands/install-pi-extension-bundle.test.ts tests/commands/install-pi-package-reconcile.test.ts tests/commands/install-post-actions.test.ts tests/commands/install-prune.test.ts tests/commands/install-skipped-targets.test.ts tests/commands/install.integration.test.ts tests/commands/install.test.ts tests/commands/mcp-project-scope.test.ts tests/commands/mcp.test.ts tests/install-transaction.test.ts tests/update-plan.test.ts (PASS) |
+| AC1 | MET | command | ${spurBin:-spur} self exec check (PASS) |
+| AC2 | MET | command | ${spurBin:-spur} self exec check (PASS) |
 - Coverage: N/A (verdict-based; verify pipeline does not measure code coverage)
 
 ### Review

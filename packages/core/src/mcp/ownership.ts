@@ -39,17 +39,19 @@ export function mcpOwnershipPath(scopeRoot: string): string {
     return join(scopeRoot, '.superskill', 'mcp', 'ownership.json');
 }
 
-/** Read the ownership document; a missing or malformed file reads as empty. */
+/** Read the ownership document; a missing file reads as empty, a malformed one throws rather than being replaced. */
 export function readMcpOwnership(scopeRoot: string): McpOwnershipV1 {
     const file = mcpOwnershipPath(scopeRoot);
     if (!existsSync(file)) return { schemaVersion: 1, entries: [] };
     try {
         const parsed = JSON.parse(readFileSync(file, 'utf-8')) as Partial<McpOwnershipV1>;
-        if (parsed.schemaVersion !== 1 || !Array.isArray(parsed.entries)) return { schemaVersion: 1, entries: [] };
-        return { schemaVersion: 1, entries: parsed.entries };
+        if (parsed.schemaVersion === 1 && Array.isArray(parsed.entries)) {
+            return { schemaVersion: 1, entries: parsed.entries };
+        }
     } catch {
-        return { schemaVersion: 1, entries: [] };
+        // fall through to the shared error
     }
+    throw new Error(`malformed MCP ownership file ${file}: fix or remove it, then retry`);
 }
 
 /** Write the ownership document atomically (temp file in the same directory, then rename). */
@@ -148,13 +150,15 @@ export interface McpWriteDecision {
 
 /**
  * Ownership decision order for an install or reapply:
- * absent entry → add; unowned live entry → conflict; externally edited → conflict; same
- * definition → unchanged (adds the owner); different definition with sole ownership → update;
+ * absent entry → add (other owners of the same definition stay); unowned live entry → conflict;
+ * externally edited → conflict; same definition and rendering → unchanged (adds the owner);
+ * different definition or rendering with sole ownership → update;
  * otherwise conflict `different-definition`.
  */
 export function decideMcpWrite(input: McpWriteDecisionInput): McpWriteDecision {
     if (!input.liveEntryPresent) {
-        return { action: 'add', owners: [input.owner] };
+        const kept = input.record?.definitionDigest === input.definitionDigest ? input.record.owners : [];
+        return { action: 'add', owners: mergeOwners(kept, input.owner) };
     }
     if (input.record === undefined) {
         return { action: 'conflict', reason: 'unowned-entry' };
@@ -162,7 +166,11 @@ export function decideMcpWrite(input: McpWriteDecisionInput): McpWriteDecision {
     if (input.liveEntryDigest === null || input.liveEntryDigest !== input.record.renderedDigest) {
         return { action: 'conflict', reason: 'externally-edited' };
     }
-    if (input.record.definitionDigest === input.definitionDigest) {
+    // The definition digest hides literal values, so a changed literal shows only in the rendered digest.
+    if (
+        input.record.definitionDigest === input.definitionDigest &&
+        input.record.renderedDigest === input.renderedDigest
+    ) {
         return { action: 'unchanged', owners: mergeOwners(input.record.owners, input.owner) };
     }
     const soleOwner = input.record.owners.every((owner) => sameOwner(owner, input.owner));
@@ -189,11 +197,14 @@ export interface McpRemoveDecision {
 
 /**
  * Uninstall removes the requester's ownership, then the entry only when no owner remains.
- * A live entry without a record, an externally edited entry, or a requester who is not an
+ * An entry the user already deleted only drops the requester. A live entry without a record, an externally edited entry, or a requester who is not an
  * owner is a conflict.
  */
 export function decideMcpRemove(input: McpRemoveDecisionInput): McpRemoveDecision {
-    if (!input.liveEntryPresent && input.record === undefined) return { action: 'unchanged', owners: [] };
+    if (!input.liveEntryPresent) {
+        const owners = input.record?.owners.filter((owner) => !sameOwner(owner, input.owner)) ?? [];
+        return { action: 'unchanged', owners };
+    }
     if (input.record === undefined) return { action: 'conflict', reason: 'unowned-entry' };
     if (input.liveEntryDigest === null || input.liveEntryDigest !== input.record.renderedDigest) {
         return { action: 'conflict', reason: 'externally-edited' };

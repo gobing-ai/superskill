@@ -175,6 +175,71 @@ describe('probeMcpServer — bounded probe (R2)', () => {
         expect(log5).toHaveLength(0);
     });
 
+    it('re-posts a same-origin redirect to its target, for requests and notifications', async () => {
+        const log: Array<{ url: string; body: Record<string, unknown>; headers: Record<string, string> }> = [];
+        const result = await probeMcpServer({
+            url: 'https://example.test/mcp',
+            bearerToken: 'secret-value',
+            fetchImpl: scriptedFetch(({ url, body }) => {
+                if (url === 'https://example.test/mcp') {
+                    return new Response(null, { status: 307, headers: { location: '/mcp/' } });
+                }
+                if (body.method === 'notifications/initialized') return new Response(null, { status: 202 });
+                return rpcResponse(Number(body.id), { tools: [{ name: 'bot_list' }] });
+            }, log),
+        });
+        expect(result).toMatchObject({ ok: true, stage: 'discovered', tools: ['bot_list'] });
+        expect(new Set(log.map((entry) => entry.url))).toEqual(
+            new Set(['https://example.test/mcp', 'https://example.test/mcp/']),
+        );
+    });
+
+    it('stops a same-origin redirect loop instead of re-posting until the deadline', async () => {
+        const log: Array<{ url: string; body: Record<string, unknown>; headers: Record<string, string> }> = [];
+        const result = await probeMcpServer({
+            url: 'https://example.test/mcp',
+            limits: { totalTimeoutMs: 200 },
+            fetchImpl: scriptedFetch(() => new Response(null, { status: 307, headers: { location: '/mcp' } }), log),
+        });
+        expect(result).toMatchObject({ ok: false, reason: 'protocol-error' });
+        expect(log.length).toBeLessThan(10);
+    });
+
+    it('reports auth-required for 401 and 403 without a credential, auth-failed with one', async () => {
+        for (const status of [401, 403]) {
+            for (const [bearerToken, reason] of [
+                [undefined, 'auth-required'],
+                ['token', 'auth-failed'],
+            ] as const) {
+                const result = await probeMcpServer({
+                    url: 'https://example.test/mcp',
+                    ...(bearerToken !== undefined ? { bearerToken } : {}),
+                    fetchImpl: scriptedFetch(() => new Response(null, { status }), []),
+                });
+                expect({ status, reason: result.reason }).toEqual({ status, reason });
+            }
+        }
+    });
+
+    it('fails visibly when the server rejects the initialized notification or never ends its pages', async () => {
+        const probe = (notified: number, tools: Record<string, unknown>) =>
+            probeMcpServer({
+                url: 'https://example.test/mcp',
+                fetchImpl: scriptedFetch(
+                    ({ body }) =>
+                        body.method === 'notifications/initialized'
+                            ? new Response(null, { status: notified })
+                            : rpcResponse(Number(body.id), body.method === 'initialize' ? {} : tools),
+                    [],
+                ),
+            });
+        expect(await probe(500, { tools: [] })).toMatchObject({ ok: false, reason: 'protocol-error' });
+        expect(await probe(202, { tools: [{ name: 'a' }], nextCursor: 'more' })).toMatchObject({
+            ok: false,
+            reason: 'response-too-large',
+        });
+    });
+
     it('strips control characters from untrusted tool names', () => {
         expect(sanitizeToolName('bot\u0000_list\n')).toBe('bot_list');
     });

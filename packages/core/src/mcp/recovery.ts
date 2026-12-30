@@ -16,7 +16,7 @@
  * changed file.
  */
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import {
     installTransactionsDir,
@@ -26,6 +26,7 @@ import {
 import type { McpReasonCode } from './definition';
 import {
     findOwnershipEntry,
+    type McpOwnershipEntry,
     type McpOwnershipOwner,
     mcpRenderedDigest,
     readMcpOwnership,
@@ -33,7 +34,7 @@ import {
     upsertOwnershipEntry,
     writeMcpOwnership,
 } from './ownership';
-import { McpSpliceError, spliceMcpEntry } from './writers';
+import { McpSpliceError, parseMcpConfig, spliceMcpEntry, tomlEntryBlock } from './writers';
 
 /** Source-plugin prefix for MCP journals; plugin installs never claim them. */
 export const MCP_TRANSACTION_PREFIX = 'mcp:';
@@ -44,6 +45,8 @@ export interface McpPendingOwnership {
     server: string;
     target: string;
     owners: McpOwnershipOwner[];
+    /** Ownership record this operation replaces; rollback puts it back. */
+    previous?: McpOwnershipEntry;
     definitionDigest: string;
     renderedDigest: string;
     format: 'toml' | 'jsonc';
@@ -120,101 +123,56 @@ function liveHash(file: string): string | null {
     return createHash('sha256').update(readFileSync(file)).digest('hex');
 }
 
-/** Parse the live entry text of one server (raw value text) or null when absent. */
-function liveEntryText(file: string, format: 'toml' | 'jsonc', container: string, name: string): string | null {
-    if (!existsSync(file)) return null;
-    const text = readFileSync(file, 'utf-8');
-    if (text.trim() === '') return null;
+/** Parsed live entry of one server, or undefined when the file is absent, malformed or lacks it. */
+function liveEntry(file: string, format: 'toml' | 'jsonc', container: string, name: string): unknown {
+    if (!existsSync(file)) return undefined;
     try {
-        if (format === 'toml') {
-            const parsed = Bun.TOML.parse(text) as Record<string, unknown>;
-            const table = parsed[container];
-            if (table === null || typeof table !== 'object') return null;
-            const entry = (table as Record<string, unknown>)[name];
-            if (entry === undefined) return null;
-            return toTomlBlock(container, name, entry as Record<string, unknown>);
-        }
-        const parsed = Bun.JSONC.parse(text) as Record<string, unknown>;
-        const table = parsed[container];
-        if (table === null || typeof table !== 'object') return null;
-        const entry = (table as Record<string, unknown>)[name];
-        if (entry === undefined) return null;
-        return JSON.stringify(entry);
+        const table = parseMcpConfig(readFileSync(file, 'utf-8'), format)[container];
+        return table !== null && typeof table === 'object' ? (table as Record<string, unknown>)[name] : undefined;
     } catch {
-        return null;
+        return undefined;
     }
-}
-
-/** Digest of the live entry object using the same canonical rendering as the pending intent. */
-function liveEntryDigest(file: string, format: 'toml' | 'jsonc', container: string, name: string): string | null {
-    if (!existsSync(file)) return null;
-    const text = readFileSync(file, 'utf-8');
-    if (text.trim() === '') return null;
-    try {
-        const parsed = (format === 'toml' ? Bun.TOML.parse(text) : Bun.JSONC.parse(text)) as Record<string, unknown>;
-        const table = parsed[container];
-        if (table === null || typeof table !== 'object') return null;
-        const entry = (table as Record<string, unknown>)[name];
-        if (entry === undefined) return null;
-        return mcpRenderedDigest(entry);
-    } catch {
-        return null;
-    }
-}
-
-/** Render a parsed TOML entry back to a `[container.name]` block (used to splice a previous entry). */
-function toTomlBlock(container: string, name: string, entry: Record<string, unknown>): string {
-    const lines: string[] = [`[${container}.${name}]`];
-    const subtables: Array<[string, Record<string, unknown>]> = [];
-    for (const [key, value] of Object.entries(entry)) {
-        if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
-            subtables.push([key, value as Record<string, unknown>]);
-            continue;
-        }
-        lines.push(`${key} = ${tomlValue(value)}`);
-    }
-    for (const [key, table] of subtables) {
-        lines.push('', `[${container}.${name}.${key}]`);
-        for (const [field, value] of Object.entries(table)) lines.push(`${field} = ${tomlValue(value)}`);
-    }
-    return lines.join('\n');
-}
-
-/** Serialize one TOML scalar or array value. */
-function tomlValue(value: unknown): string {
-    if (Array.isArray(value)) return `[${value.map(tomlValue).join(', ')}]`;
-    if (typeof value === 'boolean' || typeof value === 'number') return String(value);
-    return JSON.stringify(String(value));
 }
 
 /** Complete the ownership record from a pending intent (retry path). */
 function completeOwnership(scopeRoot: string, pending: McpPendingOwnership): void {
-    let state = readMcpOwnership(scopeRoot);
-    const existing = findOwnershipEntry(state, pending.path, pending.server);
-    const owners = existing === undefined ? pending.owners : existing.owners;
-    state = upsertOwnershipEntry(state, {
-        path: pending.path,
-        name: pending.server,
-        owners,
-        definitionDigest: pending.definitionDigest,
-        renderedDigest: pending.renderedDigest,
-    });
-    writeMcpOwnership(scopeRoot, state);
+    writeMcpOwnership(
+        scopeRoot,
+        upsertOwnershipEntry(readMcpOwnership(scopeRoot), {
+            path: pending.path,
+            name: pending.server,
+            owners: pending.owners,
+            definitionDigest: pending.definitionDigest,
+            renderedDigest: pending.renderedDigest,
+        }),
+    );
 }
 
-/** Drop the ownership record this operation added, when it still matches its rendered digest. */
-function dropAddedOwnership(scopeRoot: string, pending: McpPendingOwnership): void {
+/** Undo this operation's ownership write: restore the record it replaced, or drop the one it added. */
+function restoreOwnership(scopeRoot: string, pending: McpPendingOwnership): void {
     const state = readMcpOwnership(scopeRoot);
-    const existing = findOwnershipEntry(state, pending.path, pending.server);
-    if (existing === undefined || existing.renderedDigest !== pending.renderedDigest) return;
-    writeMcpOwnership(scopeRoot, removeOwnershipEntry(state, pending.path, pending.server));
+    if (pending.previous !== undefined) {
+        writeMcpOwnership(scopeRoot, upsertOwnershipEntry(state, pending.previous));
+    } else if (findOwnershipEntry(state, pending.path, pending.server) !== undefined) {
+        writeMcpOwnership(scopeRoot, removeOwnershipEntry(state, pending.path, pending.server));
+    }
 }
 
-/** Write `text` atomically to `file`, preserving the current file mode. */
-function writeAtomic(file: string, text: string): void {
+/** Undo one in-flight operation's ownership write and drop its pending intent (its file was rolled back). */
+export function undoMcpPending(scopeRoot: string, path: string, server: string): void {
+    const pending = readMcpPending(scopeRoot).entries.find((item) => item.path === path && item.server === server);
+    if (pending === undefined) return;
+    restoreOwnership(scopeRoot, pending);
+    removeMcpPending(scopeRoot, path, server);
+}
+
+/** Write `text` atomically to `file`, keeping its mode (0644 for a new file) from the first byte on. */
+export function writeConfigAtomic(file: string, text: string): void {
     mkdirSync(dirname(file), { recursive: true });
+    const mode = existsSync(file) ? lstatSync(file).mode & 0o777 : 0o644;
     const temp = `${file}.tmp-${process.pid}-${Date.now()}`;
-    writeFileSync(temp, text);
+    writeFileSync(temp, text, { mode });
+    chmodSync(temp, mode);
     renameSync(temp, file);
 }
 
@@ -248,7 +206,7 @@ export function recoverMcpTransactions(scope: { scopeRoot: string }, mode: 'retr
             if (entry.entryKind === 'directory' || entry.operation === 'receipt') continue;
             const file = entry.path;
             const target = entry.targets[0] ?? journal.targets[0] ?? 'unknown';
-            const pending = pendingDoc.entries.find((item) => item.path === file);
+            const pending = pendingDoc.entries.find((item) => item.path === file && item.runId === journal.runId);
             const name = pending?.server ?? '(unknown)';
             const live = liveHash(file);
             const before = entry.priorHash ?? null;
@@ -262,10 +220,10 @@ export function recoverMcpTransactions(scope: { scopeRoot: string }, mode: 'retr
                 continue;
             }
 
-            const currentDigest =
-                pending === undefined ? null : liveEntryDigest(file, pending.format, pending.container, pending.server);
+            const current =
+                pending === undefined ? undefined : liveEntry(file, pending.format, pending.container, pending.server);
             const entryMatchesPending =
-                pending !== undefined && currentDigest !== null && pending.renderedDigest === currentDigest;
+                pending !== undefined && current !== undefined && pending.renderedDigest === mcpRenderedDigest(current);
             const fileEqualsAfter = after !== null && live === after;
 
             if (mode === 'retry') {
@@ -293,12 +251,12 @@ export function recoverMcpTransactions(scope: { scopeRoot: string }, mode: 'retr
             if (fileEqualsAfter) {
                 // Exact state this operation wrote: restore the backup (pre-write bytes) or delete.
                 if (entry.backupPath !== null && existsSync(entry.backupPath)) {
-                    writeAtomic(file, readFileSync(entry.backupPath, 'utf-8'));
+                    writeConfigAtomic(file, readFileSync(entry.backupPath, 'utf-8'));
                 } else if (entry.priorExists === false) {
                     rmSync(file, { force: true });
                 }
                 if (pending !== undefined) {
-                    dropAddedOwnership(scopeRoot, pending);
+                    restoreOwnership(scopeRoot, pending);
                     removeMcpPending(scopeRoot, file, pending.server);
                 }
                 outcomes.push({ target, path: file, outcome: 'restored' });
@@ -308,19 +266,19 @@ export function recoverMcpTransactions(scope: { scopeRoot: string }, mode: 'retr
             if (entryMatchesPending && pending !== undefined) {
                 // The user edited elsewhere, but our entry is still what we wrote: splice the
                 // previous entry back into the live text rather than restoring the whole file.
-                const backupText =
-                    entry.backupPath !== null && existsSync(entry.backupPath)
-                        ? readFileSync(entry.backupPath, 'utf-8')
-                        : null;
+                const { format, container, server } = pending;
+                const previousEntry = liveEntry(entry.backupPath ?? '', format, container, server);
                 const previous =
-                    backupText === null
+                    previousEntry === undefined
                         ? null
-                        : liveEntryText(entry.backupPath as string, pending.format, pending.container, pending.server);
+                        : format === 'toml'
+                          ? tomlEntryBlock(container, server, previousEntry as Record<string, unknown>)
+                          : JSON.stringify(previousEntry);
                 try {
                     const liveText = readFileSync(file, 'utf-8');
                     const next = spliceMcpEntry(liveText, pending.format, pending.server, previous, pending.container);
-                    writeAtomic(file, next);
-                    dropAddedOwnership(scopeRoot, pending);
+                    writeConfigAtomic(file, next);
+                    restoreOwnership(scopeRoot, pending);
                     removeMcpPending(scopeRoot, file, pending.server);
                     outcomes.push({ target, path: file, outcome: 'restored' });
                     journalTouched = true;

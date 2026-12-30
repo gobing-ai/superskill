@@ -5,18 +5,8 @@
  * the Design "Write order": re-read the file and compare revision → splice → temp file with the
  * original mode → rename → read back → write ownership. Refuses symlinked or out-of-scope paths.
  */
-import {
-    chmodSync,
-    existsSync,
-    lstatSync,
-    mkdirSync,
-    readdirSync,
-    readFileSync,
-    renameSync,
-    rmSync,
-    writeFileSync,
-} from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { chmodSync, existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { isMap, isSeq, parseDocument } from 'yaml';
 import { DSH_MCP_LOADER, type DshMcpServer, dshPatchPath, planDshMcpPatch } from '../operations/dsh-mcp-patch';
 import { assertSafeRootedPath, FilesystemTransaction, installTransactionsDir } from '../skills-ecosystem/installer';
@@ -26,6 +16,7 @@ import {
     decideMcpRemove,
     decideMcpWrite,
     findOwnershipEntry,
+    type McpOwnershipEntry,
     type McpOwnershipOwner,
     mcpDefinitionDigest,
     mcpDigest,
@@ -35,9 +26,23 @@ import {
     upsertOwnershipEntry,
     writeMcpOwnership,
 } from './ownership';
-import { addMcpPending, type McpRecoveryOutcome, recoverMcpTransactions, removeMcpPending } from './recovery';
-import { MCP_TARGET_MATRIX, type McpPlanAction, type McpScope, mcpTargetDefinition, mcpTargetPaths } from './targets';
-import { McpSpliceError, renderMcpEntry, spliceMcpEntry } from './writers';
+import {
+    addMcpPending,
+    type McpRecoveryOutcome,
+    recoverMcpTransactions,
+    removeMcpPending,
+    undoMcpPending,
+    writeConfigAtomic,
+} from './recovery';
+import {
+    MCP_TARGET_MATRIX,
+    type McpPlanAction,
+    type McpScope,
+    mcpTargetDefinition,
+    mcpTargetPaths,
+    planMcp,
+} from './targets';
+import { McpSpliceError, parseMcpConfig, renderMcpEntry, spliceMcpEntry } from './writers';
 
 /** Outcome of one install/uninstall operation for one server and target. */
 export interface McpOperationOutcome {
@@ -97,55 +102,35 @@ export interface McpListedServer {
     renderedDigest: string;
 }
 
-/** Read the live server entry of a JSON/JSONC/TOML config (presence and canonical digest). */
+/** Read the live server entry of a JSON/JSONC/TOML config; `malformed` marks a file that must not be edited. */
 function liveEntryState(
     file: string,
     format: 'jsonc' | 'toml',
     container: string,
     name: string,
-): { present: boolean; digest: string | null; text: string; revision: string | null } {
-    if (!existsSync(file)) return { present: false, digest: null, text: '', revision: null };
+): { present: boolean; digest: string | null; revision: string | null; malformed?: true } {
+    if (!existsSync(file)) return { present: false, digest: null, revision: null };
     const text = readFileSync(file, 'utf-8');
     const revision = mcpDigest(text);
     try {
-        const parsed =
-            text.trim() === ''
-                ? {}
-                : format === 'toml'
-                  ? (Bun.TOML.parse(text) as Record<string, unknown>)
-                  : (Bun.JSONC.parse(text) as Record<string, unknown>);
-        const table = parsed[container];
+        const table = parseMcpConfig(text, format)[container];
         if (table !== null && typeof table === 'object' && Object.hasOwn(table, name)) {
             return {
                 present: true,
                 digest: mcpRenderedDigest((table as Record<string, unknown>)[name]),
-                text,
                 revision,
             };
         }
-        return { present: false, digest: null, text, revision };
+        return { present: false, digest: null, revision };
     } catch {
-        return { present: false, digest: null, text, revision };
+        return { present: false, digest: null, revision, malformed: true };
     }
 }
 
-/** Write `nextText` atomically to `file`, preserving the existing file mode. */
+/** Write `nextText` atomically to `file` and prove it by reading it back. */
 function atomicWrite(file: string, nextText: string): void {
-    mkdirSync(dirname(file), { recursive: true });
-    let mode = 0o644;
-    if (existsSync(file)) {
-        const st = lstatSync(file);
-        mode = st.mode & 0o777;
-    }
-    const temp = `${file}.tmp-${process.pid}-${Date.now()}`;
-    writeFileSync(temp, nextText);
-    chmodSync(temp, mode);
-    renameSync(temp, file);
-    const readBack = readFileSync(file, 'utf-8');
-    if (readBack !== nextText) {
-        rmSync(temp, { force: true });
-        throw new Error(`MCP write read-back mismatch for ${file}`);
-    }
+    writeConfigAtomic(file, nextText);
+    if (readFileSync(file, 'utf-8') !== nextText) throw new Error(`MCP write read-back mismatch for ${file}`);
 }
 
 /** Validate a candidate config path against its scope root (refuses symlinks and escapes). */
@@ -163,18 +148,21 @@ function ownershipKey(file: string): string {
     return resolve(file);
 }
 
-/** Convert a normalized definition into a dsh loader server. */
+/** Convert a definition the dsh loader can express into a loader server. */
 function toDshServer(definition: McpServerDefinition): DshMcpServer {
-    const map = definition.transport === 'stdio' ? definition.env : definition.headers;
-    const envVars: string[] = [];
-    for (const [key, value] of Object.entries(map)) {
-        const ref = 'ref' in value ? /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/.exec(value.ref)?.[1] : undefined;
-        envVars.push(ref ?? key);
+    if (definition.transport === 'http') return { name: definition.name, url: definition.url };
+    const envVars = Object.keys(definition.env);
+    return { name: definition.name, command: definition.command, args: definition.args, envVars };
+}
+
+/** True when the dsh patch text can be edited (readable YAML with a sequence root). */
+function dshEditable(existing: string | null): boolean {
+    try {
+        planDshMcpPatch({ existing, servers: [] });
+        return true;
+    } catch {
+        return false;
     }
-    if (definition.transport === 'stdio') {
-        return { name: definition.name, command: definition.command, args: definition.args, envVars };
-    }
-    return { name: definition.name, url: definition.url, envVars };
 }
 
 /** True when a YAML node is a dsh loader entry for `name`. */
@@ -223,8 +211,10 @@ function prepareFileJournal(
     target: InstallTarget,
     server: string,
     safePath: string,
+    nextText: string,
     pending: {
         owners: McpOwnershipOwner[];
+        previous?: McpOwnershipEntry;
         definitionDigest: string;
         renderedDigest: string;
         format: 'toml' | 'jsonc';
@@ -239,7 +229,14 @@ function prepareFileJournal(
         targets: [target],
         scopeRoot: options.scopeRoot,
     });
-    tx.planPath({ path: safePath, rootKind: 'scope', targets: [target], operation: 'write' });
+    // The intended hash lets recovery prove, after a crash, that the file is exactly what we wrote.
+    tx.planPath({
+        path: safePath,
+        rootKind: 'scope',
+        targets: [target],
+        operation: 'write',
+        intendedHash: mcpDigest(nextText),
+    });
     tx.prepare();
     tx.snapshotBackups();
     // A user's MCP config may carry literal secrets: keep the backup private (0700 dir / 0600 files).
@@ -270,7 +267,7 @@ function commitFileJournal(
     tx.markCommitted();
 }
 
-/** Roll one prepared journal back after a failed write, keeping user files intact. */
+/** Roll one prepared journal and its ownership write back after a failure, keeping user files intact. */
 function abortFileJournal(
     options: McpOperationOptions,
     tx: FilesystemTransaction,
@@ -278,12 +275,19 @@ function abortFileJournal(
     server: string,
     cause: unknown,
 ): void {
-    removeMcpPending(options.scopeRoot, resolve(safePath), server);
     try {
-        tx.rollbackDurable(cause instanceof Error ? cause.message : String(cause));
+        const rolledBack = tx.rollbackDurable(cause instanceof Error ? cause.message : String(cause));
+        if (rolledBack.retainedJournalPath === undefined) {
+            undoMcpPending(options.scopeRoot, resolve(safePath), server);
+        }
     } catch {
-        // rollback refusal retains the journal and backup for recovery
+        // rollback refusal retains the journal, backup and pending intent for recovery
     }
+}
+
+/** Manual step for a target whose plan no longer matches the live file. */
+function staleInstruction(target: InstallTarget, server: string, file: string): string {
+    return `target ${target}: plan is stale for '${server}' at ${file} — re-run \`superskill mcp plan\` and retry`;
 }
 
 /** True when a planned entry disagrees with the live revision or the resolved path. */
@@ -340,7 +344,16 @@ export function installMcpSource(options: McpOperationOptions): McpOperationResu
                 continue;
             }
             if (row.mechanism === 'bundle') {
-                outcomes.push({ ...base, path: 'mcp.json', action: 'bundle', revision: null });
+                // Nothing to write here: the planner owns the bundle/guided/unsupported rules.
+                for (const planned of planMcp([rawDefinition], [target], options.scope, options)) {
+                    outcomes.push({
+                        ...base,
+                        path: planned.path,
+                        action: planned.action,
+                        ...(planned.reason !== undefined ? { reason: planned.reason } : {}),
+                        revision: null,
+                    });
+                }
                 continue;
             }
             if (target === 'claude' && options.scope === 'global') {
@@ -402,6 +415,16 @@ export function installMcpSource(options: McpOperationOptions): McpOperationResu
                 continue;
             }
             const key = ownershipKey(plannedFile);
+            if (live.malformed) {
+                outcomes.push({
+                    ...base,
+                    path: plannedFile,
+                    action: 'conflict',
+                    reason: 'unsafe-splice',
+                    revision: live.revision,
+                });
+                continue;
+            }
             const record = findOwnershipEntry(ownership, key, definition.name);
             const definitionDigest = mcpDefinitionDigest(definition);
             const renderedDigest = mcpRenderedDigest(rendered.clientEntry);
@@ -437,7 +460,7 @@ export function installMcpSource(options: McpOperationOptions): McpOperationResu
                     action: 'conflict',
                     reason: 'stale-revision',
                     revision: live.revision,
-                    instruction: `target ${target}: plan is stale for '${definition.name}' at ${plannedFile} — re-run \`superskill mcp plan\` and retry`,
+                    instruction: staleInstruction(target, definition.name, plannedFile),
                 });
                 continue;
             }
@@ -503,8 +526,9 @@ export function installMcpSource(options: McpOperationOptions): McpOperationResu
             }
             // Task 0189: one journal per config file; ownership is written after read-back and the
             // pending intent is removed only once ownership is committed.
-            const tx = prepareFileJournal(options, target, definition.name, safe, {
+            const tx = prepareFileJournal(options, target, definition.name, safe, nextText, {
                 owners: decision.owners ?? [owner],
+                ...(record !== undefined ? { previous: record } : {}),
                 definitionDigest,
                 renderedDigest,
                 format: rendered.format,
@@ -565,6 +589,7 @@ function applyDshInstall(
     if (renderedText === null) {
         return { ...base, path: file, action: 'unsupported', reason: 'unsupported-reference', revision };
     }
+    if (!dshEditable(existing)) return { ...base, path: file, action: 'conflict', reason: 'unsafe-splice', revision };
     const record = findOwnershipEntry(ownership, key, definition.name);
     const owner: McpOwnershipOwner = { target: 'dsh', source: options.sourceLabel };
     const definitionDigest = mcpDefinitionDigest(definition);
@@ -590,18 +615,23 @@ function applyDshInstall(
         return { ...base, path: file, action: 'unchanged', revision };
     }
     if (dryRun) return { ...base, path: file, action: decision.action, revision };
+    if (planDrift(options.plan, definition.name, 'dsh', file, revision)) {
+        const instruction = staleInstruction('dsh', definition.name, file);
+        return { ...base, path: file, action: 'conflict', reason: 'stale-revision', revision, instruction };
+    }
     const safe = safePath(options.scopeRoot, file, 'global');
     if (safe === null) return { ...base, path: file, action: 'conflict', reason: 'unsafe-splice', revision };
     const planned = planDshMcpPatch({ existing, servers: [server], path: file });
-    const tx = prepareFileJournal(options, 'dsh', definition.name, safe, {
+    const tx = prepareFileJournal(options, 'dsh', definition.name, safe, planned.content, {
         owners: decision.owners ?? [owner],
+        ...(record !== undefined ? { previous: record } : {}),
         definitionDigest,
         renderedDigest,
         format: 'jsonc',
         container: 'mcpServers',
     });
     try {
-        if (planned.changed) atomicWrite(file, planned.content);
+        if (planned.changed) atomicWrite(safe, planned.content);
         if (options.onInterrupt) options.onInterrupt('after-write');
         writeMcpOwnership(
             options.scopeRoot,
@@ -621,6 +651,21 @@ function applyDshInstall(
     }
     if (planned.changed) writtenFiles.push(file);
     return { ...base, path: file, action: decision.action, revision: mcpDigest(readFileSync(file, 'utf-8')) };
+}
+
+/** Persist the owners left on a record after an uninstall; the record goes when none is left. */
+function keepOwners(
+    scopeRoot: string,
+    ownership: ReturnType<typeof readMcpOwnership>,
+    record: McpOwnershipEntry,
+    owners: McpOwnershipOwner[],
+): ReturnType<typeof readMcpOwnership> {
+    const next =
+        owners.length > 0
+            ? upsertOwnershipEntry(ownership, { ...record, owners })
+            : removeOwnershipEntry(ownership, record.path, record.name);
+    writeMcpOwnership(scopeRoot, next);
+    return next;
 }
 
 /**
@@ -674,6 +719,11 @@ export function uninstallMcpSource(options: McpOperationOptions): McpOperationRe
                 }
                 const key = ownershipKey(file);
                 const existing = existsSync(file) ? readFileSync(file, 'utf-8') : null;
+                const revision = existing === null ? null : mcpDigest(existing);
+                if (!dshEditable(existing)) {
+                    outcomes.push({ ...base, path: file, action: 'conflict', reason: 'unsafe-splice', revision });
+                    continue;
+                }
                 const liveText = dshEntryText(existing, rawDefinition.name);
                 const record = findOwnershipEntry(ownership, key, rawDefinition.name);
                 const owner: McpOwnershipOwner = { target: 'dsh', source: options.sourceLabel };
@@ -683,30 +733,28 @@ export function uninstallMcpSource(options: McpOperationOptions): McpOperationRe
                     liveEntryDigest: liveText === null ? null : mcpDigest(liveText),
                     owner,
                 });
-                const revision = existing === null ? null : mcpDigest(existing);
                 if (decision.action === 'conflict') {
                     outcomes.push({ ...base, path: file, action: 'conflict', reason: decision.reason, revision });
                     continue;
                 }
                 if (decision.action === 'unchanged') {
-                    if (
-                        !dryRun &&
-                        record !== undefined &&
-                        decision.owners !== undefined &&
-                        decision.owners.length > 0
-                    ) {
-                        ownership = upsertOwnershipEntry(ownership, { ...record, owners: decision.owners });
-                        writeMcpOwnership(options.scopeRoot, ownership);
+                    if (!dryRun && record !== undefined) {
+                        ownership = keepOwners(options.scopeRoot, ownership, record, decision.owners ?? []);
                     }
                     outcomes.push({ ...base, path: file, action: 'unchanged', revision });
                     continue;
                 }
                 if (dryRun) {
-                    outcomes.push({ ...base, path: file, action: 'unchanged', revision });
+                    outcomes.push({ ...base, path: file, action: 'update', revision });
+                    continue;
+                }
+                const safe = safePath(options.scopeRoot, file, 'global');
+                if (safe === null) {
+                    outcomes.push({ ...base, path: file, action: 'conflict', reason: 'unsafe-splice', revision });
                     continue;
                 }
                 const planned = planDshMcpPatch({ existing, servers: [], remove: [rawDefinition.name], path: file });
-                if (planned.changed) atomicWrite(file, planned.content);
+                if (planned.changed) atomicWrite(safe, planned.content);
                 ownership = removeOwnershipEntry(ownership, key, rawDefinition.name);
                 writeMcpOwnership(options.scopeRoot, ownership);
                 if (planned.changed) writtenFiles.push(file);
@@ -745,6 +793,16 @@ export function uninstallMcpSource(options: McpOperationOptions): McpOperationRe
                 continue;
             }
             const key = ownershipKey(plannedFile);
+            if (live.malformed) {
+                outcomes.push({
+                    ...base,
+                    path: plannedFile,
+                    action: 'conflict',
+                    reason: 'unsafe-splice',
+                    revision: live.revision,
+                });
+                continue;
+            }
             const record = findOwnershipEntry(ownership, key, rawDefinition.name);
             const owner: McpOwnershipOwner = { target, source: options.sourceLabel };
             const decision = decideMcpRemove({
@@ -764,9 +822,8 @@ export function uninstallMcpSource(options: McpOperationOptions): McpOperationRe
                 continue;
             }
             if (decision.action === 'unchanged') {
-                if (!dryRun && record !== undefined && decision.owners !== undefined && decision.owners.length > 0) {
-                    ownership = upsertOwnershipEntry(ownership, { ...record, owners: decision.owners });
-                    writeMcpOwnership(options.scopeRoot, ownership);
+                if (!dryRun && record !== undefined) {
+                    ownership = keepOwners(options.scopeRoot, ownership, record, decision.owners ?? []);
                 }
                 outcomes.push({ ...base, path: plannedFile, action: 'unchanged', revision: live.revision });
                 continue;

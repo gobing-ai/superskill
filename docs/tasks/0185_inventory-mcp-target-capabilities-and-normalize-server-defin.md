@@ -4,7 +4,7 @@ name: Inventory MCP target capabilities and normalize server definitions
 status: done
 template: standard
 created_at: 2026-12-29T20:18:16.028Z
-updated_at: "2026-12-30T02:09:27.878Z"
+updated_at: "2026-12-30T18:31:01.077Z"
 feature_id: G6
 priority: P0
 
@@ -166,15 +166,15 @@ Plan item 6 note: docs are updated in this change; the full `bun run spur-check`
 
 | Requirement | Status | Evidence |
 |-------------|--------|----------|
-| R1 | MET | cd packages/core && bun test --coverage --coverage-reporter=text tests/mcp/definition.test.ts tests/mcp/targets.test.ts (PASS), cd packages/core && bun run typecheck (PASS) |
-| R2 | MET | cd apps/cli && bun test --coverage --coverage-reporter=text tests/cli-smoke.test.ts tests/cli.test.ts tests/commands/mcp-project-scope.test.ts tests/commands/mcp.test.ts (PASS), cd packages/core && bun run typecheck (PASS) |
-| R3 | MET | cd packages/core && bun test --coverage --coverage-reporter=text tests/mcp/definition.test.ts tests/mcp/targets.test.ts (PASS), cd apps/cli && bun test --coverage --coverage-reporter=text tests/cli-smoke.test.ts tests/cli.test.ts tests/commands/mcp-project-scope.test.ts tests/commands/mcp.test.ts (PASS) |
+| R1 | MET | packages/core/src/mcp/targets.ts:57 |
+| R2 | MET | packages/core/src/mcp/definition.ts:271, packages/core/src/mcp/targets.ts:252 |
+| R3 | MET | packages/core/src/mcp/definition.ts:172, apps/cli/src/commands/mcp.ts:121 |
 
 | Acceptance Criteria | Status | Evidence Type | Evidence |
 |---------------------|--------|---------------|----------|
-| AC1 | MET | command | cd packages/core && bun test --coverage --coverage-reporter=text tests/mcp/definition.test.ts tests/mcp/targets.test.ts (PASS), cd packages/core && bun run typecheck (PASS) |
-| AC2 | MET | command | cd apps/cli && bun test --coverage --coverage-reporter=text tests/cli-smoke.test.ts tests/cli.test.ts tests/commands/mcp-project-scope.test.ts tests/commands/mcp.test.ts (PASS), cd apps/cli && bun run typecheck (PASS) |
-| AC3 | MET | command | cd packages/core && bun test --coverage --coverage-reporter=text tests/mcp/definition.test.ts tests/mcp/targets.test.ts (PASS), cd apps/cli && bun test --coverage --coverage-reporter=text tests/cli-smoke.test.ts tests/cli.test.ts tests/commands/mcp-project-scope.test.ts tests/commands/mcp.test.ts (PASS) |
+| AC1 | MET | command | ${spurBin:-spur} self exec check (PASS) |
+| AC2 | MET | command | ${spurBin:-spur} self exec check (PASS) |
+| AC3 | MET | command | ${spurBin:-spur} self exec check (PASS) |
 - Coverage: N/A (verdict-based; verify pipeline does not measure code coverage)
 
 ### Review

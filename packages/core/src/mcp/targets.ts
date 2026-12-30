@@ -4,8 +4,8 @@
  * The matrix is the single exported record of where each install target keeps MCP servers, the
  * config format, supported transports, installation mechanism, evidence and the client version it
  * was tested against. `planMcp` reads the matrix and the live target file and decides one action
- * per server and target without writing, spawning or networking. Ownership is not tracked yet
- * (task 0186), so any same-named live entry is a `conflict`.
+ * per server and target without writing, spawning or networking. It does not read ownership, so
+ * any same-named live entry is a `conflict`; `mcp plan` refines that with a dry-run install.
  */
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
@@ -15,6 +15,7 @@ import { getEnvVar } from '../env';
 import { INSTALL_TARGETS, type InstallTarget } from '../targets';
 import type { McpReasonCode, McpServerDefinition, McpSourceKind } from './definition';
 import { MCP_PLUGIN_ROOT_TOKEN } from './definition';
+import { mcpClientExpresses, parseMcpConfig } from './writers';
 
 /** Scope of one planned target entry: user-level global or project-relative. */
 export type McpScope = 'global' | 'project';
@@ -23,7 +24,7 @@ export type McpScope = 'global' | 'project';
 export type McpPlanAction = 'add' | 'update' | 'unchanged' | 'conflict' | 'guided' | 'bundle' | 'unsupported';
 
 /** Installation mechanism a target uses for MCP configuration. */
-export type McpMechanism = 'rulesync' | 'native-file' | 'client-cli' | 'dsh-patch' | 'bundle' | 'unsupported';
+export type McpMechanism = 'native-file' | 'client-cli' | 'dsh-patch' | 'bundle' | 'unsupported';
 
 /** Config format a target reads. */
 export type McpFormat = 'json' | 'jsonc' | 'toml' | 'yaml-patch' | 'bundle' | 'none';
@@ -60,9 +61,9 @@ export const MCP_TARGET_MATRIX: Record<InstallTarget, McpTargetMatrixRow> = {
         project: '.codex/config.toml',
         format: 'toml',
         transports: ['stdio', 'http'],
-        mechanism: 'rulesync',
+        mechanism: 'native-file',
         evidence:
-            'observed 2026-12-29 in an isolated home (global $CODEX_HOME/config.toml); project path packages/core/src/rulesync.ts rulesyncMcpRelPaths',
+            'observed 2026-12-29 in an isolated home (global $CODEX_HOME/config.toml); project path rulesync 8.29.0 adapter',
         version: '0.180.0',
         pluginRootVariable: null,
     },
@@ -86,8 +87,8 @@ export const MCP_TARGET_MATRIX: Record<InstallTarget, McpTargetMatrixRow> = {
         projectCandidates: ['opencode.json'],
         format: 'jsonc',
         transports: ['stdio', 'http'],
-        mechanism: 'rulesync',
-        evidence: 'packages/core/src/rulesync.ts rulesyncMcpRelPaths (jsonc first, then json)',
+        mechanism: 'native-file',
+        evidence: 'rulesync 8.29.0 adapter (jsonc first, then json)',
         version: '2.0.32',
         pluginRootVariable: null,
     },
@@ -97,9 +98,8 @@ export const MCP_TARGET_MATRIX: Record<InstallTarget, McpTargetMatrixRow> = {
         project: '.agents/mcp_config.json',
         format: 'json',
         transports: ['stdio', 'http'],
-        mechanism: 'rulesync',
-        evidence:
-            'observed 2026-12-29 in an isolated home (global); project path packages/core/src/rulesync.ts rulesyncMcpRelPaths',
+        mechanism: 'native-file',
+        evidence: 'observed 2026-12-29 in an isolated home (global); project path rulesync 8.29.0 adapter',
         version: '1.6.5',
         pluginRootVariable: null,
     },
@@ -109,8 +109,8 @@ export const MCP_TARGET_MATRIX: Record<InstallTarget, McpTargetMatrixRow> = {
         project: '.agents/mcp_config.json',
         format: 'json',
         transports: ['stdio', 'http'],
-        mechanism: 'rulesync',
-        evidence: 'packages/core/src/rulesync.ts rulesyncMcpRelPaths (same config paths as antigravity-cli)',
+        mechanism: 'native-file',
+        evidence: 'rulesync 8.29.0 adapter (same config paths as antigravity-cli)',
         version: '1.6.5',
         pluginRootVariable: null,
     },
@@ -277,75 +277,19 @@ function sha256(bytes: Buffer): string {
     return createHash('sha256').update(bytes).digest('hex');
 }
 
-/** Remove `//` and block comments from JSONC while respecting string literals. */
-function stripJsonComments(text: string): string {
-    let out = '';
-    let inString = false;
-    for (let i = 0; i < text.length; i++) {
-        const ch = text[i] ?? '';
-        const next = text[i + 1] ?? '';
-        if (inString) {
-            out += ch;
-            if (ch === '\\') {
-                out += next;
-                i++;
-            } else if (ch === '"') {
-                inString = false;
-            }
-            continue;
-        }
-        if (ch === '"') {
-            inString = true;
-            out += ch;
-            continue;
-        }
-        if (ch === '/' && next === '/') {
-            while (i < text.length && text[i] !== '\n') i++;
-            out += '\n';
-            continue;
-        }
-        if (ch === '/' && next === '*') {
-            i += 2;
-            while (i < text.length && !(text[i] === '*' && text[i + 1] === '/')) i++;
-            i++;
-            continue;
-        }
-        out += ch;
-    }
-    return out;
-}
-
-/** Escape a server name for use inside a TOML/YAML pattern. */
-function escapeRegExp(value: string): string {
-    return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-/** True when the live config already declares a server with `name` (no ownership data yet). */
-function configDeclaresServer(file: string, format: McpFormat, name: string): boolean {
+/** Whether the live config of `target` declares a server with `name`; undefined when it cannot be parsed. */
+export function mcpConfigDeclares(file: string, target: InstallTarget, name: string): boolean | undefined {
     const text = readFileSync(file, 'utf-8');
-    if (format === 'json' || format === 'jsonc') {
-        let parsed: unknown;
-        try {
-            parsed = JSON.parse(format === 'jsonc' ? stripJsonComments(text) : text);
-        } catch {
-            try {
-                parsed = JSON.parse(stripJsonComments(text));
-            } catch {
-                return true;
-            }
-        }
-        const servers =
-            parsed !== null && typeof parsed === 'object' ? (parsed as { mcpServers?: unknown }).mcpServers : undefined;
+    // A name is limited to [A-Za-z0-9_-], so it needs no escaping.
+    if (target === 'dsh') return new RegExp(`serverName:\\s*["']?${name}["']?\\s*$`, 'm').test(text);
+    const toml = MCP_TARGET_MATRIX[target].format === 'toml';
+    const container = toml ? 'mcp_servers' : target === 'opencode' ? 'mcp' : 'mcpServers';
+    try {
+        const servers = parseMcpConfig(text, toml ? 'toml' : 'jsonc')[container];
         return servers !== null && typeof servers === 'object' && Object.hasOwn(servers, name);
+    } catch {
+        return undefined;
     }
-    if (format === 'toml') {
-        return new RegExp(`\\[mcp_servers\\s*\\.\\s*"?${escapeRegExp(name)}"?\\s*\\]`).test(text);
-    }
-    if (format === 'yaml-patch') {
-        const escaped = escapeRegExp(name);
-        return new RegExp(`serverName:\\s*"?${escaped}"?`).test(text);
-    }
-    return false;
 }
 
 /** Date the hosted-platform evidence was checked (task 0188, Plan step 1). */
@@ -513,8 +457,7 @@ export function planMcp(
             }
             const row = MCP_TARGET_MATRIX[target];
             const base = { server: rawDefinition.name, target, scope };
-            const needsRoot = usesPluginRoot(rawDefinition);
-            const definition = substitutePluginRoot(rawDefinition, row.pluginRootVariable);
+            const { definition, unresolved } = mcpTargetDefinition(target, rawDefinition);
             if (sourceKind === 'plugin' && HOST_PLUGIN_OWNED_TARGETS.includes(target)) {
                 entries.push({
                     ...base,
@@ -548,7 +491,7 @@ export function planMcp(
                 entries.push(planGrokBotStandalone(rawDefinition, base, definition));
                 continue;
             }
-            if (needsRoot && row.pluginRootVariable === null) {
+            if (unresolved) {
                 entries.push({
                     ...base,
                     path: null,
@@ -584,7 +527,7 @@ export function planMcp(
                 continue;
             }
             const revision = sha256(readFileSync(existing));
-            const conflict = configDeclaresServer(existing, row.format, rawDefinition.name);
+            const conflict = mcpConfigDeclares(existing, target, rawDefinition.name) !== false;
             entries.push({
                 ...base,
                 path,
@@ -602,15 +545,17 @@ export const MCP_TARGET_IDS: readonly InstallTarget[] = INSTALL_TARGETS;
 
 /**
  * Resolve a definition for one target: substitute the documented plugin-root variable and report
- * whether an unresolvable `${PLUGIN_ROOT}` reference remains (shared by the planner and writers).
+ * whether the target's config cannot carry a field: an unresolvable `${PLUGIN_ROOT}`, or a value the
+ * client would ignore or misread (shared by the planner and writers).
  */
 export function mcpTargetDefinition(
     target: InstallTarget,
     definition: McpServerDefinition,
 ): { definition: McpServerDefinition; unresolved: boolean } {
     const row = MCP_TARGET_MATRIX[target];
-    const unresolved = usesPluginRoot(definition) && row.pluginRootVariable === null;
-    return { definition: substitutePluginRoot(definition, row.pluginRootVariable), unresolved };
+    const substituted = substitutePluginRoot(definition, row.pluginRootVariable);
+    const rootless = usesPluginRoot(definition) && row.pluginRootVariable === null;
+    return { definition: substituted, unresolved: rootless || !mcpClientExpresses(target, substituted) };
 }
 
 /** Resolve the candidate config file paths (existing first, else the default) for one target and scope. */

@@ -50,7 +50,12 @@ export function stableJson(value: unknown): string {
 
 /** Parse JSONC text (plain JSON is a subset); empty text parses as `{}`. */
 function parseJson(text: string): unknown {
-    return text.trim() === '' ? {} : Bun.JSONC.parse(text);
+    if (text.trim() === '') return {};
+    try {
+        return Bun.JSONC.parse(text);
+    } catch {
+        throw new McpSpliceError('unsafe-splice: not valid JSON');
+    }
 }
 
 /** Skip whitespace and JSONC comments starting at `i`. */
@@ -103,6 +108,10 @@ function scanJsonValue(text: string, i: number): number {
             const c = text[j];
             if (c === '"') {
                 j = scanJsonString(text, j);
+                continue;
+            }
+            if (c === '/') {
+                j = Math.max(j + 1, skipJsonTrivia(text, j));
                 continue;
             }
             if (c === '{' || c === '[') depth++;
@@ -206,13 +215,12 @@ function spliceJsonEntry(text: string, name: string, renderedJson: string | null
         if (renderedJson === null) return text;
         const root = findRootSpan(text);
         if (root === null) throw new McpSpliceError('unsafe-splice: root object not found');
-        const inner = text.slice(root.open + 1, root.close);
-        const hasProps = inner.trim() !== '';
         const indent = entryIndent(text, root);
         const containerBlock = `"${container}": {\n${indent}  ${JSON.stringify(name)}: ${renderedJson}\n${indent}}`;
-        next = hasProps
-            ? `${text.slice(0, root.close)},\n${indent}${containerBlock}${text.slice(root.close)}`
-            : `${text.slice(0, root.open + 1)}\n${indent}${containerBlock}\n${text.slice(root.close)}`;
+        // Insert first: the tail may end in a trailing comma or a line comment.
+        const tail = text.slice(root.open + 1);
+        const separator = skipJsonTrivia(text, root.open + 1) < root.close ? ',' : '';
+        next = `${text.slice(0, root.open + 1)}\n${indent}${containerBlock}${separator}${/^\s*\n/.test(tail) ? '' : '\n'}${tail}`;
     } else {
         const existing = findJsonEntry(text, span, name);
         if (renderedJson === null) {
@@ -245,8 +253,7 @@ function spliceJsonEntry(text: string, name: string, renderedJson: string | null
         } else if (existing !== null) {
             next = text.slice(0, existing.valueStart) + renderedJson + text.slice(existing.valueEnd);
         } else {
-            const inner = text.slice(span.open + 1, span.close);
-            const hasEntries = inner.trim() !== '';
+            const hasEntries = skipJsonTrivia(text, span.open + 1) < span.close;
             const indent = entryIndent(text, span);
             const insertion = `\n${indent}${JSON.stringify(name)}: ${renderedJson}${hasEntries ? ',' : ''}`;
             next = text.slice(0, span.open + 1) + insertion + text.slice(span.open + 1);
@@ -274,7 +281,19 @@ function spliceJsonEntry(text: string, name: string, renderedJson: string | null
 
 /** Parse TOML text; empty text parses as `{}`. */
 function parseToml(text: string): Record<string, unknown> {
-    return text.trim() === '' ? {} : (Bun.TOML.parse(text) as Record<string, unknown>);
+    if (text.trim() === '') return {};
+    try {
+        return Bun.TOML.parse(text) as Record<string, unknown>;
+    } catch {
+        throw new McpSpliceError('unsafe-splice: not valid TOML');
+    }
+}
+
+/** Parse one client config into its root table; malformed text throws {@link McpSpliceError}. */
+export function parseMcpConfig(text: string, format: McpSpliceFormat): Record<string, unknown> {
+    const root = format === 'toml' ? parseToml(text) : parseJson(text);
+    if (!isRecord(root)) throw new McpSpliceError('unsafe-splice: root is not an object');
+    return root;
 }
 
 /** Split TOML text into lines while preserving offsets. */
@@ -433,18 +452,53 @@ export function spliceMcpEntry(
     return spliceJsonEntry(text, name, rendered, container ?? 'mcpServers');
 }
 
-/** Text for one env/header value (opencode converts `${NAME}` to `{env:NAME}`). */
-function valueText(value: McpValueRef, refStyle: 'dollar' | 'opencode'): string {
-    if ('literal' in value) return value.literal;
-    if (refStyle === 'opencode') return value.ref.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, '{env:$1}');
-    return value.ref;
+/** OpenCode reads `{env:NAME}`; every other client that expands references reads `${NAME}`. */
+function opencodeText(text: string): string {
+    return text.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, '{env:$1}');
 }
 
 /** Convert a value map into its client shape. */
-function clientValueMap(map: Record<string, McpValueRef>, refStyle: 'dollar' | 'opencode'): Record<string, string> {
+function clientValueMap(
+    map: Record<string, McpValueRef>,
+    convert: (text: string) => string = (text) => text,
+): Record<string, string> {
     const out: Record<string, string> = {};
-    for (const [key, value] of Object.entries(map)) out[key] = valueText(value, refStyle);
+    for (const [key, value] of Object.entries(map)) out[key] = 'literal' in value ? value.literal : convert(value.ref);
     return out;
+}
+
+/** Variable name when `value` is exactly `${NAME}`. */
+function plainRef(value: McpValueRef): string | null {
+    return 'ref' in value ? (/^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/.exec(value.ref)?.[1] ?? null) : null;
+}
+
+/**
+ * True when the target's config format can carry every field of the definition with its meaning.
+ * Codex, Pi, Grok and OpenCode rules were observed live on 2026-12-30 (task 0186): Codex passes
+ * `${NAME}` through literally, Pi expands it only in env/header values, and Grok ignores `cwd`.
+ * Pi 1.12.0 runs env/header values starting with `!` as commands (read from its
+ * `core/resolve-config-value.js`). A dsh loader only forwards variables by name.
+ */
+export function mcpClientExpresses(target: InstallTarget, definition: McpServerDefinition): boolean {
+    const stdio = definition.transport === 'stdio';
+    const fields = stdio ? [definition.command, ...definition.args, definition.cwd ?? ''] : [definition.url];
+    const values = Object.entries(stdio ? definition.env : definition.headers);
+    const plainFields = !fields.some((field) => field.includes('${'));
+    const forwardedByName = values.every(([key, value]) => plainRef(value) === key);
+    switch (target) {
+        case 'codex':
+            return (
+                plainFields && (!stdio || values.every(([key, value]) => 'literal' in value || plainRef(value) === key))
+            );
+        case 'pi':
+            return plainFields && !values.some(([, value]) => 'literal' in value && value.literal.startsWith('!'));
+        case 'grok':
+            return !stdio || definition.cwd === undefined;
+        case 'dsh':
+            return plainFields && (stdio ? definition.cwd === undefined && forwardedByName : values.length === 0);
+        default:
+            return true;
+    }
 }
 
 /** JSON client entry for pi / antigravity / claude. */
@@ -453,12 +507,12 @@ function jsonEntry(definition: McpServerDefinition, urlKey: 'url' | 'serverUrl' 
         const clientEntry: Record<string, unknown> = { command: definition.command };
         if (definition.args.length > 0) clientEntry.args = definition.args;
         if (definition.cwd !== undefined) clientEntry.cwd = definition.cwd;
-        const env = clientValueMap(definition.env, 'dollar');
+        const env = clientValueMap(definition.env);
         if (Object.keys(env).length > 0) clientEntry.env = env;
         return { container: 'mcpServers', format: 'jsonc', text: JSON.stringify(clientEntry), clientEntry };
     }
     const clientEntry: Record<string, unknown> = { [urlKey]: definition.url };
-    const headers = clientValueMap(definition.headers, 'dollar');
+    const headers = clientValueMap(definition.headers);
     if (Object.keys(headers).length > 0) clientEntry.headers = headers;
     return { container: 'mcpServers', format: 'jsonc', text: JSON.stringify(clientEntry), clientEntry };
 }
@@ -468,76 +522,84 @@ function opencodeEntry(definition: McpServerDefinition): RenderedMcpEntry {
     if (definition.transport === 'stdio') {
         const clientEntry: Record<string, unknown> = {
             type: 'local',
-            command: [definition.command, ...definition.args],
+            command: [definition.command, ...definition.args].map(opencodeText),
         };
-        const environment = clientValueMap(definition.env, 'opencode');
+        if (definition.cwd !== undefined) clientEntry.cwd = opencodeText(definition.cwd);
+        const environment = clientValueMap(definition.env, opencodeText);
         if (Object.keys(environment).length > 0) clientEntry.environment = environment;
         return { container: 'mcp', format: 'jsonc', text: JSON.stringify(clientEntry), clientEntry };
     }
-    const clientEntry: Record<string, unknown> = { type: 'remote', url: definition.url };
-    const headers = clientValueMap(definition.headers, 'opencode');
+    const clientEntry: Record<string, unknown> = { type: 'remote', url: opencodeText(definition.url) };
+    const headers = clientValueMap(definition.headers, opencodeText);
     if (Object.keys(headers).length > 0) clientEntry.headers = headers;
     return { container: 'mcp', format: 'jsonc', text: JSON.stringify(clientEntry), clientEntry };
 }
 
-/** Render one TOML string value. */
-function tomlString(value: string): string {
-    return JSON.stringify(value);
+/** TOML key: bare when allowed, quoted otherwise. */
+function tomlKey(key: string): string {
+    return /^[A-Za-z0-9_-]+$/.test(key) ? key : JSON.stringify(key);
 }
 
-/** Render one TOML array of strings. */
-function tomlArray(values: readonly string[]): string {
-    return `[${values.map(tomlString).join(', ')}]`;
+/** Serialize one TOML scalar, array or inline table. */
+function tomlValue(value: unknown): string {
+    if (Array.isArray(value)) return `[${value.map(tomlValue).join(', ')}]`;
+    if (value instanceof Date) return value.toISOString();
+    if (isRecord(value)) {
+        return `{ ${Object.entries(value)
+            .map(([key, item]) => `${tomlKey(key)} = ${tomlValue(item)}`)
+            .join(', ')} }`;
+    }
+    return typeof value === 'string' ? JSON.stringify(value) : String(value);
 }
 
-/** TOML block for codex / grok (`[mcp_servers.<name>]` and subtables). */
+/** Render one client entry as a `[container.name]` block with one subtable per nested table. */
+export function tomlEntryBlock(container: string, name: string, entry: Record<string, unknown>): string {
+    const lines: string[] = [`[${container}.${name}]`];
+    const fields = Object.entries(entry);
+    for (const [key, value] of fields) if (!isRecord(value)) lines.push(`${tomlKey(key)} = ${tomlValue(value)}`);
+    for (const [key, table] of fields) {
+        if (!isRecord(table)) continue;
+        lines.push('', `[${container}.${name}.${tomlKey(key)}]`);
+        for (const [field, value] of Object.entries(table)) lines.push(`${tomlKey(field)} = ${tomlValue(value)}`);
+    }
+    return lines.join('\n');
+}
+
+/** Codex HTTP headers: a bearer variable, header variables by name, then literal headers. */
+function codexHeaders(headers: Record<string, McpValueRef>): Record<string, unknown> {
+    const literals: Record<string, string> = {};
+    const references: Record<string, string> = {};
+    const out: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(headers)) {
+        const variable = plainRef(value);
+        if ('literal' in value) literals[key] = value.literal;
+        else if (variable !== null) references[key] = variable;
+        else out.bearer_token_env_var = value.ref.slice('Bearer ${'.length, -1);
+    }
+    if (Object.keys(literals).length > 0) out.http_headers = literals;
+    if (Object.keys(references).length > 0) out.env_http_headers = references;
+    return out;
+}
+
+/** TOML entry for codex / grok (`[mcp_servers.<name>]` and subtables). */
 function tomlEntry(target: InstallTarget, definition: McpServerDefinition): RenderedMcpEntry {
-    const name = definition.name;
-    const header = `[mcp_servers.${name}]`;
-    const lines: string[] = [header];
     const clientEntry: Record<string, unknown> = {};
     if (definition.transport === 'stdio') {
-        lines.push(`command = ${tomlString(definition.command)}`);
         clientEntry.command = definition.command;
-        if (definition.args.length > 0) {
-            lines.push(`args = ${tomlArray(definition.args)}`);
-            clientEntry.args = definition.args;
-        }
-        if (definition.cwd !== undefined) {
-            lines.push(`cwd = ${tomlString(definition.cwd)}`);
-            clientEntry.cwd = definition.cwd;
-        }
-        const env = clientValueMap(definition.env, 'dollar');
-        if (Object.keys(env).length > 0) {
-            lines.push('', `[mcp_servers.${name}.env]`);
-            for (const [key, value] of Object.entries(env)) {
-                lines.push(`${key} = ${tomlString(value)}`);
-            }
-            clientEntry.env = env;
-        }
+        if (definition.args.length > 0) clientEntry.args = definition.args;
+        if (definition.cwd !== undefined) clientEntry.cwd = definition.cwd;
+        const entries = Object.entries(definition.env);
+        const forwarded = target === 'codex' ? entries.filter(([, value]) => 'ref' in value) : [];
+        const env = clientValueMap(Object.fromEntries(entries.filter((entry) => !forwarded.includes(entry))));
+        if (forwarded.length > 0) clientEntry.env_vars = forwarded.map(([key]) => key);
+        if (Object.keys(env).length > 0) clientEntry.env = env;
     } else {
-        lines.push(`url = ${tomlString(definition.url)}`);
         clientEntry.url = definition.url;
-        const headers = clientValueMap(definition.headers, 'dollar');
-        const bearer = /^Bearer\s+\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/.exec(headers.Authorization ?? '');
-        const rest = Object.entries(headers).filter(([key]) => key !== 'Authorization');
-        if (bearer?.[1] !== undefined && target !== 'grok') {
-            lines.push(`bearer_token_env_var = ${tomlString(bearer[1])}`);
-            clientEntry.bearer_token_env_var = bearer[1];
-        } else if (headers.Authorization !== undefined) {
-            rest.unshift(['Authorization', headers.Authorization]);
-        }
-        if (rest.length > 0) {
-            lines.push('', `[mcp_servers.${name}.http_headers]`);
-            const table: Record<string, string> = {};
-            for (const [key, value] of rest) {
-                lines.push(`${JSON.stringify(key)} = ${tomlString(value)}`);
-                table[key] = value;
-            }
-            clientEntry.http_headers = table;
-        }
+        if (target === 'codex') Object.assign(clientEntry, codexHeaders(definition.headers));
+        else if (Object.keys(definition.headers).length > 0) clientEntry.headers = clientValueMap(definition.headers);
     }
-    return { container: 'mcp_servers', format: 'toml', text: lines.join('\n'), clientEntry };
+    const text = tomlEntryBlock('mcp_servers', definition.name, clientEntry);
+    return { container: 'mcp_servers', format: 'toml', text, clientEntry };
 }
 
 /**
