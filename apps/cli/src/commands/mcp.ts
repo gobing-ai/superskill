@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import {
     describeMcpRejection,
     getEnvVar,
+    hasMcpConflict,
     type InstallTarget,
     installMcpSource,
     isHostedMcpPlatform,
@@ -397,9 +398,7 @@ export function runMcpMutateAction(
     const result = orExit('invalid_state', options, exitFn, () =>
         mode === 'install' ? installMcpSource(shared) : uninstallMcpSource(shared),
     );
-    const unresolved =
-        result.outcomes.some((outcome) => outcome.action === 'conflict') ||
-        (result.recovery ?? []).some((item) => item.outcome === 'conflict');
+    const unresolved = hasMcpConflict(result);
     const payload: McpOperationCliResult = {
         valid: parsed.ok,
         source: parsed.source,

@@ -84,7 +84,7 @@ superskill mcp list
 superskill mcp uninstall ./mcp.json --targets codex,opencode
 ```
 
-`superskill install <plugin>` also installs the plugin's MCP servers, under the same ownership, so `mcp uninstall <plugin root>` can remove them.
+`superskill install <plugin>` also installs the plugin's MCP servers, under the same ownership, so `mcp uninstall <plugin root>` can remove them. It also exits 2 on a conflict, after installing everything else.
 
 ## How it's implemented
 

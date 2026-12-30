@@ -66,6 +66,14 @@ export interface McpOperationResult {
     recovery?: McpRecoveryOutcome[];
 }
 
+/** True when a server or an interrupted earlier write was left alone because of a conflict. */
+export function hasMcpConflict(result: McpOperationResult): boolean {
+    return (
+        result.outcomes.some((outcome) => outcome.action === 'conflict') ||
+        (result.recovery ?? []).some((item) => item.outcome === 'conflict')
+    );
+}
+
 /** One planned target entry from `mcp plan --json`, used by `mcp install --plan`. */
 export interface McpPlannedEntry {
     server: string;

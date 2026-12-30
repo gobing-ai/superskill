@@ -43,6 +43,7 @@ import {
     getEnvVar,
     getGitHubToken,
     ghAuthTokenFromCli,
+    hasMcpConflict,
     INSTALL_TARGETS,
     type InstallManifestV1,
     type InstallProfile,
@@ -252,6 +253,7 @@ export function registerInstall(program: Command): void {
                 }
                 const marketplaceSource = options.marketplaceSource as MarketplaceSource | undefined;
                 const configuredPlugin = config.plugins.find((entry) => entry.name === plugin);
+                let mcpConflict = false;
                 await executeInstall(plugin, targets, {
                     marketplacePath: options.marketplace,
                     pluginPath:
@@ -270,7 +272,17 @@ export function registerInstall(program: Command): void {
                     magent: options.magent as string | undefined,
                     listMagents: options.listMagents === true,
                     marketplaceSource,
+                    onMcpConflict: () => {
+                        mcpConflict = true;
+                    },
                 });
+                if (mcpConflict) {
+                    echoError(
+                        'MCP conflict: the servers listed above as conflict were not written; everything else completed.',
+                    );
+                    // exitCode, not exit(): lets the piped report drain.
+                    process.exitCode = 2;
+                }
             } catch (err) {
                 echo(`Error: ${err instanceof Error ? err.message : String(err)}`);
                 process.exit(1);
@@ -307,6 +319,8 @@ export interface InstallOptions {
     botUnmet?: GrokBotUnmetPolicy;
     /** Source-identity and live-preimage guard passed from `superskill update` (task 0175). */
     updateGuard?: InstallUpdateGuard;
+    /** Called when an MCP server was left out because of a conflict; the rest of the install still commits. */
+    onMcpConflict?: () => void;
 }
 
 interface InstallDependencies {
@@ -1140,6 +1154,7 @@ export async function executeInstall(
                 dryRun: options.dryRun === true,
             });
             for (const message of dshResult.messages) echo(message);
+            if (hasMcpConflict(dshResult)) options.onMcpConflict?.();
         }
 
         // Step 3: Build target-specific staging inputs through the conversion pipeline.
@@ -1359,6 +1374,7 @@ export async function executeInstall(
                 for (const message of mcpResult.messages) {
                     if (options.verbose || /conflict|unsupported/.test(message)) echo(`  ${message}`);
                 }
+                if (hasMcpConflict(mcpResult)) options.onMcpConflict?.();
                 for (const outcome of mcpResult.outcomes) {
                     if (
                         outcome.path !== null &&

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
+import { spawnSync } from 'node:child_process';
 import {
     copyFileSync,
     existsSync,
@@ -16,6 +17,7 @@ import type { SkillWriterOptions, Target } from '@gobing-ai/superskill-core';
 import {
     computeContentHash,
     getEnvVar,
+    getEnvVars,
     installManifestPath,
     mcpOwnershipPath,
     parseFrontmatter,
@@ -248,7 +250,7 @@ describe('executeInstall', () => {
             writeFileSync(ownership, '{broken');
             await expect(run()).rejects.toThrow(ownership);
             expect(existsSync(config)).toBe(false);
-            expect(existsSync(join(fakeHome, '.agents', 'skills', 'demo-my-skill'))).toBe(false);
+            expect(existsSync(join(fakeHome, '.agents', 'skills', 'demo-a'))).toBe(false);
             rmSync(ownership);
             errors.mockClear();
             await run();
@@ -301,6 +303,44 @@ describe('executeInstall', () => {
         }
         expect(exits).toEqual([0, 0]);
         expect(readFileSync(config, 'utf-8')).toBe(before);
+    });
+
+    // Ways this can fail: exit stays 0; the conflict rolls the plugin back; the user's entry is overwritten;
+    // another target's server is skipped; a clean install or reinstall starts exiting non-zero.
+    it('`superskill install` exits 2 on an MCP conflict, keeps the user entry and still installs the rest', () => {
+        const { marketplacePath, pluginDir } = setupPluginDir();
+        writeFileSync(join(pluginDir, 'mcp.json'), JSON.stringify({ mcpServers: { demo: { command: 'node' } } }));
+        const home = join(tmpDir, 'home-mcp-conflict');
+        mkdirSync(join(home, '.codex'), { recursive: true });
+        const config = join(home, '.codex', 'config.toml');
+        const mine = '[mcp_servers.demo]\ncommand = "mine"\n';
+        writeFileSync(config, mine);
+        const run = (...extra: string[]) => {
+            const cli = join(import.meta.dir, '..', '..', 'src', 'index.ts');
+            const args = [cli, 'install', 'demo', '--marketplace', marketplacePath, '--targets', 'codex,pi', ...extra];
+            const proc = spawnSync(process.execPath, args, {
+                cwd: tmpDir,
+                env: { ...getEnvVars(), HOME_DIR: home },
+                encoding: 'utf-8',
+            });
+            return { exit: proc.status, stdout: proc.stdout, stderr: proc.stderr };
+        };
+
+        expect(run('--dry-run').exit).toBe(2);
+        const conflicted = run();
+        expect(conflicted.exit).toBe(2);
+        expect(conflicted.stdout).toContain('unowned-entry');
+        expect(conflicted.stdout).toContain("Installed 'demo'");
+        expect(conflicted.stderr).toContain('MCP conflict');
+        expect(readFileSync(config, 'utf-8')).toBe(mine);
+        expect(readFileSync(join(home, '.pi', 'agent', 'mcp.json'), 'utf-8')).toContain('"demo"');
+        expect(existsSync(join(home, '.agents', 'skills', 'demo-a'))).toBe(true);
+        expect(existsSync(installManifestPath(home, 'codex', 'demo'))).toBe(true);
+
+        rmSync(config);
+        expect(run().exit).toBe(0);
+        expect(run().exit).toBe(0);
+        expect(readFileSync(config, 'utf-8')).toContain('[mcp_servers.demo]');
     });
 
     it('filters out claude/hermes/omp from rulesync call', async () => {

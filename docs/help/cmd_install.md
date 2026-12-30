@@ -65,6 +65,16 @@ superskill install cc --marketplace https://github.com/gobing-ai/superskill --ve
 superskill install cc --targets codex,pi --prune
 ```
 
+### Exit codes
+
+| Code | Meaning |
+| ------ | --------- |
+| 0 | Success |
+| 1 | The install failed |
+| 2 | Invalid flag combination, or an MCP server conflicted with an entry superskill does not own. On a conflict the rest of the plugin is installed and your entry is left as it was; `--dry-run` reports it too |
+
+To clear a conflict, rename or remove the existing entry in the config file named in the output, then install again.
+
 ### Supported targets
 
 | Target | Engine | Output location (global) |
