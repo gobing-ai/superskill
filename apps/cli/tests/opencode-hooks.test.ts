@@ -190,6 +190,7 @@ describe('opencode native hook modules — planning, update and emit (R4)', () =
                 dependencies,
             );
         const stdout = spyOn(process.stdout, 'write').mockImplementation(() => true);
+        const stderr = spyOn(process.stderr, 'write').mockImplementation(() => true);
         try {
             createPlugin(root, 'demo', [
                 { event: 'stop', hookId: 'old' },
@@ -219,6 +220,7 @@ describe('opencode native hook modules — planning, update and emit (R4)', () =
             expect(bytes()).toEqual(before);
         } finally {
             stdout.mockRestore();
+            stderr.mockRestore();
         }
     });
 

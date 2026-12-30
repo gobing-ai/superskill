@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it, spyOn } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -155,6 +155,8 @@ describe.skipIf(!opencode)('opencode hook live (task 0191 AC1)', () => {
             writeFileSync(join(pluginRoot, 'hooks.json'), JSON.stringify({ hooks }, null, 2));
             const prev = getEnvVar('HOME_DIR');
             setEnvVar('HOME_DIR', home);
+            const stdout = spyOn(process.stdout, 'write').mockImplementation(() => true);
+            const stderr = spyOn(process.stderr, 'write').mockImplementation(() => true);
             try {
                 await executeInstall(pluginName, ['opencode'], {
                     pluginPath: pluginRoot,
@@ -164,6 +166,8 @@ describe.skipIf(!opencode)('opencode hook live (task 0191 AC1)', () => {
                     outputRoot: home,
                 });
             } finally {
+                stdout.mockRestore();
+                stderr.mockRestore();
                 if (prev === undefined) removeEnvVar('HOME_DIR');
                 else setEnvVar('HOME_DIR', prev);
             }
