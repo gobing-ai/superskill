@@ -351,12 +351,6 @@ describe('executeInstall', () => {
             });
         };
         const emptySkillWriterResult = {
-            rulesCount: 0,
-            rulesPaths: [] as string[],
-            ignoreCount: 0,
-            ignorePaths: [] as string[],
-            mcpCount: 0,
-            mcpPaths: [] as string[],
             commandsCount: 0,
             commandsPaths: [] as string[],
             subagentsCount: 0,
@@ -365,10 +359,6 @@ describe('executeInstall', () => {
             skillsPaths: [] as string[],
             hooksCount: 0,
             hooksPaths: [] as string[],
-            permissionsCount: 0,
-            permissionsPaths: [] as string[],
-            skills: [],
-            hasDiff: false,
         };
 
         const inspect = (plugin: string) => async (_targets: unknown, _features: unknown, inputRoot: string) => {
@@ -435,12 +425,6 @@ describe('executeInstall', () => {
             },
             {
                 runSkillWriter: async () => ({
-                    rulesCount: 0,
-                    rulesPaths: [],
-                    ignoreCount: 0,
-                    ignorePaths: [],
-                    mcpCount: 0,
-                    mcpPaths: [],
                     commandsCount: 1,
                     commandsPaths: ['commands/market-run.md'],
                     subagentsCount: 1,
@@ -449,10 +433,6 @@ describe('executeInstall', () => {
                     skillsPaths: ['skills/market-a/SKILL.md'],
                     hooksCount: 0,
                     hooksPaths: [],
-                    permissionsCount: 0,
-                    permissionsPaths: [],
-                    skills: [],
-                    hasDiff: false,
                 }),
             },
         );
@@ -485,12 +465,6 @@ describe('executeInstall', () => {
                 runSkillWriter: async (targets) => {
                     skillWriterTargets = [...targets];
                     return {
-                        rulesCount: 0,
-                        rulesPaths: [],
-                        ignoreCount: 0,
-                        ignorePaths: [],
-                        mcpCount: 0,
-                        mcpPaths: [],
                         commandsCount: 0,
                         commandsPaths: [],
                         subagentsCount: 0,
@@ -499,10 +473,6 @@ describe('executeInstall', () => {
                         skillsPaths: ['skills/m2-a/SKILL.md'],
                         hooksCount: 0,
                         hooksPaths: [],
-                        permissionsCount: 0,
-                        permissionsPaths: [],
-                        skills: [],
-                        hasDiff: false,
                     };
                 },
                 runOmpInstall: async (registration, marketplaceName, plugin, _global) => {
@@ -542,12 +512,6 @@ describe('executeInstall', () => {
                 runSkillWriter: async (targets) => {
                     skillWriterTargets = [...targets];
                     return {
-                        rulesCount: 0,
-                        rulesPaths: [],
-                        ignoreCount: 0,
-                        ignorePaths: [],
-                        mcpCount: 0,
-                        mcpPaths: [],
                         commandsCount: 0,
                         commandsPaths: [],
                         subagentsCount: 0,
@@ -556,10 +520,6 @@ describe('executeInstall', () => {
                         skillsPaths: ['skills/m2b-a/SKILL.md'],
                         hooksCount: 0,
                         hooksPaths: [],
-                        permissionsCount: 0,
-                        permissionsPaths: [],
-                        skills: [],
-                        hasDiff: false,
                     };
                 },
             },
@@ -775,12 +735,6 @@ describe('executeInstall', () => {
                 runSkillWriter: async (targets) => {
                     skillWriterTargets = [...targets];
                     return {
-                        rulesCount: 0,
-                        rulesPaths: [],
-                        ignoreCount: 0,
-                        ignorePaths: [],
-                        mcpCount: 0,
-                        mcpPaths: [],
                         commandsCount: 0,
                         commandsPaths: [],
                         subagentsCount: 0,
@@ -789,10 +743,6 @@ describe('executeInstall', () => {
                         skillsPaths: ['skills/m-grok-a/SKILL.md'],
                         hooksCount: 0,
                         hooksPaths: [],
-                        permissionsCount: 0,
-                        permissionsPaths: [],
-                        skills: [],
-                        hasDiff: false,
                     };
                 },
                 runGrokInstall: async (registration, marketplaceName, plugin, pluginRoot) => {
@@ -846,12 +796,6 @@ describe('executeInstall', () => {
             { global: false, dryRun: true, verbose: true },
             {
                 runSkillWriter: async () => ({
-                    rulesCount: 0,
-                    rulesPaths: [],
-                    ignoreCount: 0,
-                    ignorePaths: [],
-                    mcpCount: 0,
-                    mcpPaths: [],
                     commandsCount: 0,
                     commandsPaths: [],
                     subagentsCount: 0,
@@ -860,10 +804,6 @@ describe('executeInstall', () => {
                     skillsPaths: [],
                     hooksCount: 0,
                     hooksPaths: [],
-                    permissionsCount: 0,
-                    permissionsPaths: [],
-                    skills: [],
-                    hasDiff: false,
                 }),
                 runGrokInstall: async () => {},
             },
@@ -1830,12 +1770,6 @@ describe('executeInstall - codex native agent dispatch (task 0111)', () => {
     });
     function mockSkillWriterResult() {
         return async () => ({
-            rulesCount: 0,
-            rulesPaths: [],
-            ignoreCount: 0,
-            ignorePaths: [],
-            mcpCount: 0,
-            mcpPaths: [],
             commandsCount: 0,
             commandsPaths: [],
             subagentsCount: 1,
@@ -1844,10 +1778,6 @@ describe('executeInstall - codex native agent dispatch (task 0111)', () => {
             skillsPaths: ['skills/demo-a/SKILL.md'],
             hooksCount: 0,
             hooksPaths: [],
-            permissionsCount: 0,
-            permissionsPaths: [],
-            skills: [],
-            hasDiff: false,
         });
     }
 

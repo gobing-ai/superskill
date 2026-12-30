@@ -24,12 +24,6 @@ function mockSkillWriter(): (
     inputRoot: string,
     options: SkillWriterOptions,
 ) => Promise<{
-    rulesCount: number;
-    rulesPaths: string[];
-    ignoreCount: number;
-    ignorePaths: string[];
-    mcpCount: number;
-    mcpPaths: string[];
     commandsCount: number;
     commandsPaths: string[];
     subagentsCount: number;
@@ -38,18 +32,8 @@ function mockSkillWriter(): (
     skillsPaths: string[];
     hooksCount: number;
     hooksPaths: string[];
-    permissionsCount: number;
-    permissionsPaths: string[];
-    skills: [];
-    hasDiff: false;
 }> {
     return async () => ({
-        rulesCount: 0,
-        rulesPaths: [],
-        ignoreCount: 0,
-        ignorePaths: [],
-        mcpCount: 0,
-        mcpPaths: [],
         commandsCount: 0,
         commandsPaths: [],
         subagentsCount: 0,
@@ -58,10 +42,6 @@ function mockSkillWriter(): (
         skillsPaths: [],
         hooksCount: 0,
         hooksPaths: [],
-        permissionsCount: 0,
-        permissionsPaths: [],
-        skills: [],
-        hasDiff: false,
     });
 }
 

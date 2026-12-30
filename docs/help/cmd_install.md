@@ -2,7 +2,7 @@
 
 Confidence: HIGH — Pi version claims cite `@earendil-works/pi-coding-agent@…` package anchors verified by end-to-end RPC/print runs.
 
-Distribute a Claude Code plugin's skills, commands, subagents, **magents** (main-agent configs), hooks, and MCP config to any supported target coding agent. Hooks are routed through a separate rulesync pass so each target reaches its native hook generator.
+Distribute a Claude Code plugin's skills, commands, subagents, **magents** (main-agent configs), hooks, and MCP config to any supported target coding agent. Each target gets its hooks from superskill's own emitter for that host.
 
 ## How to use it
 

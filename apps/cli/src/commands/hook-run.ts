@@ -130,7 +130,7 @@ function compareVersions(a: string, b: string): number {
 }
 
 /** Plugin names declared by the root's manifests (`plugin.json`, `.claude-plugin/plugin.json`). */
-function manifestNames(root: string): string[] {
+export function manifestNames(root: string): string[] {
     const names: string[] = [];
     for (const manifest of [join(root, 'plugin.json'), join(root, '.claude-plugin', 'plugin.json')]) {
         try {
@@ -320,7 +320,8 @@ export interface RunHookScriptOptions {
  * - exit 0 + a host-neutral `{"decision",…}` on stdout → rendered for the host
  *   ({@link translateHookResult}); exit 0 + Claude-native JSON → verbatim on Claude Code (a bare
  *   PreToolUse allow is dropped — {@link isPreToolUseAllow}), PreToolUse decisions re-expressed elsewhere ({@link preToolUseByExitCode}); exit 0 + anything else → forwarded.
- * - exit 2 → the block signal: stdout, stderr and exit 2 forwarded.
+ * - exit 2 → the block signal: stdout, stderr and exit 2 forwarded; on Antigravity, which ignores
+ *   exit codes, a deny carrying the script's stderr.
  * - spawn failure, deadline hit (child killed), or any other exit status → fail open: exit 0, no
  *   stdout, one stderr line naming the hook and the cause, then the script's own stderr.
  */
@@ -399,6 +400,11 @@ export async function runHookScript(
         if (host === 'claude' && isPreToolUseAllow(output)) return withScriptErr({ output: '', exitCode: 0 });
         const adapted = host === 'claude' ? null : preToolUseByExitCode(output, host);
         if (adapted) return withScriptErr(adapted);
+    }
+    if (exitCode === 2 && host === 'antigravity') {
+        // agy treats a non-zero exit as a failed hook and lets the call proceed.
+        const reason = trimmedErr || undefined;
+        return translateHookResult({ decision: 'deny', reason }, host, event, options.profile);
     }
     return withScriptErr({ output, exitCode });
 }

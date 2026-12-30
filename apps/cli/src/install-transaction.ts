@@ -26,8 +26,20 @@ import {
     type TransactionRootKind,
     withSkillMutationGuard,
 } from '@gobing-ai/superskill-core';
-import { applyHookTargetPolicy, buildAntigravityHooksFile, buildCodexHooksFile, readCanonicalHooks } from './hooks';
-import { planOpenCodeHookFiles } from './opencode-hooks';
+import {
+    antigravityHooksPath,
+    applyHookTargetPolicy,
+    buildAntigravityHooksFile,
+    buildCodexHooksFile,
+    codexHooksPath,
+    readCanonicalHooks,
+} from './hooks';
+import {
+    listOpenCodeHookModules,
+    opencodePluginsDir,
+    planOpenCodeHookFiles,
+    retireLegacyOpenCodeHookFile,
+} from './opencode-hooks';
 import { emitPiNativeHooks, listPiHookModules, piExtensionsDir } from './pi-hooks';
 
 /** Flattened skills targets whose dest is a shared or per-target skills root. */
@@ -530,11 +542,8 @@ export function planInstallMutations(args: {
                 (target === 'codex' || target === 'antigravity-cli' || target === 'antigravity-ide')
             ) {
                 const hookRoot = resolve(options.outputRoot ?? (options.global ? homeRoot : scopeRoot));
-                const hookRel =
-                    target === 'codex'
-                        ? join('.codex', 'hooks.json')
-                        : join(options.global ? '.gemini/config' : '.agents', 'hooks.json');
-                const hooksPath = join(hookRoot, hookRel);
+                const hooksPath =
+                    target === 'codex' ? codexHooksPath(hookRoot) : antigravityHooksPath(hookRoot, options.global);
                 let existingText: string | null = null;
                 if (existsSync(hooksPath)) {
                     existingText = readFileSync(hooksPath, 'utf-8');
@@ -556,20 +565,24 @@ export function planInstallMutations(args: {
         }
 
         // 2b. OpenCode 2.x native hook modules (task 0191): one generated module per declared hook,
-        // planned in the live plugin dir so the install transaction covers them like the rulesync outputs.
-        if (target === 'opencode' && canonicalHooks && !hooksBlockedByCliVersion) {
-            const opencodeInputRoot = targetInputRoots.get(target) ?? outputDir;
+        // planned in the live plugin dir, with the modules and legacy file the emitter removes, so a
+        // rollback restores all of them.
+        if (target === 'opencode' && canonicalHooks) {
             const opencodeLiveRoot = resolve(options.outputRoot ?? (options.global ? homeRoot : scopeRoot));
-            const opencodeGlobal = options.outputRoot ? false : options.global;
             const plannedHooks = planOpenCodeHookFiles(
-                join(rulesyncSourceRoot(opencodeInputRoot, outputDir), '.rulesync'),
+                rulesyncSourceRoot(targetInputRoots.get(target), outputDir),
                 opencodeLiveRoot,
-                { global: opencodeGlobal },
+                { global: options.global },
                 plugin,
             );
             const rootKind = resolveRootKindForDir(opencodeLiveRoot, scopeRoot, homeRoot);
-            for (const file of plannedHooks.files) {
-                addPlanned(target, file.path, rootKind, 'write', 'file');
+            const written = new Set(plannedHooks.files.map((file) => file.path));
+            for (const path of written) addPlanned(target, path, rootKind, 'write', 'file');
+            const legacy = retireLegacyOpenCodeHookFile(opencodeLiveRoot, options.global, plugin, true);
+            const removed = listOpenCodeHookModules(opencodePluginsDir(opencodeLiveRoot, options.global), plugin);
+            if (legacy.state === 'removed') removed.push(legacy.path);
+            for (const path of removed) {
+                if (!written.has(path)) addPlanned(target, path, rootKind, 'remove', 'file');
             }
         }
 

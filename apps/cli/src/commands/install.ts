@@ -31,6 +31,7 @@ import {
     collectBotSkillEntries,
     computeContentHash,
     createPostInstallRegistry,
+    describeMcpRejection,
     emitGrokBotInstall,
     FilesystemTransaction,
     fetchRepoCommitSha,
@@ -744,7 +745,7 @@ export async function executeInstall(
     if (!hasAllFeatures && incompatibleNativeTargets.length > 0) {
         throw new Error(
             `Feature filtering is not supported by native plugin targets: ${incompatibleNativeTargets.join(', ')}. ` +
-                'Use all features or select rulesync/hermes/pi targets.',
+                'Use all features or select codex, pi, opencode, hermes or antigravity targets.',
         );
     }
 
@@ -1121,6 +1122,7 @@ export async function executeInstall(
                 );
             }
             const parsedDsh = parseMcpDefinitions(stagedMcp);
+            for (const item of parsedDsh.rejected) echoError(describeMcpRejection(item));
             if (parsedDsh.servers.length === 0) {
                 throw new Error(`Plugin '${plugin}' mcp.json declares no server — nothing to publish to dsh`);
             }
@@ -1300,8 +1302,6 @@ export async function executeInstall(
                             ...result.commandsPaths,
                             ...result.subagentsPaths,
                             ...result.hooksPaths,
-                            ...result.mcpPaths,
-                            ...result.rulesPaths,
                         ]);
                         const receiptTarget =
                             target === 'opencode' && !hasOpencodeInRun && unitTargets.includes('hermes')
@@ -1334,40 +1334,40 @@ export async function executeInstall(
             // entry writer, not by rulesync. `pi` now writes Pi's own file; `superskill install`
             // keeps claude/omp/grok on their native installers and dsh on its patch action.
             const mcpWriterTargets = unitTargets.filter((target) => MCP_ENTRY_WRITER_TARGETS.includes(target));
-            if (configuredFeatures.has('mcp') && mapResult.mcp && mcpWriterTargets.length > 0) {
-                const stagedMcpPath = join(outputDir, 'mcp.json');
-                if (existsSync(stagedMcpPath)) {
-                    try {
-                        const parsedMcp = parseMcpDefinitions(stagedMcpPath);
-                        const mcpScope = options.global ? 'global' : 'project';
-                        const mcpResult = installMcpSource({
-                            definitions: parsedMcp.servers,
-                            sourceKind: 'plugin',
-                            sourceLabel: plugin,
-                            targets: mcpWriterTargets,
-                            scope: mcpScope,
-                            scopeRoot: mcpScope === 'global' ? homeRoot : scopeRoot,
-                            home: homeRoot,
-                            projectRoot: scopeRoot,
-                            dryRun: options.dryRun === true,
-                        });
-                        for (const message of mcpResult.messages) {
-                            if (options.verbose || /conflict|unsupported/.test(message)) echo(`  ${message}`);
-                        }
-                        for (const outcome of mcpResult.outcomes) {
-                            if (
-                                outcome.path !== null &&
-                                mcpResult.writtenFiles.includes(outcome.path) &&
-                                typeof outcome.target === 'string' &&
-                                (TARGETS as readonly string[]).includes(outcome.target)
-                            ) {
-                                addReceiptFiles(outcome.target as Target, [outcome.path]);
-                                recordExtraLocal(outcome.target as Target, [outcome.path]);
-                            }
-                        }
-                    } catch (err) {
-                        const message = err instanceof Error ? err.message : String(err);
-                        echoError(`MCP configuration for '${plugin}' failed — ${message}`);
+            const stagedMcpPath = join(outputDir, 'mcp.json');
+            if (
+                configuredFeatures.has('mcp') &&
+                mapResult.mcp &&
+                mcpWriterTargets.length > 0 &&
+                existsSync(stagedMcpPath)
+            ) {
+                const parsedMcp = parseMcpDefinitions(stagedMcpPath);
+                for (const item of parsedMcp.rejected) echoError(describeMcpRejection(item));
+                const mcpScope = options.global ? 'global' : 'project';
+                // A failure here propagates like a hook failure: the install unit rolls back.
+                const mcpResult = installMcpSource({
+                    definitions: parsedMcp.servers,
+                    sourceKind: 'plugin',
+                    sourceLabel: plugin,
+                    targets: mcpWriterTargets,
+                    scope: mcpScope,
+                    scopeRoot: mcpScope === 'global' ? homeRoot : scopeRoot,
+                    home: homeRoot,
+                    projectRoot: scopeRoot,
+                    dryRun: options.dryRun === true,
+                });
+                for (const message of mcpResult.messages) {
+                    if (options.verbose || /conflict|unsupported/.test(message)) echo(`  ${message}`);
+                }
+                for (const outcome of mcpResult.outcomes) {
+                    if (
+                        outcome.path !== null &&
+                        mcpResult.writtenFiles.includes(outcome.path) &&
+                        typeof outcome.target === 'string' &&
+                        (TARGETS as readonly string[]).includes(outcome.target)
+                    ) {
+                        addReceiptFiles(outcome.target as Target, [outcome.path]);
+                        recordExtraLocal(outcome.target as Target, [outcome.path]);
                     }
                 }
             }
@@ -1501,7 +1501,7 @@ export async function executeInstall(
                 if (target === 'hermes') {
                     const srcTarget = 'opencode';
                     const dest = join(outputRoot, '.hermes', 'skills');
-                    if (options.verbose) echo(`Copying to Hermes (via opencode rulesync): ${dest}...`);
+                    if (options.verbose) echo(`Copying to Hermes (from the OpenCode output): ${dest}...`);
                     if (!options.dryRun) {
                         const copied = copyDirectory(
                             join(rulesyncSourceRoot(targetInputRoots.get(srcTarget), outputDir), 'skills'),

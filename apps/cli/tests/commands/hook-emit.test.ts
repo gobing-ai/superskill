@@ -119,19 +119,43 @@ describe('hookEmit — single-target hook emission (F029)', () => {
         );
     });
 
-    it('emits codex hooks via runSkillWriter for a rulesync-supported target', async () => {
+    /** Run `hook emit` in project scope and return what it printed. */
+    async function emit(name: string, target: string): Promise<string> {
+        const stdout = spyOn(process.stdout, 'write').mockImplementation(() => true);
+        try {
+            await hookEmit({ name, target, global: false, dryRun: false });
+            return stdout.mock.calls.map((c) => String(c[0])).join('');
+        } finally {
+            stdout.mockRestore();
+        }
+    }
+
+    it('writes codex hooks to the native project hook file', async () => {
         const workspace = createTempWorkspace();
         createPlugin(workspace, 'codexhooks');
+        await emit('codexhooks', 'codex');
+        const written = JSON.parse(readFileSync(join(workspace, '.codex', 'hooks.json'), 'utf-8'));
+        expect(Object.keys(written.hooks).sort()).toEqual(['PreToolUse', 'SessionStart', 'Stop']);
+        expect(existsSync(join(workspace, '.codex', 'config.toml'))).toBe(false);
+    });
 
-        const stdout = spyOn(process.stdout, 'write').mockImplementation(() => true);
-        // Codex is a rulesync-supported target — runSkillWriter writes to global (homedir) by default,
-        // so use project scope to keep the artifact inside the temp workspace.
-        await hookEmit({ name: 'codexhooks', target: 'codex', global: false, dryRun: false });
-        const output = stdout.mock.calls.map((c) => String(c[0])).join('');
-        stdout.mockRestore();
+    it('writes one OpenCode module per hook and leaves no shared module', async () => {
+        const workspace = createTempWorkspace();
+        createPlugin(workspace, 'ochooks');
+        await emit('ochooks', 'opencode');
+        const dir = join(workspace, '.opencode', 'plugins');
+        const modules = readdirSync(dir);
+        expect(modules.length).toBe(3);
+        expect(modules).not.toContain('rulesync-hooks.js');
+        for (const command of ['session start', 'pre tool', 'agent stop']) {
+            expect(modules.filter((m) => readFileSync(join(dir, m), 'utf-8').includes(command)).length).toBe(1);
+        }
+    });
 
-        // runSkillWriter ran and produced output. The output message either reports emitted hooks
-        // or "no mappable hooks" — both are valid signals that the rulesync path was taken.
-        expect(output).toMatch(/codex|hook/);
+    it('writes nothing for claude and says so', async () => {
+        const workspace = createTempWorkspace();
+        createPlugin(workspace, 'clhooks');
+        expect(await emit('clhooks', 'claude')).toContain('No hooks emitted to claude');
+        expect(existsSync(join(workspace, '.claude'))).toBe(false);
     });
 });

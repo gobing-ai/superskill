@@ -17,6 +17,7 @@ import {
     computeContentHash,
     getEnvVar,
     installManifestPath,
+    mcpOwnershipPath,
     parseFrontmatter,
     readInstallManifest,
     removeEnvVar,
@@ -25,6 +26,7 @@ import {
 } from '@gobing-ai/superskill-core';
 import { hookScriptTimeoutMs, resolveHookScript } from '../../src/commands/hook-run';
 import { executeInstall } from '../../src/commands/install';
+import { runMcpMutateAction } from '../../src/commands/mcp';
 import { cliVersion } from '../../src/version';
 
 const FIXTURE_DIR = join(import.meta.dir, '..', 'fixtures', 'plugin-min');
@@ -96,12 +98,6 @@ describe('executeInstall', () => {
             expect(existsSync(join(staged, 'commands', 'demo-run.md'))).toBe(true);
             expect(existsSync(join(staged, 'subagents'))).toBe(false);
             return {
-                rulesCount: 0,
-                rulesPaths: [],
-                ignoreCount: 0,
-                ignorePaths: [],
-                mcpCount: 0,
-                mcpPaths: [],
                 commandsCount: 1,
                 commandsPaths: [],
                 subagentsCount: 1,
@@ -110,10 +106,6 @@ describe('executeInstall', () => {
                 skillsPaths: [],
                 hooksCount: 0,
                 hooksPaths: [],
-                permissionsCount: 0,
-                permissionsPaths: [],
-                skills: [],
-                hasDiff: false,
             };
         };
 
@@ -145,12 +137,6 @@ describe('executeInstall', () => {
         const mockRunSkillWriter = async (_targets: Target[], features: string[]) => {
             allCapturedFeatures.push([...features]);
             return {
-                rulesCount: 0,
-                rulesPaths: [],
-                ignoreCount: 0,
-                ignorePaths: [],
-                mcpCount: 0,
-                mcpPaths: [],
                 commandsCount: 0,
                 commandsPaths: [],
                 subagentsCount: 0,
@@ -159,10 +145,6 @@ describe('executeInstall', () => {
                 skillsPaths: [],
                 hooksCount: 0,
                 hooksPaths: [],
-                permissionsCount: 0,
-                permissionsPaths: [],
-                skills: [],
-                hasDiff: false,
             };
         };
 
@@ -189,12 +171,6 @@ describe('executeInstall', () => {
         const mockRunSkillWriter = async (_targets: Target[], features: string[]) => {
             allCapturedFeatures.push([...features]);
             return {
-                rulesCount: 0,
-                rulesPaths: [],
-                ignoreCount: 0,
-                ignorePaths: [],
-                mcpCount: 0,
-                mcpPaths: [],
                 commandsCount: 0,
                 commandsPaths: [],
                 subagentsCount: 0,
@@ -203,10 +179,6 @@ describe('executeInstall', () => {
                 skillsPaths: [],
                 hooksCount: 0,
                 hooksPaths: [],
-                permissionsCount: 0,
-                permissionsPaths: [],
-                skills: [],
-                hasDiff: false,
             };
         };
 
@@ -254,6 +226,83 @@ describe('executeInstall', () => {
         expect(after).toContain('[mcp_servers.demo]');
     });
 
+    it('0186: install names a rejected MCP server and fails, rolled back, when MCP state is damaged', async () => {
+        const { marketplacePath, pluginDir } = setupPluginDir();
+        writeFileSync(
+            join(pluginDir, 'mcp.json'),
+            JSON.stringify({
+                mcpServers: { demo: { command: 'node' }, bad: { command: 'node', env: { TOKEN: 'x' } } },
+            }),
+        );
+        const fakeHome = join(tmpDir, 'home-mcp-failure');
+        mkdirSync(fakeHome, { recursive: true });
+        const errors = spyOn(process.stderr, 'write').mockImplementation(() => true);
+        const origHomeDir = getEnvVar('HOME_DIR');
+        setEnvVar('HOME_DIR', fakeHome);
+        const run = () =>
+            executeInstall('demo', ['codex'], { marketplacePath, global: true, dryRun: false, verbose: false });
+        const config = join(fakeHome, '.codex', 'config.toml');
+        try {
+            const ownership = mcpOwnershipPath(fakeHome);
+            mkdirSync(join(ownership, '..'), { recursive: true });
+            writeFileSync(ownership, '{broken');
+            await expect(run()).rejects.toThrow(ownership);
+            expect(existsSync(config)).toBe(false);
+            expect(existsSync(join(fakeHome, '.agents', 'skills', 'demo-my-skill'))).toBe(false);
+            rmSync(ownership);
+            errors.mockClear();
+            await run();
+        } finally {
+            if (origHomeDir === undefined) removeEnvVar('HOME_DIR');
+            else setEnvVar('HOME_DIR', origHomeDir);
+        }
+        const stderr = errors.mock.calls.map(([chunk]) => String(chunk)).join('');
+        expect(stderr).toContain("'bad'): embedded-secret");
+        expect(readFileSync(config, 'utf-8')).toContain('[mcp_servers.demo]');
+    });
+
+    it('0186: `mcp uninstall <plugin root>` removes the server `superskill install` added, and `mcp install` adds no second owner', async () => {
+        const { marketplacePath, pluginDir } = setupPluginDir();
+        mkdirSync(join(pluginDir, '.claude-plugin'), { recursive: true });
+        writeFileSync(join(pluginDir, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'demo' }));
+        writeFileSync(join(pluginDir, 'mcp.json'), JSON.stringify({ mcpServers: { demo: { command: 'node' } } }));
+        const home = join(tmpDir, 'home-mcp-owner');
+        mkdirSync(join(home, '.codex'), { recursive: true });
+        const config = join(home, '.codex', 'config.toml');
+        const before = '[mcp_servers.mine]\ncommand = "u"\n';
+        writeFileSync(config, before);
+        const origHomeDir = getEnvVar('HOME_DIR');
+        setEnvVar('HOME_DIR', home);
+        const exits: number[] = [];
+        const mutate = (mode: 'install' | 'uninstall') => {
+            try {
+                runMcpMutateAction(
+                    mode,
+                    pluginDir,
+                    { targets: 'codex', json: true },
+                    (code) => {
+                        exits.push(code);
+                        throw new Error('exit');
+                    },
+                    { home, projectRoot: tmpDir },
+                );
+            } catch (error) {
+                if ((error as Error).message !== 'exit') throw error;
+            }
+        };
+        try {
+            await executeInstall('demo', ['codex'], { marketplacePath, global: true, dryRun: false, verbose: false });
+            expect(readFileSync(config, 'utf-8')).toContain('[mcp_servers.demo]');
+            mutate('install');
+            mutate('uninstall');
+        } finally {
+            if (origHomeDir === undefined) removeEnvVar('HOME_DIR');
+            else setEnvVar('HOME_DIR', origHomeDir);
+        }
+        expect(exits).toEqual([0, 0]);
+        expect(readFileSync(config, 'utf-8')).toBe(before);
+    });
+
     it('filters out claude/hermes/omp from rulesync call', async () => {
         const { marketplacePath } = setupPluginDir();
 
@@ -261,12 +310,6 @@ describe('executeInstall', () => {
         const mockRunSkillWriter = async (targets: Target[]) => {
             capturedTargets.push(...targets);
             return {
-                rulesCount: 0,
-                rulesPaths: [],
-                ignoreCount: 0,
-                ignorePaths: [],
-                mcpCount: 0,
-                mcpPaths: [],
                 commandsCount: 0,
                 commandsPaths: [],
                 subagentsCount: 0,
@@ -275,10 +318,6 @@ describe('executeInstall', () => {
                 skillsPaths: [],
                 hooksCount: 0,
                 hooksPaths: [],
-                permissionsCount: 0,
-                permissionsPaths: [],
-                skills: [],
-                hasDiff: false,
             };
         };
 
@@ -306,12 +345,6 @@ describe('executeInstall', () => {
             capturedInputRoot = inputRoot;
             skillContent = readFileSync(join(inputRoot, '.rulesync', 'skills', 'demo-run', 'SKILL.md'), 'utf-8');
             return {
-                rulesCount: 0,
-                rulesPaths: [],
-                ignoreCount: 0,
-                ignorePaths: [],
-                mcpCount: 0,
-                mcpPaths: [],
                 commandsCount: 0,
                 commandsPaths: [],
                 subagentsCount: 0,
@@ -320,10 +353,6 @@ describe('executeInstall', () => {
                 skillsPaths: [],
                 hooksCount: 0,
                 hooksPaths: [],
-                permissionsCount: 0,
-                permissionsPaths: [],
-                skills: [],
-                hasDiff: false,
             };
         };
 
@@ -383,12 +412,6 @@ describe('executeInstall', () => {
         const { marketplacePath } = setupPluginDir();
 
         const mockRunSkillWriter = async () => ({
-            rulesCount: 0,
-            rulesPaths: [],
-            ignoreCount: 0,
-            ignorePaths: [],
-            mcpCount: 0,
-            mcpPaths: [],
             commandsCount: 0,
             commandsPaths: [],
             subagentsCount: 0,
@@ -397,10 +420,6 @@ describe('executeInstall', () => {
             skillsPaths: [],
             hooksCount: 0,
             hooksPaths: [],
-            permissionsCount: 0,
-            permissionsPaths: [],
-            skills: [],
-            hasDiff: false,
         });
 
         const writeCalls: string[] = [];
@@ -687,7 +706,7 @@ describe('executeInstall', () => {
 
     it('verbose install reports actual on-disk skill count, not the rulesync diff count', async () => {
         // Regression test: a re-install with no diff used to print "0 skill(s) at <path>"
-        // (because rulesync returns 0 in hasDiff=false cases), which is misleading. The
+        // (because an unchanged run writes nothing), which is misleading. The
         // fix walks the target's skills dir after runSkillWriter and reports the actual
         // count of directories containing SKILL.md. In dry-run, falls back to the
         // diff count (the dir doesn't exist yet).
@@ -1159,12 +1178,6 @@ describe('executeInstall', () => {
     /** Minimal SkillWriterResult stub for tests that don't exercise rulesync output. */
     function mockEmptySkillWriterResult() {
         return {
-            rulesCount: 0,
-            rulesPaths: [] as string[],
-            ignoreCount: 0,
-            ignorePaths: [] as string[],
-            mcpCount: 0,
-            mcpPaths: [] as string[],
             commandsCount: 0,
             commandsPaths: [] as string[],
             subagentsCount: 0,
@@ -1173,10 +1186,6 @@ describe('executeInstall', () => {
             skillsPaths: [] as string[],
             hooksCount: 0,
             hooksPaths: [] as string[],
-            permissionsCount: 0,
-            permissionsPaths: [] as string[],
-            skills: [],
-            hasDiff: false,
         };
     }
     // ── Shared script-root stamp (task 0149 R1/R4) ──

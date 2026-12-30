@@ -65,16 +65,6 @@ export interface SkillWriterResult {
     subagentsPaths: string[];
     hooksCount: number;
     hooksPaths: string[];
-    mcpCount: number;
-    mcpPaths: string[];
-    rulesCount: number;
-    rulesPaths: string[];
-    ignoreCount: number;
-    ignorePaths: string[];
-    permissionsCount: number;
-    permissionsPaths: string[];
-    skills: string[];
-    hasDiff: boolean;
 }
 
 /** Frontmatter keys each target keeps in `SKILL.md` (golden: skill-writer-golden.json). */
@@ -322,10 +312,14 @@ function resultFromPlan(plan: SkillWriterPlan): SkillWriterResult {
         file.target === 'opencode' && file.relPath.startsWith(commandBase);
     const skillsPaths = plan.files.filter((file) => !isCommandFile(file)).map((file) => file.path);
     const commandsPaths = plan.files.filter(isCommandFile).map((file) => file.path);
+    // One skill per directory directly under the target's skills base; nested directories are its content.
     const countSkills = new Set(
         plan.files
             .filter((file) => !isCommandFile(file))
-            .map((file) => `${file.target}:${file.relPath.split('/').slice(0, -1).join('/')}`),
+            .map((file) => {
+                const base = `${skillBaseRel(file.target, plan.effectiveGlobal)}/`;
+                return `${file.target}:${file.relPath.slice(base.length).split('/')[0]}`;
+            }),
     ).size;
     return {
         skillsCount: countSkills,
@@ -336,16 +330,6 @@ function resultFromPlan(plan: SkillWriterPlan): SkillWriterResult {
         subagentsPaths: [],
         hooksCount: 0,
         hooksPaths: [],
-        mcpCount: 0,
-        mcpPaths: [],
-        rulesCount: 0,
-        rulesPaths: [],
-        ignoreCount: 0,
-        ignorePaths: [],
-        permissionsCount: 0,
-        permissionsPaths: [],
-        skills: [],
-        hasDiff: false,
     };
 }
 

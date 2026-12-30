@@ -34,7 +34,7 @@ Design: [design-doc-phase1.md](design/design-doc-phase1.md)
 | ---- | --------- | ------ | -------- | ------- |
 | G11 | [Target taxonomy + config schema](features/G11_target-taxonomy-config-schema.md) | — | ✅ | `targets.ts`, `config.ts` |
 | G12 | [Plugin → .rulesync/ mapper](features/G12_plugin-rulesync-mapper.md) | — | ✅ | `mapper.ts` |
-| G13 | [Conversion pipeline + rulesync integration](features/G13_conversion-pipeline-rulesync-integration.md) | G11 | ✅ | `pipeline/*`, `rulesync.ts` |
+| G13 | [Conversion pipeline + rulesync integration](features/G13_conversion-pipeline-rulesync-integration.md) | G11 | ✅ | `pipeline/*`; `rulesync.ts` replaced by `skill-writer.ts` (0193) |
 | F3 | [superskill install command + target dispatch](features/F3_superskill-install-command-marketplace-registration.md) | G11, G12, G13, G14 | ✅ | `commands/install.ts` |
 | B | [Skill update notification — install manifest and update verb](features/B_skill-update-notification-install-manifest-and-update-verb.md) | F3 | ✅ | `operations/install-manifest.ts`, `operations/update.ts`, `commands/update.ts` |
 | D | [Grok Bot opt-in install target (ADR-036/037)](features/D_grok-bot-opt-in-install-target-task-0128-adr-036.md) | F3, B | ✅ | Feature verification PASS for the completed local scope. 0128 and [0130](tasks/0130_prepare-safe-grok-bot-slash-registration-handoffs-within-ins.md) are locally complete; 0129 is cancelled; host visibility remains unverified. [0132](tasks/0132_complete-grok-bot-post-install-skill-registration-with-safe-.md) (P1, D R20–R31) has its primary-fallback registration path implemented and gates green locally; automatic host registration is unavailable by capability disposition, and live host acceptance remains pending. |
@@ -329,7 +329,7 @@ G43 (adapt gap + phase closing gate) ── independent
 | Item | Status |
 | ------ | -------- |
 | Phase 4 generation seam (G33) | ✅ (G42 refinement depends on it) |
-| rulesync `HookDefinitionSchema` + per-tool matrix | ✅ (vendored; H9 authors against it) |
+| rulesync `HookDefinitionSchema` + per-tool matrix | ✅ (historical: vendored reference only since ADR-048) |
 | Phase 3 thin `cc:cc-hooks` skill | ✅ (H9 re-authors it) |
 
 ### Task creation plan
@@ -377,9 +377,9 @@ Design: [04_DESIGN.md § Skills-ecosystem module surface](04_DESIGN.md#skills-ec
 
 Tasks: 0097 (scaffold), 0098 (source-parser/sanitize/frontmatter), 0099 (agents/locks), 0100 (fetch/discovery), 0101 (installer/emit), 0102 (cli verbs), 0103 (round-trip interop verification & docs sync).
 
-G6 — [Portable MCP configuration](features/G6_portable-mcp-configuration-and-verified-connector-lifecycle.md) — ⏳ planned under ADR-047, tasks 0185–0189.
+G6 — [Portable MCP configuration](features/G6_portable-mcp-configuration-and-verified-connector-lifecycle.md) — 🔶 active under ADR-047, tasks 0185–0189 done and landed (batch `cd361c45`).
 
-G7 — [Own target output and retire rulesync](features/G7_own-target-output-and-retire-rulesync.md) — 🔶 active under ADR-048, tasks 0190–0193 (0190–0192 done: rulesync pin, native OpenCode hooks, Codex/Antigravity ownership merge; 0193 implements the native skill/command writer and removes the rulesync dependency).
+G7 — [Own target output and retire rulesync](features/G7_own-target-output-and-retire-rulesync.md) — 🔶 active under ADR-048, tasks 0190–0193 done and landed (batch `cd361c45`: rulesync pin, native OpenCode hooks, Codex/Antigravity ownership merge, native skill/command writer; rulesync dependency removed).
 
 ---
 

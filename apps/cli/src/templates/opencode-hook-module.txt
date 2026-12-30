@@ -19,7 +19,6 @@ const MATCHER = %%MATCHER_LITERAL%%;
 const COMMAND = %%COMMAND_LITERAL%%;
 const TIMEOUT_MS = %%TIMEOUT_MS%%;
 const LABEL = %%LABEL_LITERAL%%;
-const CWD = %%CWD_LITERAL%%;
 
 // OpenCode tool → canonical (Claude) name and input field renames (observed on 2.0.32).
 const TOOL_MAP = {
@@ -64,9 +63,11 @@ function runHook(payload, cwd) {
     try {
       child = spawn(COMMAND, {
         shell: true,
-        cwd: cwd || CWD || process.cwd(),
+        cwd,
         env: { ...process.env, SUPERSKILL_HOOK_HOST: 'generic', SUPERSKILL_HOOK_EVENT: CANONICAL_EVENT },
         stdio: ['pipe', 'pipe', 'pipe'],
+        // `opencode run` SIGTERMs its children as soon as the turn ends, which would kill a Stop hook.
+        detached: MODE === 'event',
       });
     } catch {
       resolve(allow);
@@ -139,10 +140,10 @@ function matchesTool(toolName) {
   }
 }
 
-function basePayload(sessionID) {
+function basePayload(sessionID, cwd) {
   return {
     hook_event_name: CANONICAL_EVENT,
-    cwd: CWD || (typeof process !== 'undefined' ? process.cwd() : ''),
+    cwd,
     ...(sessionID ? { session_id: String(sessionID) } : {}),
   };
 }
@@ -150,13 +151,14 @@ function basePayload(sessionID) {
 export default {
   id: MODULE_ID,
   setup(ctx) {
-    const cwd = () => (ctx && ctx.location && ctx.location.directory) || CWD;
+    // The server's process cwd is not the project: one server can host several projects.
+    const cwd = (ctx.location && ctx.location.directory) || process.cwd();
     if (MODE === 'tool.before' || MODE === 'tool.after') {
       ctx.tool.hook(TOOL_HOOK, async (call) => {
         const mapped = canonicalTool(call && call.tool);
         if (!matchesTool(mapped.name)) return undefined;
         const payload = {
-          ...basePayload(call && call.sessionID),
+          ...basePayload(call && call.sessionID, cwd),
           tool_name: mapped.name,
           tool_input: canonicalInput(call && call.input, mapped.fields),
           ...(MODE === 'tool.after'
@@ -169,7 +171,7 @@ export default {
               }
             : {}),
         };
-        const verdict = verdictOf(await runHook(payload, cwd()));
+        const verdict = verdictOf(await runHook(payload, cwd));
         if (!verdict) return undefined;
         // Only execute.before can block: throw with the hook's reason (OpenCode fails the tool call).
         if (MODE !== 'tool.before') return undefined;
@@ -178,23 +180,36 @@ export default {
       });
       return;
     }
-    if (MODE === 'event' && OPENCODE_EVENT && ctx.event && typeof ctx.event.subscribe === 'function') {
-      // Events are observe-only and the stream runs in the background: setup returns immediately.
-      ctx.event.subscribe(OPENCODE_EVENT, async (data) => {
-        try {
-          const payload = basePayload(data && (data.sessionID || data.sessionId || (data.session && data.session.id)));
-          if (CANONICAL_EVENT === 'UserPromptSubmit') {
-            const item = data && data.item;
-            const promptText = item && item.payload && typeof item.payload.text === 'string' ? item.payload.text : '';
-            payload.prompt = promptText;
-          }
-          if (CANONICAL_EVENT === 'Stop') payload.stop_hook_active = false;
-          const verdict = verdictOf(await runHook(payload, cwd()));
-          if (verdict && verdict.reason) ctx.logger?.warn?.(`[${LABEL}] ${verdict.reason}`);
-        } catch {
-          // observe-only: never disturb the event stream
-        }
-      });
-    }
+    // Events are observe-only: hooks run, their verdicts cannot stop or continue the agent. The
+    // stream carries every project on the server, and subagent sessions emit the same events.
+    const started = new Set();
+    const handle = async (event) => {
+      const data = event.data || {};
+      if (CANONICAL_EVENT === 'SessionStart') {
+        if (started.has(data.sessionID)) return;
+        started.add(data.sessionID);
+      }
+      const session = data.sessionID ? await ctx.session.get({ sessionID: data.sessionID }) : undefined;
+      if (session && session.parentID) return;
+      const location = event.location || (session && session.location);
+      if (location && location.directory !== cwd) return;
+      const payload = basePayload(data.sessionID, cwd);
+      if (CANONICAL_EVENT === 'UserPromptSubmit') {
+        const prompt = data.item && data.item.payload && data.item.payload.text;
+        payload.prompt = typeof prompt === 'string' ? prompt : '';
+      }
+      if (CANONICAL_EVENT === 'Stop') payload.stop_hook_active = false;
+      await runHook(payload, cwd);
+    };
+    // Plugins load lazily, so the first session's `session.created` can precede this subscription:
+    // its first prompt then marks the start (as it does for a resumed session).
+    const matches = (type) =>
+      type === OPENCODE_EVENT || (CANONICAL_EVENT === 'SessionStart' && type === 'session.inbox.enqueued');
+    // Runs in the background so setup returns at once; a slow hook never delays the next event.
+    (async () => {
+      for await (const event of ctx.event.subscribe()) {
+        if (matches(event.type)) handle(event).catch(() => {});
+      }
+    })().catch(() => {});
   },
 };

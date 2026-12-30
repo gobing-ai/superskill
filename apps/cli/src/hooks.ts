@@ -249,8 +249,8 @@ interface OwnedHookReconciler<T> {
 
 /**
  * Shared ownership-aware hook reconciliation seam (C1).
- * It first removes the installing plugin's prior state from every event, then merges
- * the desired state while preserving foreign/user entries and event order.
+ * It replaces the installing plugin's prior state in every event with the desired state, at the
+ * position it had, so foreign/user entries keep their order and a reinstall changes nothing.
  */
 export function reconcileOwnedHookEvents<T>(
     existing: Record<string, T[]>,
@@ -258,27 +258,27 @@ export function reconcileOwnedHookEvents<T>(
     reconciler: OwnedHookReconciler<T>,
 ): Record<string, T[]> {
     const reconciled: Record<string, T[]> = {};
-    for (const [event, entries] of Object.entries(existing)) {
-        if (!Array.isArray(entries)) continue;
-        const kept = entries.flatMap((entry) => {
-            const pruned = reconciler.pruneOwned(entry);
-            return pruned === undefined ? [] : [pruned];
-        });
-        if (kept.length > 0) reconciled[event] = kept;
-    }
-
-    for (const [event, entries] of Object.entries(desired)) {
-        if (!Array.isArray(entries)) continue;
+    for (const event of new Set([...Object.keys(existing), ...Object.keys(desired)])) {
+        const kept: T[] = [];
         const seen = new Set<string>();
-        const merged: T[] = [];
-        for (const entry of [...(reconciled[event] ?? []), ...entries]) {
+        const add = (list: T[], entry: T): void => {
             const signature = reconciler.signature(entry);
-            if (seen.has(signature)) continue;
+            if (desired[event] && seen.has(signature)) return;
             seen.add(signature);
-            merged.push(entry);
+            list.push(entry);
+        };
+        let position: number | undefined;
+        const current = existing[event];
+        for (const entry of Array.isArray(current) ? current : []) {
+            const pruned = reconciler.pruneOwned(entry);
+            if (pruned !== undefined) add(kept, pruned);
+            if (pruned !== entry) position ??= kept.length;
         }
-        if (merged.length > 0) reconciled[event] = merged;
-        else delete reconciled[event];
+        const added: T[] = [];
+        const wanted = desired[event];
+        for (const entry of Array.isArray(wanted) ? wanted : []) add(added, entry);
+        kept.splice(position ?? kept.length, 0, ...added);
+        if (kept.length > 0) reconciled[event] = kept;
     }
     return reconciled;
 }
@@ -391,6 +391,7 @@ export function emitPiStyleHooks(
  * pair so re-installing the same plugin is idempotent.
  */
 function mergeCanonicalHooks(hooksPath: string, newConfig: CanonicalHooksConfig, plugin: string): CanonicalHooksConfig {
+    let existing: JsonRecord = {};
     let existingHooks: Record<string, CanonicalHookDefinition[]> = {};
     if (existsSync(hooksPath)) {
         let parsed: unknown;
@@ -400,6 +401,7 @@ function mergeCanonicalHooks(hooksPath: string, newConfig: CanonicalHooksConfig,
             throw new HookFileError('hermes', hooksPath, 'is not valid JSON');
         }
         if (!isRecord(parsed)) throw new HookFileError('hermes', hooksPath, 'does not hold a JSON object');
+        existing = parsed;
         if (parsed.hooks !== undefined) {
             if (!isRecord(parsed.hooks)) {
                 throw new HookFileError('hermes', hooksPath, 'has an unexpected shape (hooks is not an object)');
@@ -428,12 +430,14 @@ function mergeCanonicalHooks(hooksPath: string, newConfig: CanonicalHooksConfig,
     const pruneOwned = (def: CanonicalHookDefinition): CanonicalHookDefinition | undefined => {
         if (Array.isArray(def.hooks) && def.hooks.length > 0) {
             const hooks = def.hooks.filter((entry) => !isOwned(entry.command));
+            if (hooks.length === def.hooks.length) return def;
             return hooks.length > 0 ? { ...def, hooks } : undefined;
         }
         return isOwned(def.command) ? undefined : def;
     };
 
     return {
+        ...existing,
         hooks: reconcileOwnedHookEvents(existingHooks, newConfig.hooks ?? {}, {
             pruneOwned,
             signature: signatureOf,
@@ -772,15 +776,22 @@ export function buildCodexHooksFile(
     const merged = reconcileOwnedHookEvents<JsonRecord>(existingHooks, desired, {
         pruneOwned: (group) => {
             const hooks = (group.hooks as JsonRecord[]).filter((handler) => !isOwned(handler.command));
-            if (hooks.length === 0) return undefined;
-            return hooks.length === (group.hooks as JsonRecord[]).length ? group : { ...group, hooks };
+            if (hooks.length === (group.hooks as JsonRecord[]).length) return group;
+            return hooks.length === 0 ? undefined : { ...group, hooks };
         },
         signature: (group) => JSON.stringify(group),
     });
 
-    const next = { ...existing, hooks: merged };
-    const text = existingText !== null || calls.length > 0 ? `${JSON.stringify(next, null, 2)}\n` : null;
+    const next = existing.hooks === undefined && calls.length === 0 ? existing : { ...existing, hooks: merged };
+    const text = calls.length > 0 || existingText !== null ? hookFileText(existingText, existing, next) : null;
     return { text, count: calls.length, skipped, changed: text !== existingText };
+}
+
+/** The file text for `next`; the user's own bytes when nothing in it changed. */
+function hookFileText(existingText: string | null, existing: JsonRecord, next: JsonRecord): string {
+    return existingText !== null && Bun.deepEquals(existing, next)
+        ? existingText
+        : `${JSON.stringify(next, null, 2)}\n`;
 }
 
 function pruneAntigravityLegacyGroup(group: JsonRecord, isOwned: (command: unknown) => boolean): JsonRecord | null {
@@ -855,7 +866,11 @@ export function buildAntigravityHooksFile(
     }
 
     const existing = existingText === null ? {} : parseHookFileObject(target, path, existingText);
-    for (const [groupName, group] of Object.entries(existing)) {
+    const pluginGroup = `superskill-${plugin}`;
+    // Every other top-level key is the user's or another plugin's and is copied through unread.
+    for (const groupName of [pluginGroup, 'rulesync']) {
+        const group = existing[groupName];
+        if (group === undefined) continue;
         if (!isRecord(group)) {
             throw new HookFileError(target, path, `has an unexpected shape (group '${groupName}' is not an object)`);
         }
@@ -872,17 +887,20 @@ export function buildAntigravityHooksFile(
     }
 
     const isOwned = (command: unknown): boolean => hookRunKey(command).startsWith(`${plugin}/`);
-    const pluginGroup = `superskill-${plugin}`;
-    const next: Record<string, JsonRecord> = { ...(existing as Record<string, JsonRecord>) };
-    delete next[pluginGroup];
+    const next: JsonRecord = { ...existing };
     if (next.rulesync !== undefined) {
-        const legacy = pruneAntigravityLegacyGroup(next.rulesync, isOwned);
+        const legacy = pruneAntigravityLegacyGroup(next.rulesync as JsonRecord, isOwned);
         if (legacy === null) delete next.rulesync;
         else next.rulesync = legacy;
     }
-    if (Object.keys(desiredEvents).length > 0) next[pluginGroup] = desiredEvents;
+    if (Object.keys(desiredEvents).length > 0) {
+        // Assigning in place keeps the group's position; `enabled` is the user's switch.
+        const enabled = (next[pluginGroup] as JsonRecord | undefined)?.enabled;
+        next[pluginGroup] = { ...(enabled === undefined ? {} : { enabled }), ...desiredEvents };
+    } else delete next[pluginGroup];
 
-    const text = existingText !== null || Object.keys(next).length > 0 ? `${JSON.stringify(next, null, 2)}\n` : null;
+    const text =
+        existingText !== null || Object.keys(next).length > 0 ? hookFileText(existingText, existing, next) : null;
     return { text, count, skipped, changed: text !== existingText };
 }
 

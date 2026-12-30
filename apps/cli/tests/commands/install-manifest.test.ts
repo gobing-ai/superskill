@@ -63,12 +63,6 @@ function writeMarketplace(root: string, pluginName: string, version = '9.9.9'): 
 
 function emptySkillWriterResult(): SkillWriterResult {
     return {
-        rulesCount: 0,
-        rulesPaths: [] as string[],
-        ignoreCount: 0,
-        ignorePaths: [] as string[],
-        mcpCount: 0,
-        mcpPaths: [] as string[],
         commandsCount: 0,
         commandsPaths: [] as string[],
         subagentsCount: 0,
@@ -77,10 +71,6 @@ function emptySkillWriterResult(): SkillWriterResult {
         skillsPaths: [] as string[],
         hooksCount: 0,
         hooksPaths: [] as string[],
-        permissionsCount: 0,
-        permissionsPaths: [] as string[],
-        skills: [],
-        hasDiff: false,
     };
 }
 

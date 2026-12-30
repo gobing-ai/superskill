@@ -848,6 +848,21 @@ describe('hook run — Antigravity host (task 0192 AC3)', () => {
         }
     }, 120_000);
 
+    it('turns a script block by exit 2 into the decision agy honors', async () => {
+        const run = (payload: object) =>
+            capture('acme', 'h', envFor('exit2'), JSON.stringify(payload), undefined, { home: dir, cwd: dir });
+        const tool = await run(payloadFor(tools[0] as (typeof tools)[number]));
+        expect({ code: tool.code, out: tool.out }).toEqual({
+            code: 0,
+            out: '{"decision":"deny","reason":"blocked by exit code"}\n',
+        });
+        const stop = await run({ hookEventName: 'Stop', conversationId: 'c', continuationActive: false, cwd: '/work' });
+        expect({ code: stop.code, out: stop.out }).toEqual({
+            code: 0,
+            out: '{"decision":"continue","reason":"blocked by exit code"}\n',
+        });
+    }, 120_000);
+
     it('stays ask on an ask result and answers a blocking Stop with continue', async () => {
         const ask = await capture(
             'acme',

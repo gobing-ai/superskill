@@ -174,6 +174,54 @@ describe('opencode native hook modules — legacy file retirement (R3)', () => {
 });
 
 describe('opencode native hook modules — planning, update and emit (R4)', () => {
+    it('0191 AC4: a failed install restores the previous modules, a dropped one and the legacy file', async () => {
+        const { root, scope } = sandbox();
+        const install = (dependencies = {}) =>
+            executeInstall(
+                'demo',
+                ['opencode'],
+                {
+                    global: false,
+                    outputRoot: scope,
+                    dryRun: false,
+                    verbose: false,
+                    pluginPath: join(root, 'plugins', 'demo'),
+                },
+                dependencies,
+            );
+        const stdout = spyOn(process.stdout, 'write').mockImplementation(() => true);
+        try {
+            createPlugin(root, 'demo', [
+                { event: 'stop', hookId: 'old' },
+                { event: 'sessionStart', hookId: 'kept' },
+            ]);
+            await install();
+            const dir = opencodePluginsDir(scope, false);
+            writeFileSync(join(dir, 'rulesync-hooks.js'), 'export const RulesyncHooksPlugin = async () => ({});\n');
+            const kept = readdirSync(dir).find((name) => name.includes('kept')) as string;
+            writeFileSync(join(dir, kept), `${readFileSync(join(dir, kept), 'utf-8')}// prior bytes\n`);
+            const bytes = () =>
+                readdirSync(dir)
+                    .sort()
+                    .map((name) => [name, readFileSync(join(dir, name), 'utf-8')]);
+            const before = bytes();
+            createPlugin(root, 'demo', [
+                { event: 'sessionStart', hookId: 'kept' },
+                { event: 'stop', hookId: 'new' },
+            ]);
+            await expect(
+                install({
+                    writeInstallManifest: () => {
+                        throw new Error('injected receipt failure');
+                    },
+                }),
+            ).rejects.toThrow('injected receipt failure');
+            expect(bytes()).toEqual(before);
+        } finally {
+            stdout.mockRestore();
+        }
+    });
+
     it('0191 AC4: dry-run writes nothing and its paths equal the installed ones; update reports no drift', async () => {
         const { root, scope } = sandbox();
         const outSpy = spyOn(process.stdout, 'write').mockImplementation(() => true);
@@ -206,8 +254,11 @@ describe('opencode native hook modules — planning, update and emit (R4)', () =
                 outputRoot: scope,
             });
             const installed = readdirSync(opencodePluginsDir(scope, false)).sort();
-            // sessionStart has no verified OpenCode 2.0.32 event surface: skipped, never emitted.
-            expect(installed).toEqual(['superskill-gamma-after-tool.js', 'superskill-gamma-guard-one.js']);
+            expect(installed).toEqual([
+                'superskill-gamma-after-tool.js',
+                'superskill-gamma-guard-one.js',
+                'superskill-gamma-welcome.js',
+            ]);
 
             const manifest = readInstallManifest(installManifestPath(scope, 'opencode', 'gamma'));
             const evalRes = await evaluateTargetUpdate({
@@ -282,7 +333,6 @@ describe('opencode native hook modules — planning, update and emit (R4)', () =
                 hooks: {
                     preCompact: [{ hooks: [{ type: 'command', command: 'superskill hook run epsilon compact' }] }],
                     notification: [{ hooks: [{ type: 'command', command: 'superskill hook run epsilon notify' }] }],
-                    sessionEnd: [{ hooks: [{ type: 'command', command: 'superskill hook run epsilon bye' }] }],
                 },
             }),
         );
@@ -290,10 +340,98 @@ describe('opencode native hook modules — planning, update and emit (R4)', () =
         mkdirSync(target, { recursive: true });
         const result = emitOpenCodeNativeHooks(rulesyncDir, target, { dryRun: false, global: false }, 'epsilon');
         expect(result.count).toBe(0);
-        expect(result.skipped.sort()).toEqual(['Notification', 'PreCompact', 'SessionEnd']);
-        // SessionStart/UserPromptSubmit/Stop are skipped too (no verified event surface).
+        expect(result.skipped.sort()).toEqual(['Notification', 'PreCompact']);
         expect(result.message).toContain('skipped');
         expect(listOpenCodeHookModules(opencodePluginsDir(target, false), 'epsilon')).toEqual([]);
+    });
+
+    it('runs a lifecycle hook only for main sessions of its own project (the event stream is server-wide)', async () => {
+        const { root, scope } = sandbox();
+        const log = join(root, 'stop.jsonl');
+        // `hook-run-plugin-*` keeps the generated module out of the coverage aggregate (bunfig.toml).
+        mkdirSync(join(root, 'hook-run-plugin-eta'));
+        const file = join(root, 'hook-run-plugin-eta', 'stop.mjs');
+        writeFileSync(
+            file,
+            buildOpenCodeHookModule('eta', {
+                binding: { mode: 'event', toolHook: null, opencodeEvent: 'session.execution.succeeded' },
+                canonicalEvent: 'Stop',
+                matcher: '*',
+                command: `cat >> '${log}'; echo >> '${log}'`,
+                name: 'stop',
+            }),
+        );
+        const sessions: Record<string, unknown> = {
+            mine: { location: { directory: scope } },
+            foreign: { location: { directory: join(root, 'elsewhere') } },
+            child: { location: { directory: scope }, parentID: 'mine' },
+        };
+        const { default: module } = await import(file);
+        module.setup({
+            location: { directory: scope },
+            session: { get: async ({ sessionID }: { sessionID: string }) => sessions[sessionID] },
+            event: {
+                async *subscribe() {
+                    yield { type: 'session.created', data: { sessionID: 'mine' } };
+                    for (const sessionID of ['foreign', 'child', 'mine']) {
+                        yield { type: 'session.execution.succeeded', data: { sessionID } };
+                    }
+                },
+            },
+        });
+        const lines = () => (existsSync(log) ? readFileSync(log, 'utf-8').split('\n').filter(Boolean) : []);
+        for (let i = 0; i < 100 && lines().length === 0; i++) await Bun.sleep(20);
+        await Bun.sleep(200); // let a wrongly started hook land too
+        expect(lines().map((line) => JSON.parse(line))).toEqual([
+            { hook_event_name: 'Stop', cwd: scope, session_id: 'mine', stop_hook_active: false },
+        ]);
+    });
+
+    it('starts a session once, whether or not its session.created event was seen', async () => {
+        const { root, scope } = sandbox();
+        const payloads = join(root, 'payloads'); // one file per run: the hooks run concurrently
+        mkdirSync(payloads);
+        mkdirSync(join(root, 'hook-run-plugin-iota'));
+        const file = join(root, 'hook-run-plugin-iota', 'start.mjs');
+        writeFileSync(
+            file,
+            buildOpenCodeHookModule('iota', {
+                binding: { mode: 'event', toolHook: null, opencodeEvent: 'session.created' },
+                canonicalEvent: 'SessionStart',
+                matcher: '*',
+                command: `cat > '${payloads}/'$$`,
+                name: 'start',
+            }),
+        );
+        const { default: module } = await import(file);
+        module.setup({
+            location: { directory: scope },
+            session: { get: async () => ({ location: { directory: scope } }) },
+            event: {
+                async *subscribe() {
+                    yield { type: 'session.inbox.enqueued', data: { sessionID: 'missed-created' } };
+                    yield { type: 'session.created', data: { sessionID: 'seen-created' } };
+                    yield { type: 'session.inbox.enqueued', data: { sessionID: 'seen-created' } };
+                    yield { type: 'session.inbox.enqueued', data: { sessionID: 'missed-created' } };
+                },
+            },
+        });
+        for (let i = 0; i < 100 && readdirSync(payloads).length < 2; i++) await Bun.sleep(20);
+        await Bun.sleep(200); // let a wrongly repeated hook land too
+        expect(
+            readdirSync(payloads)
+                .map((name) => JSON.parse(readFileSync(join(payloads, name), 'utf-8')).session_id)
+                .sort(),
+        ).toEqual(['missed-created', 'seen-created']);
+    });
+
+    it('gives every module its own plugin id when one hook is declared on several events', () => {
+        const { root, scope } = sandbox();
+        const hook = [{ hooks: [{ type: 'command', command: 'superskill hook run theta guard' }] }];
+        writeFileSync(join(root, 'hooks.json'), JSON.stringify({ hooks: { preToolUse: hook, stop: hook } }));
+        const { files } = emitOpenCodeNativeHooks(root, scope, { dryRun: false, global: false }, 'theta');
+        const ids = files.map((file) => readFileSync(file, 'utf-8').match(/^const MODULE_ID = (.+);$/m)?.[1]);
+        expect(ids).toEqual(['"superskill-theta-guard"', '"superskill-theta-guard-2"']);
     });
 
     it('maps OpenCode tool names and file-tool input fields to the canonical payload', () => {

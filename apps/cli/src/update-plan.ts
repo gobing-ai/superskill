@@ -40,7 +40,15 @@ import {
     type TransactionRootKind,
 } from '@gobing-ai/superskill-core';
 import { compareSemver, isPluginOwnedPath, prepareTargetRulesyncInput } from './commands/install';
-import { emitAntigravityHooks, emitCodexHooks, emitHermesHooks, readCanonicalHooks, targetEmitsHooks } from './hooks';
+import {
+    antigravityHooksPath,
+    codexHooksPath,
+    emitAntigravityHooks,
+    emitCodexHooks,
+    emitHermesHooks,
+    readCanonicalHooks,
+    targetEmitsHooks,
+} from './hooks';
 import {
     canonicalRoot,
     findStaleInstructionFiles,
@@ -737,14 +745,12 @@ export async function planTargetEmittedFiles(args: {
             const canonicalDir = join(targetInputRoot, '.rulesync');
             const liveHookRoot = outputRoot ? canonicalRoot(outputRoot) : global ? realHome : realScope;
             const rootKind = resolveRootKindForDir(liveHookRoot, realScope, realHome);
-            const hookRel =
-                target === 'codex'
-                    ? join('.codex', 'hooks.json')
-                    : join(effectiveGlobal ? '.gemini/config' : '.agents', 'hooks.json');
-            const livePath = join(liveHookRoot, hookRel);
+            const hookPath = (root: string): string =>
+                target === 'codex' ? codexHooksPath(root) : antigravityHooksPath(root, global);
+            const livePath = hookPath(liveHookRoot);
             const scratchRoot = join(stageParent, 'scratch', `hooks-${target}`);
             mkdirSync(scratchRoot, { recursive: true });
-            const scratchPath = join(scratchRoot, hookRel);
+            const scratchPath = hookPath(scratchRoot);
             if (existsSync(livePath)) {
                 try {
                     if (lstatSync(livePath).isFile()) {
@@ -756,15 +762,9 @@ export async function planTargetEmittedFiles(args: {
                 }
             }
             if (target === 'codex') {
-                emitCodexHooks(canonicalDir, scratchRoot, { dryRun: false, global: effectiveGlobal }, plugin);
+                emitCodexHooks(canonicalDir, scratchRoot, { dryRun: false, global }, plugin);
             } else {
-                emitAntigravityHooks(
-                    canonicalDir,
-                    scratchRoot,
-                    { dryRun: false, global: effectiveGlobal },
-                    plugin,
-                    target,
-                );
+                emitAntigravityHooks(canonicalDir, scratchRoot, { dryRun: false, global }, plugin, target);
             }
             if (existsSync(scratchPath)) {
                 recordFile(livePath, rootKind, readFileSync(scratchPath), {
@@ -826,7 +826,7 @@ export async function planTargetEmittedFiles(args: {
             const hookResult = emitOpenCodeNativeHooks(
                 join(opencodeInput, '.rulesync'),
                 scratchOpenCode,
-                { dryRun: false, global: effectiveGlobal },
+                { dryRun: false, global },
                 plugin,
             );
             const liveOpenCodeRoot = outputRoot ? canonicalRoot(outputRoot) : global ? realHome : realScope;

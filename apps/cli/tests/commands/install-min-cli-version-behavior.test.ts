@@ -35,12 +35,6 @@ function createPluginWithFloor(root: string, floor: string, pluginName = 'floord
 
 function makeResult(overrides: Partial<SkillWriterResult> = {}): SkillWriterResult {
     return {
-        rulesCount: 0,
-        rulesPaths: [],
-        ignoreCount: 0,
-        ignorePaths: [],
-        mcpCount: 0,
-        mcpPaths: [],
         commandsCount: 0,
         commandsPaths: [],
         subagentsCount: 0,
@@ -49,10 +43,6 @@ function makeResult(overrides: Partial<SkillWriterResult> = {}): SkillWriterResu
         skillsPaths: [],
         hooksCount: 0,
         hooksPaths: [],
-        permissionsCount: 0,
-        permissionsPaths: [],
-        skills: [],
-        hasDiff: false,
         ...overrides,
     };
 }

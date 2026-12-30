@@ -225,12 +225,6 @@ describe('reconcileOwnedPiPackage', () => {
 describe('executeInstall pi package reconciliation', () => {
     function mockSkillWriter() {
         return async (_targets: Target[], _features: string[], _inputRoot: string, _options: SkillWriterOptions) => ({
-            rulesCount: 0,
-            rulesPaths: [],
-            ignoreCount: 0,
-            ignorePaths: [],
-            mcpCount: 0,
-            mcpPaths: [],
             commandsCount: 0,
             commandsPaths: [],
             subagentsCount: 0,
@@ -239,10 +233,6 @@ describe('executeInstall pi package reconciliation', () => {
             skillsPaths: [],
             hooksCount: 0,
             hooksPaths: [],
-            permissionsCount: 0,
-            permissionsPaths: [],
-            skills: [],
-            hasDiff: false,
         });
     }
 

@@ -1,19 +1,31 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { getEnvVar, getEnvVars, removeEnvVar, setEnvVar } from '@gobing-ai/superskill-core';
 import { executeInstall } from '../src/commands/install';
 
 /**
  * Live OpenCode 2.x acceptance (task 0191 AC1).
  *
- * Runs only when the `opencode` CLI is on PATH; otherwise bun reports the test as skipped, never
- * passed. The model is a local OpenAI-compatible stream (`/v1/chat/completions`), so no credentials
- * or network are needed. Each scenario's opencode log is saved under `.spur/run/0191-opencode-live-*`.
+ * Runs on the first `opencode` on PATH whose `--version` reports `opencode v2…`. Later PATH entries
+ * count too: `bun run` prepends every ancestor `node_modules/.bin`, which may hold a 1.x CLI. A stub
+ * named `opencode` is passed over the same way. With no 2.x CLI on PATH bun
+ * reports the test as skipped, never passed. The model is a local OpenAI-compatible stream
+ * (`/v1/chat/completions`), so no credentials or network are needed. Each scenario's opencode log is
+ * saved under `.spur/run/0191-opencode-live-*`.
  */
 
-const opencode = Bun.which('opencode');
+const opencode = (getEnvVar('PATH') ?? '')
+    .split(delimiter)
+    .map((dir) => join(dir, 'opencode'))
+    .find(
+        (file) =>
+            existsSync(file) &&
+            /^opencode v?2\./.test(spawnSync(file, ['--version'], { encoding: 'utf-8' }).stdout?.trim() ?? ''),
+    );
+const LIFECYCLE_EVENTS = ['SessionEnd', 'SessionStart', 'Stop', 'UserPromptSubmit'];
 const dirs: string[] = [];
 const ARTIFACT_DIR = join(import.meta.dir, '../../../.spur/run');
 
@@ -132,11 +144,14 @@ describe.skipIf(!opencode)('opencode hook live (task 0191 AC1)', () => {
             const hooks: Record<string, unknown> = {
                 PreToolUse: [
                     {
-                        matcher: 'Bash|Write',
+                        matcher: 'Bash|Write|Edit',
                         hooks: [{ type: 'command', command: `${process.execPath} ${guardFile}`, timeout: 15 }],
                     },
                 ],
             };
+            for (const event of LIFECYCLE_EVENTS) {
+                hooks[event] = [{ hooks: [{ type: 'command', command: `${process.execPath} ${guardFile}` }] }];
+            }
             writeFileSync(join(pluginRoot, 'hooks.json'), JSON.stringify({ hooks }, null, 2));
             const prev = getEnvVar('HOME_DIR');
             setEnvVar('HOME_DIR', home);
@@ -235,6 +250,24 @@ describe.skipIf(!opencode)('opencode hook live (task 0191 AC1)', () => {
             command: `touch ${marker}`,
         });
 
+        // Each lifecycle hook ran once, for this project. SessionEnd may finish just after opencode exits.
+        const lifecycle = () =>
+            readFileSync(payloadLog, 'utf-8')
+                .trim()
+                .split('\n')
+                .map((line) => JSON.parse(line) as Record<string, unknown>)
+                .filter((payload) => LIFECYCLE_EVENTS.includes(String(payload.hook_event_name)));
+        for (let i = 0; i < 100 && lifecycle().length < LIFECYCLE_EVENTS.length; i++) await Bun.sleep(50);
+        expect(
+            lifecycle()
+                .map((payload) => payload.hook_event_name)
+                .sort(),
+        ).toEqual(LIFECYCLE_EVENTS);
+        for (const payload of lifecycle()) expect(realpathSync(String(payload.cwd))).toBe(realpathSync(project));
+        expect(lifecycle().find((payload) => payload.hook_event_name === 'UserPromptSubmit')?.prompt).toContain(
+            'run the tool',
+        );
+
         // 2. Allowing guard: the same call executes.
         await emit('oc-allow', allowGuard);
         await runOpenCode('shell', JSON.stringify({ command: `touch ${marker}` }), 'allow');
@@ -253,5 +286,24 @@ describe.skipIf(!opencode)('opencode hook live (task 0191 AC1)', () => {
                 (payload) => payload.tool_name === 'Write' && payload.tool_input?.file_path === blockedPath,
             ),
         ).toBe(true);
+
+        // 4. The same guard blocks an edit of that path and sees the canonical edit fields.
+        writeFileSync(blockedPath, 'before');
+        await runOpenCode(
+            'edit',
+            JSON.stringify({ path: blockedPath, oldString: 'before', newString: 'after' }),
+            'edit',
+        );
+        expect(readFileSync(blockedPath, 'utf-8')).toBe('before');
+        const editPayload = readFileSync(payloadLog, 'utf-8')
+            .trim()
+            .split('\n')
+            .map((line) => JSON.parse(line) as { tool_name?: string; tool_input?: Record<string, unknown> })
+            .find((payload) => payload.tool_name === 'Edit');
+        expect(editPayload?.tool_input).toMatchObject({
+            file_path: blockedPath,
+            old_string: 'before',
+            new_string: 'after',
+        });
     }, 120_000);
 });

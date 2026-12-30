@@ -734,6 +734,7 @@ describe('emitHermesHooks', () => {
         writeFileSync(
             join(hermesDir, 'hooks.json'),
             JSON.stringify({
+                note: 'mine',
                 hooks: {
                     Stop: [
                         {
@@ -756,7 +757,8 @@ describe('emitHermesHooks', () => {
         expect(result.emitted).toBe(true);
 
         const written = JSON.parse(readFileSync(join(hermesDir, 'hooks.json'), 'utf-8'));
-        // cc's Stop preserved
+        // the user's own top-level key and cc's Stop preserved
+        expect(written.note).toBe('mine');
         expect(written.hooks.Stop).toBeDefined();
         expect(written.hooks.Stop[0].hooks[0].command).toBe('superskill hook run cc anti-hallucination');
         // sp's sessionStart added

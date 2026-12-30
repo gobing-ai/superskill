@@ -2,9 +2,18 @@ import { afterEach, describe, expect, it, spyOn } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { SkillWriterResult } from '@gobing-ai/superskill-core';
+import {
+    ALL_MAP_FEATURES,
+    installManifestPath,
+    listRegularFilesUnder,
+    readInstallManifest,
+    type SkillWriterResult,
+    snapshotFiles,
+} from '@gobing-ai/superskill-core';
 import { hookEmit } from '../../src/commands/hook';
 import { executeInstall } from '../../src/commands/install';
+import { evaluateTargetUpdate } from '../../src/update-plan';
+import { cliVersion } from '../../src/version';
 
 const originalCwd = process.cwd();
 let tempDir: string | undefined;
@@ -27,12 +36,6 @@ function createPlugin(root: string, pluginName = 'demo'): string {
 
 function makeResult(overrides: Partial<SkillWriterResult> = {}): SkillWriterResult {
     return {
-        rulesCount: 0,
-        rulesPaths: [],
-        ignoreCount: 0,
-        ignorePaths: [],
-        mcpCount: 0,
-        mcpPaths: [],
         commandsCount: 0,
         commandsPaths: [],
         subagentsCount: 0,
@@ -41,10 +44,6 @@ function makeResult(overrides: Partial<SkillWriterResult> = {}): SkillWriterResu
         skillsPaths: [],
         hooksCount: 0,
         hooksPaths: [],
-        permissionsCount: 0,
-        permissionsPaths: [],
-        skills: [],
-        hasDiff: false,
         ...overrides,
     };
 }
@@ -518,6 +517,80 @@ describe('executeInstall — Codex/Antigravity hook ownership (task 0192)', () =
         stdout.mockRestore();
     });
 
+    for (const target of ['codex', 'antigravity-cli'] as const) {
+        for (const global of [false, true]) {
+            it(`AC1 ${target} ${global ? 'global' : 'project'}: cc, sp, kk, cc keeps every plugin, user entry and unknown key; a dropped hook goes alone; update sees no drift`, async () => {
+                const workspace = createTempWorkspace();
+                const scope = join(workspace, 'scope');
+                const path = hookFile(scope, target, global);
+                mkdirSync(join(path, '..'), { recursive: true });
+                const user = { matcher: 'Bash', hooks: [{ type: 'command', command: 'echo user-hook' }] };
+                writeFileSync(
+                    path,
+                    JSON.stringify(
+                        target === 'codex'
+                            ? {
+                                  hooks: { PreToolUse: [user, { matcher: 'Read', hooks: [] }] },
+                                  unknownKey: { keep: true },
+                              }
+                            : { 'my-group': { PreToolUse: [user] }, unknownKey: { keep: true } },
+                    ),
+                );
+                for (const plugin of ['cc', 'sp', 'kk'])
+                    createPluginWithHooks(workspace, plugin, guardHooks(plugin, 2));
+                const run = (plugin: string) =>
+                    executeInstall(plugin, [target], { global, outputRoot: scope, dryRun: false, verbose: false });
+                const stdout = spyOn(process.stdout, 'write').mockImplementation(() => true);
+                try {
+                    for (const plugin of ['cc', 'sp', 'kk']) await run(plugin);
+                    const before = readFileSync(path, 'utf-8');
+                    for (const kept of ['echo user-hook', ...['cc', 'sp', 'kk'].map((p) => `hook run ${p} guard2`)]) {
+                        expect(before).toContain(kept);
+                    }
+                    expect(JSON.parse(before).unknownKey).toEqual({ keep: true });
+                    if (target === 'codex') expect(before).toContain('"matcher": "Read"');
+                    await run('cc');
+                    expect(readFileSync(path, 'utf-8')).toBe(before);
+
+                    const pluginRoot = createPluginWithHooks(workspace, 'cc', guardHooks('cc'));
+                    await run('cc');
+                    const after = readFileSync(path, 'utf-8');
+                    expect(after).not.toContain('hook run cc guard2');
+                    for (const kept of ['hook run cc guard', 'hook run sp guard2', 'hook run kk guard2', 'user-hook']) {
+                        expect(after).toContain(kept);
+                    }
+                    expect(JSON.parse(after).unknownKey).toEqual({ keep: true });
+
+                    // The update planner replays the install plan: any path or byte difference shows up here.
+                    const manifest = readInstallManifest(installManifestPath(scope, target, 'cc'));
+                    const { comparison } = await evaluateTargetUpdate({
+                        manifest,
+                        target,
+                        pluginRoot,
+                        profile: manifest.installProfile ?? {
+                            features: [...ALL_MAP_FEATURES],
+                            magent: null,
+                            prune: false,
+                        },
+                        currentUpstream: snapshotFiles(pluginRoot, listRegularFilesUnder(pluginRoot)),
+                        resolution: { channel: 'marketplace', upstreamVersion: '1.0.0' },
+                        global,
+                        scopeRoot: scope,
+                        homeRoot: scope,
+                        outputRoot: scope,
+                        cliVersion,
+                    });
+                    expect(comparison.applyPaths).toEqual([]);
+                    expect(comparison.missingPaths).toEqual([]);
+                    expect(comparison.conflictingPaths).toEqual([]);
+                    expect(comparison.localChangedPaths).toEqual([]);
+                } finally {
+                    stdout.mockRestore();
+                }
+            });
+        }
+    }
+
     it('AC2: refuses to overwrite an unreadable hook file for Codex, Antigravity and Hermes', async () => {
         for (const [target, rel] of [
             ['codex', join('.codex', 'hooks.json')],
@@ -630,6 +703,62 @@ describe('executeInstall — Codex/Antigravity hook ownership (task 0192)', () =
             type: 'command',
             command: 'superskill hook run guard stop-guard',
         });
+    });
+
+    it('AC1: reinstalling an earlier plugin leaves both hook files byte-identical and prints no trust notice', async () => {
+        const workspace = createTempWorkspace();
+        for (const plugin of ['cc', 'sp']) createPluginWithHooks(workspace, plugin, guardHooks(plugin));
+        const stdout = spyOn(process.stdout, 'write').mockImplementation(() => true);
+        const run = (plugin: string) =>
+            executeInstall(
+                plugin,
+                ['codex', 'antigravity-cli'],
+                { global: false, dryRun: false, verbose: false },
+                { runSkillWriter: async () => makeResult({ skillsCount: 1 }) },
+            );
+        try {
+            for (const plugin of ['cc', 'sp']) await run(plugin);
+            const files = [hookFile(workspace, 'codex'), hookFile(workspace, 'antigravity-cli')];
+            const before = files.map((file) => readFileSync(file, 'utf-8'));
+            stdout.mockClear();
+            await run('cc');
+            expect(files.map((file) => readFileSync(file, 'utf-8'))).toEqual(before);
+            expect(stdout.mock.calls.join('')).not.toContain('after you trust them');
+        } finally {
+            stdout.mockRestore();
+        }
+    });
+
+    it('AC1: keeps the user formatting, a disabled Antigravity group and unknown top-level values', async () => {
+        const workspace = createTempWorkspace();
+        createPluginWithHooks(workspace, 'cc', guardHooks('cc'));
+        const stdout = spyOn(process.stdout, 'write').mockImplementation(() => true);
+        const run = () =>
+            executeInstall(
+                'cc',
+                ['codex', 'antigravity-cli'],
+                { global: false, dryRun: false, verbose: false },
+                { runSkillWriter: async () => makeResult({ skillsCount: 1 }) },
+            );
+        try {
+            await run();
+            const codex = hookFile(workspace, 'codex');
+            const agy = hookFile(workspace, 'antigravity-cli');
+            writeFileSync(codex, JSON.stringify(JSON.parse(readFileSync(codex, 'utf-8'))));
+            const group = JSON.parse(readFileSync(agy, 'utf-8'))['superskill-cc'];
+            writeFileSync(
+                agy,
+                JSON.stringify({
+                    $schema: 'https://example.test/s.json',
+                    'superskill-cc': { ...group, enabled: false },
+                }),
+            );
+            const before = [codex, agy].map((file) => readFileSync(file, 'utf-8'));
+            await run();
+            expect([codex, agy].map((file) => readFileSync(file, 'utf-8'))).toEqual(before);
+        } finally {
+            stdout.mockRestore();
+        }
     });
 
     it('AC6: prints the Codex trust notice on the first run only and writes no trust state', async () => {

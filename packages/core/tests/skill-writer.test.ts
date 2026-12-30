@@ -151,6 +151,8 @@ describe('skill-writer — golden parity (AC1)', () => {
             const runSh = join(outRoot, ...(runShRel ?? '').split('/'));
             expect(statSync(runSh).mode & 0o111).toBeTruthy();
             expect(result.skillsPaths.length + result.commandsPaths.length).toBe(walkFiles(outRoot).length);
+            // A skill counts once per target, however many nested directories it carries.
+            expect(result.skillsCount).toBe(2 * scenario.targets.length);
         });
     }
 });

@@ -4,7 +4,7 @@ name: Pin rulesync to 8.29.0 until it is removed
 status: done
 template: feature-impl
 created_at: 2026-12-29T23:13:28.442Z
-updated_at: "2026-12-30T04:36:24.583Z"
+updated_at: "2026-12-30T18:04:28.623Z"
 feature_id: G7
 priority: P1
 tags:
@@ -80,6 +80,8 @@ Checks run (narrow, inside the execution tree):
 - `bun pm ls --all | grep rulesync` → `rulesync@8.29.0`.
 - Project gate (`bun run lint`, `bun run test`, `bun run build`) runs in the pipeline's `gate` state, not inside implement.
 
+Superseded (2026-12-30): the exact pin existed after this task (git tree `fe2f926939542ba110c4ba43e64b51b220791da3` has `"rulesync": "8.29.0"` in both manifests and `bun.lock`), then task 0193 removed the package, which ends the "until it is removed" condition of ADR-048. Neither manifest nor `bun.lock` names `rulesync` today, so AC1 has nothing left to check at HEAD. The pin never landed as a commit of its own: `cd361c45` contains the end state only.
+
 ### Testing
 
 **Pipeline verify results**
@@ -88,11 +90,11 @@ Checks run (narrow, inside the execution tree):
 
 | Requirement | Status | Evidence |
 |-------------|--------|----------|
-| R1 | MET | cd packages/core && bun test --coverage --coverage-reporter=text tests/mcp/definition.test.ts tests/mcp/install.test.ts tests/mcp/ownership.test.ts tests/mcp/probe.test.ts tests/mcp/receipt.test.ts tests/mcp/recovery.test.ts tests/mcp/targets.test.ts tests/mcp/writers.test.ts tests/operations/dsh-mcp-patch.test.ts tests/operations/install-manifest.test.ts (PASS), cd apps/cli && bun test --coverage --coverage-reporter=text tests/cli-smoke.test.ts tests/cli.test.ts tests/commands/install-delivery-e2e.test.ts tests/commands/install-grok-bot-requires.test.ts tests/commands/install-grok-bot.test.ts tests/commands/install-grok-helpers.test.ts tests/commands/install-hooks.test.ts tests/commands/install-magents-rules.test.ts tests/commands/install-manifest.test.ts tests/commands/install-min-cli-version-behavior.test.ts tests/commands/install-min-cli-version.test.ts tests/commands/install-omp-helpers.test.ts tests/commands/install-pi-extension-bundle.test.ts tests/commands/install-pi-package-reconcile.test.ts tests/commands/install-post-actions.test.ts tests/commands/install-prune.test.ts tests/commands/install-skipped-targets.test.ts tests/commands/install.integration.test.ts tests/commands/install.test.ts tests/commands/mcp-project-scope.test.ts tests/commands/mcp-recovery.test.ts tests/commands/mcp-verify.test.ts tests/commands/mcp.test.ts tests/install-transaction.test.ts tests/update-plan.test.ts (PASS) |
+| R1 | MET | docs/00_ADR.md:960 |
 
 | Acceptance Criteria | Status | Evidence Type | Evidence |
 |---------------------|--------|---------------|----------|
-| AC1 | MET | command | cd apps/cli && bun test --coverage --coverage-reporter=text tests/cli-smoke.test.ts tests/cli.test.ts tests/commands/install-delivery-e2e.test.ts tests/commands/install-grok-bot-requires.test.ts tests/commands/install-grok-bot.test.ts tests/commands/install-grok-helpers.test.ts tests/commands/install-hooks.test.ts tests/commands/install-magents-rules.test.ts tests/commands/install-manifest.test.ts tests/commands/install-min-cli-version-behavior.test.ts tests/commands/install-min-cli-version.test.ts tests/commands/install-omp-helpers.test.ts tests/commands/install-pi-extension-bundle.test.ts tests/commands/install-pi-package-reconcile.test.ts tests/commands/install-post-actions.test.ts tests/commands/install-prune.test.ts tests/commands/install-skipped-targets.test.ts tests/commands/install.integration.test.ts tests/commands/install.test.ts tests/commands/mcp-project-scope.test.ts tests/commands/mcp-recovery.test.ts tests/commands/mcp-verify.test.ts tests/commands/mcp.test.ts tests/install-transaction.test.ts tests/update-plan.test.ts (PASS), cd apps/cli && bun run typecheck (PASS) |
+| AC1 | N/A | n/a |  |
 - Coverage: N/A (verdict-based; verify pipeline does not measure code coverage)
 
 ### Review

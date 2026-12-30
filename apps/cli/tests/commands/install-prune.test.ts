@@ -38,12 +38,6 @@ function mockSkillWriterThatWrites(destSkillsDir: (target: string) => string) {
             writeFileSync(join(skillDir, 'SKILL.md'), '---\nname: demo-a\ndescription: a\n---\n# a\n');
         }
         return {
-            rulesCount: 0,
-            rulesPaths: [],
-            ignoreCount: 0,
-            ignorePaths: [],
-            mcpCount: 0,
-            mcpPaths: [],
             commandsCount: 0,
             commandsPaths: [],
             subagentsCount: 0,
@@ -52,10 +46,6 @@ function mockSkillWriterThatWrites(destSkillsDir: (target: string) => string) {
             skillsPaths: ['skills/demo-a/SKILL.md'],
             hooksCount: 0,
             hooksPaths: [],
-            permissionsCount: 0,
-            permissionsPaths: [],
-            skills: [],
-            hasDiff: false,
         };
     };
 }
