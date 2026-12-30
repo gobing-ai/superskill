@@ -4,26 +4,56 @@ All notable changes to `@gobing-ai/superskill` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Conventional Commits](https://www.conventionalcommits.org/).
 
-## [Unreleased]
+## [0.4.11] - 2026-12-30
 
 ### Added
 
 - `superskill mcp` validates, plans, installs, verifies, lists, and uninstalls MCP servers per target, and `superskill install` uses the same ownership records (021a6ecd)
-  <!-- src: apps/cli/src/commands/mcp.ts · confidence: HIGH -->
+  <!-- src: apps/cli/src/commands/mcp.ts:60 · confidence: HIGH -->
 
 ### Changed
 
+- `superskill install` exits 2 when an MCP server conflicts with an existing entry; the rest of the plugin is still installed
+  <!-- src: apps/cli/src/commands/install.ts · confidence: HIGH -->
 - **BREAKING:** superskill writes skills, commands, and hooks itself; the `rulesync` dependency is gone, and `rulesync` is no longer an install target or hook emitter (a1e0c16a)
-  <!-- src: apps/cli/src/hooks.ts · confidence: HIGH -->
+  <!-- src: packages/core/src/skill-writer.ts:182 · confidence: HIGH -->
+- Document `superskill mcp`, the native hook emitters and the post-rulesync install layout, and drop stale rulesync references (5a5829bc)
+  <!-- src: docs/help2/install.md:80 · confidence: HIGH -->
+- Close G6 and G7 as done in the roadmap, feature index and task checklists (d721b5b7)
+  <!-- src: docs/05_FEATURES.md:380 · confidence: HIGH -->
+- Enforce `.spur/` runtime paths over `config/` paths with a standing boundary rule (adcedb2b)
+  <!-- src: .spur/rules/boundary/sp-runtime-path.yaml:38 · confidence: HIGH -->
+- Record ADR-047 and ADR-048 and decompose G6 and G7 into tasks 0185–0193 (ed4a3722)
+  <!-- src: docs/00_ADR.md:938 · confidence: HIGH -->
+- Upgrade project dependencies (e0d87f1b)
+  <!-- src: package.json:50 · confidence: HIGH -->
+- Upgrade project dependencies (da807daa)
+  <!-- src: package.json · confidence: MEDIUM -->
+- Remove the retired `.env.example` (6fa64822)
+- Upgrade the project spur config, dropping `.spur/config.yaml` (8a448bbf)
+- Record G6 and G7 wrap-up metrics and learnings (cd361c45)
 
 ### Fixed
 
 - Remove a plugin's installed hooks when the plugin drops its `hooks.json` (7912ca1d)
-  <!-- src: packages/core/src/mapper.ts · confidence: HIGH -->
+  <!-- src: apps/cli/src/hooks.ts:136 · confidence: HIGH -->
 - Report an MCP server as `ready` only when every target that owns it is (4174b307)
-  <!-- src: apps/cli/src/commands/mcp.ts · confidence: HIGH -->
+  <!-- src: apps/cli/src/commands/mcp.ts:448 · confidence: HIGH -->
+- Make `hook validate` check `hooks.json` files; it used to reject every one
+  <!-- src: packages/core/src/operations/validate.ts · confidence: HIGH -->
 - Keep an edited Pi hook module when the plugin drops that hook (51cf1666)
-  <!-- src: apps/cli/src/update-plan.ts · confidence: MEDIUM -->
+  <!-- src: apps/cli/src/update-plan.ts:433 · confidence: HIGH -->
+- Drop the only server in a TOML config on `mcp uninstall` without an unsafe-splice conflict (6c84a8c0)
+  <!-- src: packages/core/src/mcp/writers.ts:423 · confidence: HIGH -->
+- Create the GitHub Release on publish so the repo homepage shows the version (625057a0)
+  <!-- src: .github/workflows/publish.yml:63 · confidence: HIGH -->
+
+### Other
+
+- Use template literals in MCP test expectations (27073be5)
+  <!-- src: apps/cli/tests/commands/mcp.test.ts:130 · confidence: HIGH -->
+- Keep OpenCode install output out of the test reporter (8033f121)
+  <!-- src: apps/cli/tests/opencode-hooks.test.ts:193 · confidence: HIGH -->
 
 ## [0.4.10] - 2026-12-22
 
