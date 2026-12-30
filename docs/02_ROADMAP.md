@@ -2,10 +2,10 @@
 doc: 02_ROADMAP
 owns: WHEN — phases, current vs deferred, sequencing
 authority: derived
-version: 3.12.0
+version: 3.14.0
 derived_from: [00_ADR, 01_PRD]
 owner: Robin Min
-updated_at: 2026-12-22
+updated_at: 2026-12-29
 read_before: placing work in a phase; edit when phase status changes
 edit_rules: 99 §6.3
 sync: [T5]
@@ -111,6 +111,9 @@ sync: [T5]
 ---
 
 ## Phase 6: Distribution hardening & ergonomics (PRD-deferred)
+
+- [ ] G6 — Verify target capabilities and ownership before hosted connector handoffs.
+- [ ] [G7](features/G7_own-target-output-and-retire-rulesync.md) — Own target output and retire rulesync (ADR-048, tasks 0190–0193; the last one also needs 0186).
 
 **Goal:** Close the remaining `01_PRD.md` deferred install/CLI items now that the authoring + distribution core is stable.
 

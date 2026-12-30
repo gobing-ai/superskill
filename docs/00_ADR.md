@@ -2,9 +2,9 @@
 doc: 00_ADR
 owns: WHY — which cross-cutting decision was made, and the one-line reason
 authority: authoritative
-version: 1.20.0
+version: 1.22.0
 owner: Robin Min
-updated_at: 2026-12-18
+updated_at: 2026-12-29
 read_before: any structural change; add a dated entry before diverging from a decision
 edit_rules: 99 §6.1
 sync: [T1, T2]
@@ -71,7 +71,7 @@ Reversals = new entries naming what they supersede. Burned numbers get a `Skippe
 
 ## ADR-005: rulesync as multi-agent format conversion engine
 
-**Status:** Accepted (design) · **Date:** 2026-06-16
+**Status:** Superseded by ADR-048 · **Date:** 2026-06-16
 
 **Decision.** Use `rulesync` (npm package) as the format conversion engine for dispatching skills, commands, subagents, hooks, MCP config, and ignore rules to target coding agents.
 
@@ -150,6 +150,8 @@ Reversals = new entries naming what they supersede. Burned numbers get a `Skippe
 **Amendment (2026-06-23).** Pi, codex, and antigravity (cli + ide) now all route to the `codexcli` rulesync target, which writes skills to `~/.agents/skills/` (global) / `.agents/skills/` (project). Research confirms Pi, OMP, and Antigravity 2.0 all natively support `~/.agents/skills/`. This eliminates duplicate skill copies when an agent reads from both its own directory and `~/.agents/skills/`. OMP's superskill-owned copy step is removed — it reads from `~/.agents/skills/` natively. Only hermes retains a superskill copy (from opencode). `TARGET_TO_RULESYNC` updated: `pi` and `antigravity-*` now map to `'codexcli'`. `TARGET_SKILLS_RELDIR` updated to match.
 
 **Amendment (2026-07-07, task 0072).** Supersedes the 2026-06-23 amendment for the Antigravity targets only. The 2026-06-23 unification claim was wrong for `antigravity-cli` / `antigravity-ide`: the Antigravity CLI (`agy`) reads global skills from `~/.gemini/antigravity-cli/skills/` and the Antigravity IDE reads from `~/.gemini/config/skills/` — neither reads `~/.agents/skills/`. The unification still holds for `codex` / `pi` / `omp`, which all natively read `~/.agents/skills/`. `TARGET_TO_RULESYNC['antigravity-cli']` and `TARGET_TO_RULESYNC['antigravity-ide']` revert to their native rulesync strings (`'antigravity-cli'` / `'antigravity-ide'`), and rulesync's native Antigravity generators (verified against `vendors/rulesync/src/features/skills/antigravity-{cli,ide}-skill.ts`) write to the correct global dirs. `TARGET_TO_RULESYNC_HOOKS` was already correct (per the 2026-06-23 amendment's own exception for hooks). Re-verified empirically: `bun run install cc --targets antigravity-cli,antigravity-ide --global` against an isolated `$HOME` lands skills at the expected paths; `codex` / `pi` / `omp` paths unchanged. Downstream docs (`docs/03_ARCHITECTURE.md`, `docs/help/cmd_install.md`) and tests (`packages/core/tests/targets.test.ts`, `apps/cli/tests/commands/install.integration.test.ts`) updated to match.
+
+**Amendment (2026-12-29, ADR-048).** Superskill still owns the output root and the `outputRoot` rules above. The clause that forbids a superskill-owned path table is retired: each feature's relative paths move to superskill when that feature leaves rulesync.
 
 ## ADR-011: plugin resolution via Claude Code marketplace manifest
 
@@ -932,3 +934,25 @@ an entry at all.
 **Why.** Several hosts loaded the persona twice, through `~/AGENTS.md` or persona plus rules, while Hermes, OMP and Antigravity CLI were sent files at paths they do not document reading. Duplicated instructions cost tokens every session and drift apart.
 
 **Detail:** [04 §Main-agent destinations](04_DESIGN.md#main-agent-destinations-adr-046).
+
+## ADR-047: Share server ownership across plugin and standalone MCP installs
+
+**Status:** Accepted (design) · **Date:** 2026-12-29
+
+**Decision.** Use a single Superskill planner and owner record per target resource and server. Report configuration, consent, discovery and verified action separately.
+
+**Why.** Independent installers could overwrite each other. Shared ownership requires revision checks and explicit conflict recovery for legacy files.
+
+**Detail:** [Portable MCP configuration and verified connector lifecycle](design/mcp-configuration-portability.md).
+
+---
+
+## ADR-048: Superskill owns target output formats; rulesync is retired in stages
+
+**Status:** Accepted (design) · **Date:** 2026-12-29
+
+**Decision.** Superskill writes MCP configuration, hooks, skills and commands for Codex, OpenCode and Antigravity itself. Each feature leaves `rulesync` separately, and the package is removed after the last one. Until then it is pinned to exactly `rulesync@8.29.0` and not upgraded. Supersedes ADR-005 and amends ADR-010.
+
+**Why.** Installs must preserve entries owned by the user and by other plugins, and rulesync replaces them in both `rulesync@8.29.0` and `rulesync@58.0.0`.
+
+**Detail:** 03 §Conversion pipeline; [G7](features/G7_own-target-output-and-retire-rulesync.md) (tasks 0190–0193); MCP under ADR-047 (task 0186).

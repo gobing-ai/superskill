@@ -2,10 +2,10 @@
 doc: 01_PRD
 owns: WHAT — product vision, users, scope (in / out / deferred)
 authority: authoritative-on-scope
-version: 3.9.0
+version: 3.10.0
 derived_from: [00_ADR]
 owner: Robin Min
-updated_at: 2026-12-15
+updated_at: 2026-12-29
 read_before: adding a command or feature; edit when scope changes
 edit_rules: 99 §6.2
 sync: [T1, T4, T6]
@@ -51,6 +51,7 @@ The `cc-agents/scripts` toolchain synchronizes Claude Code plugin-format skills,
 | Item | Description | ADR |
 | ------ | ------------- | ----- |
 | `superskill install` | Install a Claude Code plugin's skills, commands, subagents, magents, hooks, MCP config to specified coding agents; `--magent` selects a main-agent config | 005, 006, 034 |
+| Portable MCP lifecycle (G6, planned) | Manage server ownership, installation and target-side verification for standalone and bundled definitions | 047 |
 | Plugin → `.rulesync/` mapper | Canonical intermediate representation | 005 |
 | rulesync programmatic API | `rulesync.generate()` called from TypeScript | 005 |
 | Conversion pipeline | Slash dialect, colon→hyphen, @-file stripping, Pi subagent format | 006 |

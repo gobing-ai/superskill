@@ -1,11 +1,11 @@
 ---
 doc: 04_DESIGN
-owns: SURFACE — concrete shapes: every CLI command, flag, config key, env var, table, DTO
+owns: "SURFACE — concrete shapes: every CLI command, flag, config key, env var, table, DTO"
 authority: derived
-version: 2.27.0
+version: 2.28.0
 derived_from: [00_ADR, 01_PRD, 02_ROADMAP]
 owner: Robin Min
-updated_at: 2026-12-18
+updated_at: 2026-12-29
 read_before: changing a command, flag, env var, or schema
 edit_rules: 99 §6.5
 sync: [T3]
@@ -22,6 +22,8 @@ Confidence: MEDIUM — every claim here carries an in-repo line anchor; upstream
 - Phase 1 — Distribution: [design-doc-phase1.md](design/design-doc-phase1.md) — `superskill install` and supporting commands.
 - Phase 2 — Authoring + quality: [design-doc-phase2.md](design/design-doc-phase2.md) — artifact-specific `superskill agent|skill|command|hook|magent` lifecycles.
 - Canonical landing & native marketplace pilot: [README.md](../README.md), [installation.md](help/installation.md), and [native_cc_marketplace_pilot.md](help/native_cc_marketplace_pilot.md).
+
+- [Portable MCP configuration and verified connector lifecycle](design/mcp-configuration-portability.md) (G6, planned under ADR-047).
 
 ## Internal post-install action contract (ADR-037; task 0130 — implemented)
 

@@ -376,6 +376,10 @@ Design: [04_DESIGN.md § Skills-ecosystem module surface](04_DESIGN.md#skills-ec
 
 Tasks: 0097 (scaffold), 0098 (source-parser/sanitize/frontmatter), 0099 (agents/locks), 0100 (fetch/discovery), 0101 (installer/emit), 0102 (cli verbs), 0103 (round-trip interop verification & docs sync).
 
+G6 — [Portable MCP configuration](features/G6_portable-mcp-configuration-and-verified-connector-lifecycle.md) — ⏳ planned under ADR-047, tasks 0185–0189.
+
+G7 — [Own target output and retire rulesync](features/G7_own-target-output-and-retire-rulesync.md) — ⏳ planned under ADR-048, tasks 0190–0193.
+
 ---
 
 ## Repository quality

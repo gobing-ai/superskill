@@ -2,10 +2,10 @@
 doc: 03_ARCHITECTURE
 owns: HOW — module boundaries, data flow, runtime model, invariants, rationale-in-depth
 authority: derived
-version: 2.25.0
+version: 2.27.0
 derived_from: [00_ADR, 01_PRD]
 owner: Robin Min
-updated_at: 2026-12-18
+updated_at: 2026-12-29
 read_before: cross-module, seam, or schema work
 edit_rules: 99 §6.4
 sync: [T1]
@@ -858,7 +858,7 @@ result alongside plugin-manifest rows and never writes a lock directly.
 1. **Single plugin per install.** `superskill install <plugin>` installs exactly one plugin at a time.
 2. **Idempotent output.** Running install twice with unchanged input produces identical output files.
 3. **No silent data loss.** If a target path is unwritable, the command fails before touching any target.
-4. **rulesync owns format knowledge.** superskill never hardcodes a target's file format — it delegates to `rulesync.generate()`.
+4. **rulesync owns format knowledge for the features it still writes.** Superskill delegates those to `rulesync.generate()`. ADR-048 retires this invariant feature by feature: MCP (0186), hooks (0191, 0192), then skills and commands (0193). A feature that has moved has one superskill writer and no rulesync fallback.
 5. **Pipeline stages are pure functions.** Each transform is a pure `(content: string, …) => string` function (e.g. `translateSlashCommands(content, target)`, `rewriteSkillReferences(content, pluginPrefix)`) — no side effects, no filesystem access. install.ts composes them in order per target.
 6. **Transactional closed evolve loop.** A proposal becomes `accepted` only after its candidate
    passes every gate, the verification evaluation is persisted, and that exact inserted evaluation
@@ -920,3 +920,9 @@ Every host entry point — `superskill hook run cc anti-hallucination`, Pi `agen
 16. **Evidence is exact-matched and bounded.** Only the frozen supported forms (matched test/receipt counts, matched `--version`/help output, exact quoted local/ADR source facts from a confined reread) can yield `supported`; every claim-scoped evaluation runs under a deadline, and the cache revalidates by digest, scope and version.
 17. **Stop never spawns.** Subprocesses exist only on the explicit `--verify-evidence` path: argv-only with `shell:false`, a minimal env carrying `SUPERSKILL_AH_MODE=off`, and an owned-tree kill when the deadline expires.
 18. **Promotion is measured, not toggled.** `scripts/ah-replay.ts --v2` replays the frozen sanitized manifest across every mode and is the only promotion evidence; with any gate failed or unavailable the report records `defaultMode:'basic'`, `promotedMode:null` and the reasons — the state on the current fixture set.
+
+## Portable MCP configuration and verified connector lifecycle (accepted design — ADR-047, not yet built)
+
+Both input forms feed the same normalizer and capability lookup. Writers compare the planned revision, apply only owned changes and read back the target. Guided and bundle modes issue partial receipts. Probe results record their origin and never grant runtime authority.
+
+See [Portable MCP configuration and verified connector lifecycle](design/mcp-configuration-portability.md).
