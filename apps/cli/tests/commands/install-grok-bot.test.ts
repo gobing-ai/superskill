@@ -646,7 +646,7 @@ describe('grok-bot plugin materialization (task 0161)', () => {
         expect(existsSync(sand)).toBe(false);
     });
 
-    it('0188 AC1: a generated bundle writes a generated receipt and keeps ${CURSOR_PLUGIN_ROOT}', async () => {
+    it(`0188 AC1: a generated bundle writes a generated receipt and keeps \${CURSOR_PLUGIN_ROOT}`, async () => {
         const { home } = botEnv();
         const pluginRoot = createBundlePlugin(tempDir);
         writeFileSync(

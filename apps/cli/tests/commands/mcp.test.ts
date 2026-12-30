@@ -127,7 +127,7 @@ describe('mcp plan — equivalent sources (R2)', () => {
             source,
             JSON.stringify({
                 mcpServers: {
-                    rooted: { command: 'node', args: [ref('PLUGIN_ROOT') + '/scripts/server.js', '--flag'] },
+                    rooted: { command: 'node', args: [`${ref('PLUGIN_ROOT')}/scripts/server.js`, '--flag'] },
                 },
             }),
         );
@@ -138,7 +138,7 @@ describe('mcp plan — equivalent sources (R2)', () => {
         const claudeEntry = JSON.parse(claude.stdout).entries[0];
         expect(claudeEntry.action).toBe('add');
         expect(claudeEntry.path).toBe(join(projectRoot, '.mcp.json'));
-        expect(claudeEntry.definition.args).toEqual([ref('CLAUDE_PLUGIN_ROOT') + '/scripts/server.js', '--flag']);
+        expect(claudeEntry.definition.args).toEqual([`${ref('CLAUDE_PLUGIN_ROOT')}/scripts/server.js`, '--flag']);
 
         const codex = capture((exitFn) =>
             runMcpPlanAction(source, { targets: 'codex', global: false, json: true }, exitFn, overrides),
@@ -146,7 +146,7 @@ describe('mcp plan — equivalent sources (R2)', () => {
         const codexEntry = JSON.parse(codex.stdout).entries[0];
         expect(codexEntry.action).toBe('unsupported');
         expect(codexEntry.reason).toBe('unsupported-reference');
-        expect(codexEntry.definition.args[0]).toBe(ref('PLUGIN_ROOT') + '/scripts/server.js');
+        expect(codexEntry.definition.args[0]).toBe(`${ref('PLUGIN_ROOT')}/scripts/server.js`);
         expect(codexEntry.path).toBeNull();
     });
 });
@@ -343,7 +343,7 @@ describe('mcp install / uninstall — lifecycle preservation (R1)', () => {
             codex: '# codex user config\nmodel = "gpt-5"\n\n[mcp_servers.mine]\ncommand = "node"\nargs = ["mine.js"]\n',
             opencode:
                 '// opencode user config\n{\n  "theme": "dark",\n  "mcp": {\n    "mine": { "type": "local", "command": ["mine"] }\n  }\n}\n',
-            pi: JSON.stringify({ mcpServers: { mine: { command: 'node', args: ['mine.js'] } } }, null, 2) + '\n',
+            pi: `${JSON.stringify({ mcpServers: { mine: { command: 'node', args: ['mine.js'] } } }, null, 2)}\n`,
             antigravity: '',
         };
         for (const key of Object.keys(files) as Array<keyof typeof files>) {

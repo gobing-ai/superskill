@@ -106,23 +106,23 @@ describe('planMcp — offline decisions (R1/R2)', () => {
     });
 
     it('plans a bundle for a plugin-source grok-bot definition and substitutes only documented root variables', () => {
-        const withRoot = { ...definition, args: [ref('PLUGIN_ROOT') + '/server.js', '--flag', 'a b'] };
+        const withRoot = { ...definition, args: [`${ref('PLUGIN_ROOT')}/server.js`, '--flag', 'a b'] };
         const entries = planMcp([withRoot], ['grok-bot', 'claude', 'codex'], 'global', {
             ...roots(),
             sourceKind: 'plugin',
         });
         expect(entries[0]?.action).toBe('bundle');
         expect(entries[0]?.definition.transport === 'stdio' && entries[0]?.definition.args[0]).toBe(
-            ref('CURSOR_PLUGIN_ROOT') + '/server.js',
+            `${ref('CURSOR_PLUGIN_ROOT')}/server.js`,
         );
         expect(entries[1]?.definition.transport === 'stdio' && entries[1]?.definition.args[0]).toBe(
-            ref('CLAUDE_PLUGIN_ROOT') + '/server.js',
+            `${ref('CLAUDE_PLUGIN_ROOT')}/server.js`,
         );
         // codex has no documented plugin-root variable: the entry is unsupported, never rewritten.
         expect(entries[2]?.action).toBe('unsupported');
         expect(entries[2]?.reason).toBe('unsupported-reference');
         expect(entries[2]?.definition.transport === 'stdio' && entries[2]?.definition.args[0]).toBe(
-            ref('PLUGIN_ROOT') + '/server.js',
+            `${ref('PLUGIN_ROOT')}/server.js`,
         );
     });
 

@@ -120,7 +120,7 @@ function sandbox(url: string, serverName = 'ours'): { dir: string; source: strin
     const source = join(dir, 'source.json');
     writeFileSync(
         source,
-        JSON.stringify({ mcpServers: { [serverName]: { url, headers: { Authorization: 'Bearer ${TOKEN}' } } } }),
+        JSON.stringify({ mcpServers: { [serverName]: { url, headers: { Authorization: `Bearer \${TOKEN}` } } } }),
     );
     return { dir, source, home, projectRoot };
 }
