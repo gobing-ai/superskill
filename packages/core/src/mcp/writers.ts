@@ -419,7 +419,13 @@ function spliceTomlEntry(text: string, name: string, renderedBlock: string | nul
     const after = parseToml(next);
     const expected = cloneJson(before) as Record<string, unknown>;
     if (renderedBlock === null) {
-        if (isRecord(expected[container])) delete (expected[container] as Record<string, unknown>)[name];
+        const servers = expected[container];
+        if (isRecord(servers)) {
+            delete servers[name];
+            // Without its own `[container]` header the table exists only through its entries, so
+            // removing the last one removes the table too.
+            if (Object.keys(servers).length === 0 && after[container] === undefined) delete expected[container];
+        }
     } else {
         const renderedValue = (parseToml(renderedBlock)[container] as Record<string, unknown> | undefined)?.[name];
         if (!isRecord(expected[container])) expected[container] = {};

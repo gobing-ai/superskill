@@ -4,7 +4,7 @@ name: Apply server ownership through native MCP configuration writers
 status: done
 template: standard
 created_at: 2026-12-29T20:18:16.031Z
-updated_at: "2026-12-30T18:29:06.314Z"
+updated_at: "2026-12-30T19:29:49.194Z"
 feature_id: G6
 priority: P0
 
@@ -164,6 +164,11 @@ Verification repairs, second pass (2026-12-30):
 
 **Owner identity across commands (feature G6 audit).** `superskill install` recorded the plugin name as owner while `superskill mcp` recorded the plugin root's absolute path, so `mcp uninstall <plugin root>` refused the server with `unowned-entry`. `mcpOwnerLabel` in `apps/cli/src/commands/mcp.ts` now uses the manifest name for a plugin root; standalone files keep their path. Covered by the cross-command test in `apps/cli/tests/commands/install.integration.test.ts`.
 
+**Follow-up (2026-12-30).** Two gaps closed after the first landing:
+
+- `mcp uninstall` of the only server in a TOML config (Codex, Grok) always failed with `conflict (unsafe-splice)` and exit 2. `spliceTomlEntry` (`packages/core/src/mcp/writers.ts`) compared the result with an empty container table that TOML drops along with its last entry; it now expects the container to be gone. The test "removes the only server in the file, restoring the original bytes" failed before the fix.
+- `superskill mcp` had no user documentation. Added `docs/help/cmd_mcp.md`, linked from `README.md`, `docs/help/index.md` and `docs/help2/index.md`.
+
 ### Testing
 
 **Pipeline verify results**
@@ -172,7 +177,7 @@ Verification repairs, second pass (2026-12-30):
 
 | Requirement | Status | Evidence |
 |-------------|--------|----------|
-| R1 | MET | packages/core/src/mcp/writers.ts:444, packages/core/src/mcp/install.ts:314, apps/cli/src/commands/install.ts:1348 |
+| R1 | MET | packages/core/src/mcp/writers.ts:450, packages/core/src/mcp/install.ts:314, apps/cli/src/commands/install.ts:1348 |
 | R2 | MET | packages/core/src/mcp/ownership.ts:158, packages/core/src/mcp/ownership.ts:203 |
 
 | Acceptance Criteria | Status | Evidence Type | Evidence |

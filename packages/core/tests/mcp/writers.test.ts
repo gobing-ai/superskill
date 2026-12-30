@@ -123,6 +123,15 @@ describe('spliceMcpEntry — TOML (R1)', () => {
         expect(Object.keys(after.mcp_servers)).toEqual(['mine']);
     });
 
+    it('removes the only server in the file, restoring the original bytes', () => {
+        const block = '[mcp_servers.ours]\nurl = "https://example.com/mcp"\n';
+        for (const original of ['', '# my settings\nmodel = "gpt-5"\n', '[mcp_servers]\n']) {
+            const inserted = spliceMcpEntry(original, 'toml', 'ours', block);
+            expect(inserted).toContain('[mcp_servers.ours]');
+            expect(spliceMcpEntry(inserted, 'toml', 'ours', null)).toBe(original);
+        }
+    });
+
     it('refuses inline tables and dotted keys as unsafe-splice', () => {
         for (const text of ['mcp_servers = { mine = { command = "node" } }\n', 'mcp_servers.mine.command = "node"\n']) {
             let caught: McpSpliceError | undefined;

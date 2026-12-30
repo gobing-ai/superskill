@@ -28,6 +28,7 @@ Two layers:
 | [`command` command](cmd_command.md) | Manage slash command definitions |
 | [`hook` command](cmd_hook.md) | Manage hook definitions (includes `emit`, `run`) |
 | [`magent` command](cmd_magent.md) | Manage main-agent configurations |
+| [`mcp` command](cmd_mcp.md) | Install, verify, and uninstall MCP servers |
 
 ### Reference
 
@@ -49,7 +50,8 @@ superskill
 ├── skill <op> <name>         # skill definitions (+ package, migrate)
 ├── command <op> <name>       # slash command definitions
 ├── hook <op> <name>          # hook definitions (+ emit, run)
-└── magent <op> <name>        # main-agent configs
+├── magent <op> <name>        # main-agent configs
+└── mcp <op> [source]         # MCP servers
 ```
 
 The five type commands (`agent`, `skill`, `command`, `hook`, `magent`) share a common five-operation lifecycle:

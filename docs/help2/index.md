@@ -46,6 +46,7 @@ New to superskill? Follow the [quick start](./quick-start.md). Installing on a n
 | `superskill agent` | [agent](./agent.md) | Subagent definitions |
 | `superskill hook` | [hook](./hook.md) | Hook definitions, emit, and the runtime dispatcher |
 | `superskill magent` | [magent](./magent.md) | Main-agent configurations |
+| `superskill mcp` | [mcp](../help/cmd_mcp.md) | Install, verify, list, and uninstall MCP server entries |
 
 Three more top-level commands round out the CLI: `update` (re-install stale plugins and apply
 stale lock-tracked skills), `doctor` (read-only inspection of the opt-in Sand-host layout), and `script`
@@ -64,6 +65,7 @@ superskill
 ├── command <op> <name>         # slash command definitions
 ├── hook <op> <name>            # hook definitions (+ emit/run)
 ├── magent <op> <name>          # main-agent configs
+├── mcp <op>                    # MCP server entries
 └── script <op>                 # plugin script path/run/convert/verify
 ```
 
