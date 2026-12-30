@@ -71,13 +71,13 @@ tool when Read denies `.superskill`).
 | Agent | Engine | Notes |
 | ------- | -------- | ------- |
 | **Claude Code** | `claude plugin marketplace add` + `claude plugin install` | Native plugin system — handles all entity types automatically |
-| **Codex** | rulesync | `codex` → `codexcli` |
-| **Pi** | rulesync + superskill shim | Subagents adapted as Skills 2.0 skill directories; Pi native agents written directly to `~/.pi/agent/agents/` |
-| **omp** | rulesync + superskill shim | `omp` → `pi` surrogate for rulesync, then copy to `~/.omp/`; omp also reads from other agent dirs |
-| **OpenCode** | rulesync | `opencode` → `opencode` |
-| **Antigravity IDE** | rulesync (two-pass) | Skills via `TARGET_TO_RULESYNC` → `codexcli` (shared `~/.agents/skills/`); hooks via `TARGET_TO_RULESYNC_HOOKS` → `antigravity-ide` (native `~/.gemini/config/hooks.json`) |
-| **Antigravity CLI** | rulesync (two-pass) | Skills → `codexcli` (shared `~/.agents/skills/`); hooks → `antigravity-cli` (native `.agents/hooks.json` project). commands/subagents not supported by rulesync for this target |
-| **Hermes** | rulesync + superskill shim | `hermes` → `opencode` surrogate for rulesync, then copy to `~/.hermes/`; hooks format is HOOK.yaml not hooks.json |
+| **Codex** | superskill skill writer + hook merge | `.agents/skills/`; hooks in `.codex/hooks.json` |
+| **Pi** | superskill skill writer + native hook modules | Shared `.agents/skills/`; Pi native agents under `~/.pi/agent/agents/` |
+| **omp** | native plugin install + native hook modules | Native plugin cache under `~/.omp/plugins/cache/` |
+| **OpenCode** | superskill skill writer + native hook modules | `.opencode/skills/` (project) / `.config/opencode/skills/` (global), OpenCode commands, per-plugin hook modules |
+| **Antigravity IDE** | superskill skill writer + hook merge | Skills via shared `.agents/skills/` (project) or `~/.gemini/config/skills/` (global); hooks in the `superskill-<plugin>` group of `.agents/hooks.json` / `.gemini/config/hooks.json` |
+| **Antigravity CLI** | superskill skill writer + hook merge | Skills via shared `.agents/skills/` (project) or `~/.gemini/antigravity-cli/skills/` (global); hooks in `.agents/hooks.json` project / `.gemini/config/hooks.json` global |
+| **Hermes** | superskill copy + canonical hook merge | Copies `opencode` skill output to `~/.hermes/`; merges the canonical `hooks.json` |
 | **OpenClaw** | implicit (via `~/.agents/skills/`) | Reads skills from `~/.agents/skills/` (shared root with codex/opencode in global mode). No dedicated dispatch needed. |
 
 Since `@gobing-ai/ts-ai-runner@0.3.21`, `omp`, `hermes`, and `antigravity-cli` are canonical `AgentName` values — slash-command dialect translation maps 1:1. Only `antigravity-ide` still bridges through `opencode`.

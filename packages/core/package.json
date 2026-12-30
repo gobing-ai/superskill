@@ -1,7 +1,7 @@
 {
     "name": "@gobing-ai/superskill-core",
     "version": "0.4.10",
-    "description": "Core domain logic for superskill: content, quality, pipeline, targets, marketplace, mapper, rulesync.",
+    "description": "Core domain logic for superskill: content, quality, pipeline, targets, marketplace, mapper, skill writer.",
     "keywords": [
         "superskill",
         "core",
@@ -25,7 +25,6 @@
     "dependencies": {
         "@gobing-ai/ts-ai-runner": "catalog:",
         "@gobing-ai/ts-runtime": "catalog:",
-        "rulesync": "^8.28.1",
         "yaml": "^2.9.0",
         "zod": "^3.25.0"
     },

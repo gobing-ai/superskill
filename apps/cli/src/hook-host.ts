@@ -16,6 +16,7 @@
  */
 
 import type { StopProfile } from '../../../plugins/cc/scripts/anti-hallucination/ah_guard';
+import { ANTIGRAVITY_TOOL_TABLE, antigravityCanonicalToolName } from './hooks';
 
 /** What a host adapter produces: stdout text, optional stderr, exit code. */
 export interface HookHostOutput {
@@ -34,15 +35,40 @@ export interface NeutralHookResult {
 
 /**
  * Which host fired the hook. `SUPERSKILL_HOOK_HOST` wins (superskill's generated omp modules set
- * `omp`, its generated Pi extensions set `pi`); else Claude Code is recognized by `CLAUDE_PROJECT_DIR`; anything else is `generic`
- * (Codex, Hermes, Antigravity, …), which honors Claude-style Stop JSON and the exit-2 block.
+ * `omp`, its generated Pi extensions set `pi`); an Antigravity payload shape wins over inherited
+ * variables such as `CLAUDE_PROJECT_DIR`; else Claude Code is recognized by `CLAUDE_PROJECT_DIR`;
+ * anything else is `generic` (Codex, Hermes, …, which honor Claude-style Stop JSON and the exit-2 block).
  */
-export type HookHost = 'claude' | 'omp' | 'pi' | 'generic';
+export type HookHost = 'claude' | 'omp' | 'pi' | 'antigravity' | 'generic';
 
-/** Resolve the {@link HookHost} for this invocation from its environment (see {@link HookHost}). */
-export function detectHookHost(env: NodeJS.ProcessEnv): HookHost {
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** True for an Antigravity stdin payload: `hookEventName` with `conversationId` or `toolCall`. */
+export function isAntigravityPayload(stdinText: string): boolean {
+    try {
+        const parsed = JSON.parse(stdinText);
+        if (!isRecord(parsed)) return false;
+        return 'hookEventName' in parsed && ('conversationId' in parsed || 'toolCall' in parsed);
+    } catch {
+        return false;
+    }
+}
+
+/** Resolve the {@link HookHost} for this invocation from its environment and stdin payload. */
+export function detectHookHost(env: NodeJS.ProcessEnv, stdinText?: string): HookHost {
     const declared = env.SUPERSKILL_HOOK_HOST;
-    if (declared === 'claude' || declared === 'omp' || declared === 'pi' || declared === 'generic') return declared;
+    if (
+        declared === 'claude' ||
+        declared === 'omp' ||
+        declared === 'pi' ||
+        declared === 'generic' ||
+        declared === 'antigravity'
+    ) {
+        return declared;
+    }
+    if (stdinText !== undefined && isAntigravityPayload(stdinText)) return 'antigravity';
     return env.CLAUDE_PROJECT_DIR ? 'claude' : 'generic';
 }
 
@@ -121,6 +147,9 @@ export function normalizeHookPayload(stdinText: string, env: NodeJS.ProcessEnv, 
     if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return stdinText;
     const event = parsed as Record<string, unknown>;
     if ('hook_event_name' in event || 'tool_name' in event) return stdinText;
+    if ('hookEventName' in event && ('conversationId' in event || 'toolCall' in event)) {
+        return JSON.stringify(normalizeAntigravityPayload(event, cwd));
+    }
     const piType = str(event.type);
     const isPiShape = 'toolName' in event || piType in PI_EVENT_TO_CANONICAL || env.SUPERSKILL_HOOK_EVENT !== undefined;
     if (!isPiShape) return stdinText;
@@ -146,13 +175,39 @@ export function normalizeHookPayload(stdinText: string, env: NodeJS.ProcessEnv, 
 }
 
 /**
+ * Normalize an Antigravity payload (`hookEventName`, `conversationId`, `toolCall`) into the canonical
+ * Claude-shaped payload a hook script reads. `toolCall.name` maps back through the Antigravity tool
+ * table; its `args` become the canonical tool input. `cwd` is the payload's own, else the process cwd.
+ */
+function normalizeAntigravityPayload(event: Record<string, unknown>, cwd: string): Record<string, unknown> {
+    const out: Record<string, unknown> = { cwd: str(event.cwd) || cwd, host_event: event };
+    const eventName = str(event.hookEventName);
+    if (eventName) out.hook_event_name = eventName;
+    const toolCall = isRecord(event.toolCall) ? event.toolCall : null;
+    if (toolCall) {
+        const agyName = str(toolCall.name);
+        const canonical = agyName ? antigravityCanonicalToolName(agyName) : null;
+        const row = canonical ? ANTIGRAVITY_TOOL_TABLE[canonical] : undefined;
+        out.tool_name = canonical ?? agyName;
+        const args = isRecord(toolCall.args) ? toolCall.args : {};
+        out.tool_input = row ? row.input(args) : args;
+    }
+    const transcript = str(event.transcriptPath);
+    if (transcript) out.transcript_path = transcript;
+    const conversationId = str(event.conversationId);
+    if (conversationId) out.session_id = conversationId;
+    if (typeof event.continuationActive === 'boolean') out.stop_hook_active = event.continuationActive;
+    return out;
+}
+
+/**
  * Re-express a Claude-native PreToolUse `permissionDecision` JSON through the exit-code channel
  * for hosts other than Claude Code. Codex rejects `permissionDecision:"allow"`/`"ask"` (it marks
  * the hook run failed) and omp's generated hook modules block only on exit 2, so: deny/ask →
  * exit 2 + the reason on stderr (an unconfirmable ask fails closed), allow → empty stdout at
  * exit 0. Returns null for any other output (Stop decisions, `updatedInput` rewrites, silence).
  */
-export function preToolUseByExitCode(output: string): HookHostOutput | null {
+export function preToolUseByExitCode(output: string, host: HookHost = 'generic'): HookHostOutput | null {
     let parsed: unknown;
     try {
         parsed = JSON.parse(output);
@@ -165,10 +220,22 @@ export function preToolUseByExitCode(output: string): HookHostOutput | null {
         systemMessage?: unknown;
     };
     if (hso?.hookEventName !== 'PreToolUse' || hso.updatedInput !== undefined) return null;
+    const reason = [hso.permissionDecisionReason, systemMessage].find((r) => typeof r === 'string' && r.trim());
+    if (host === 'antigravity') {
+        if (hso.permissionDecision === 'deny' || hso.permissionDecision === 'ask') {
+            return {
+                output: JSON.stringify({
+                    decision: hso.permissionDecision,
+                    reason: (reason as string | undefined) ?? 'blocked by PreToolUse hook',
+                }),
+                exitCode: 0,
+            };
+        }
+        return { output: '', exitCode: 0 };
+    }
     if (hso.permissionDecision !== 'deny' && hso.permissionDecision !== 'ask') {
         return { output: '', exitCode: 0 };
     }
-    const reason = [hso.permissionDecisionReason, systemMessage].find((r) => typeof r === 'string' && r.trim());
     return { output: '', exitCode: 2, stderr: (reason as string | undefined) ?? 'blocked by PreToolUse hook' };
 }
 
@@ -248,7 +315,9 @@ const DECISION_JSON_EVENTS = new Set(['Stop', 'SubagentStop', 'UserPromptSubmit'
  * | event | `deny`/`block` | `ask` | `allow` |
  * | --- | --- | --- | --- |
  * | `PreToolUse`, Claude Code | `permissionDecision:"deny"` JSON, exit 0 | `permissionDecision:"ask"` JSON, exit 0 | nothing |
+ * | `PreToolUse`, Antigravity | `{"decision":"deny","reason"}`, exit 0 | `{"decision":"ask","reason"}`, exit 0 | nothing |
  * | `PreToolUse`, other hosts | exit 2, reason on stderr | exit 2, reason on stderr (cannot confirm — fails closed) | nothing |
+ * | `Stop`, Antigravity | `{"decision":"continue","reason"}`, exit 0 | as allow | nothing |
  * | `Stop`/`SubagentStop`/`UserPromptSubmit`/`PostToolUse`, Claude Code / generic | `{"decision":"block","reason"}` (`"deny"` under `--profile deny`), exit 0 | as allow | nothing |
  * | the same events, omp | exit 2, reason on stderr | as allow | nothing |
  * | any event, Pi | `{"decision":"deny","reason"}` stdout, exit 0 | PreToolUse: `{"decision":"ask","reason"}`; else as allow | nothing |
@@ -271,6 +340,28 @@ export function translateHookResult(
 ): HookHostOutput {
     const reason = result.reason ?? 'blocked by hook';
     const stop = result.decision === 'deny' || result.decision === 'block';
+    if (host === 'antigravity') {
+        // agy blocks only on exit 0 + a decision JSON on stdout; a non-zero exit counts as a failed
+        // hook and the call proceeds. PreToolUse answers deny|ask; Stop continues with its reason;
+        // PostToolUse and the remaining events have no block channel on agy.
+        if (event === 'PreToolUse') {
+            if (stop) return { output: JSON.stringify({ decision: 'deny', reason }), exitCode: 0 };
+            if (result.decision === 'ask') {
+                return {
+                    output: JSON.stringify({
+                        decision: 'ask',
+                        reason: result.reason ?? 'confirm this tool call',
+                    }),
+                    exitCode: 0,
+                };
+            }
+            return { output: '', exitCode: 0 };
+        }
+        if (event === 'Stop' && stop) {
+            return { output: JSON.stringify({ decision: 'continue', reason }), exitCode: 0 };
+        }
+        return { output: '', exitCode: 0 };
+    }
     if (host === 'pi') {
         if (stop) return { output: JSON.stringify({ decision: 'deny', reason }), exitCode: 0 };
         if (result.decision === 'ask' && event === 'PreToolUse') {

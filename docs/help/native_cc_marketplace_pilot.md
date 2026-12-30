@@ -138,13 +138,13 @@ When upstream changes or new releases occur:
   ```bash
   superskill install cc --dry-run --verbose
   ```
-  Previews all transformations, rulesync mappings, and target write paths without modifying the filesystem.
+  Previews all transformations, skill writer plans, and target write paths without modifying the filesystem.
 
 ### 4.3 Three-Tier Lifecycle Model
 
 | Tier | Lifecycle Stage | Responsibility | Mechanism |
 |------|-----------------|----------------|-----------|
-| **1. Content Installation** | Placement of skill/command files onto disk | Superskill CLI / Host Package Manager | Per-host writers, `rulesync`, `claude plugin install` |
+| **1. Content Installation** | Placement of skill/command files onto disk | Superskill CLI / Host Package Manager | Native writers (`skill-writer.ts`, `hooks.ts`, `mcp/`), `claude plugin install` |
 | **2. Host Registration** | Registration into host slash command catalog | Target Host Platform | Reading manifests, `claude plugin` registry, or Grok Bot register handoff |
 | **3. Per-Bot / Session Enablement** | Enabling plugin for specific bot/conversation | Operator / Host GUI | Claude `/plugin enable`, Grok Bot `Settings > Plugins > Yours` |
 
@@ -157,11 +157,11 @@ When upstream changes or new releases occur:
 | **Claude Code** | `claude plugin install cc@superskill` | `superskill install cc --targets claude` | Skills, Commands, Agents, Hooks | Native plugin installer requires local `claude` CLI on PATH. |
 | **Codex** | Via configured plugin source | `superskill install cc --targets codex` | Skills (`~/.agents/skills/`), Prompts, Agents | Commands/subagents adapted to Skills 2.0; hooks omitted (unsupported). |
 | **Pi** | Via native `extensions.pi` | `superskill install cc --targets pi` | Skills, Prompts, Native Agents, Extensions | Native agents placed in `~/.pi/agent/agents/`; hooks use extension format. |
-| **omp** | `omp plugin install` | `superskill install cc --targets omp` | Skills, Commands, Agents, Extensions | Native plugin tree cache; rulesync fallback for shared skills. |
+| **omp** | `omp plugin install` | `superskill install cc --targets omp` | Skills, Commands, Agents, Extensions | Native plugin tree cache; hook modules generated per plugin. |
 | **Grok** | `grok plugin install` | `superskill install cc --targets grok` | Skills, Native Plugin Tree | Native colon slash `/cc:cmd` vs hyphen `/cc-cmd`; prefer colon form. |
-| **OpenCode** | Via config sources | `superskill install cc --targets opencode` | Skills, Commands, Agents | Standard rulesync output to `~/.config/opencode/`. |
-| **Antigravity CLI** | Ambient config discovery | `superskill install cc --targets antigravity-cli` | Skills (`~/.gemini/antigravity-cli/skills/`), Hooks | Commands/subagents dropped by rulesync; hooks emitted to `.agents/hooks.json`. |
-| **Antigravity IDE** | Workspace plugin | `superskill install cc --targets antigravity-ide` | Skills (`~/.gemini/config/skills/`), Workflows, Hooks | Two-pass rulesync: skills via codexcli, hooks via antigravity-ide. |
+| **OpenCode** | Via config sources | `superskill install cc --targets opencode` | Skills, Commands, Agents | Native skill writer output under `~/.config/opencode/`; per-plugin hook modules. |
+| **Antigravity CLI** | Ambient config discovery | `superskill install cc --targets antigravity-cli` | Skills (`~/.gemini/antigravity-cli/skills/`), Hooks | Skills from the native skill writer; hooks merged into the `superskill-<plugin>` group of `.gemini/config/hooks.json` (global) or `.agents/hooks.json` (project). |
+| **Antigravity IDE** | Workspace plugin | `superskill install cc --targets antigravity-ide` | Skills (`~/.gemini/config/skills/`), Workflows, Hooks | Skills from the native skill writer; hooks merged by owner like the CLI target. |
 | **Hermes** | File discovery | `superskill install cc --targets hermes` | Skills (`~/.hermes/skills/`), Hooks (`HOOK.yaml`) | Surrogate copy from opencode; hooks adapted to HOOK.yaml format. |
 | **Grok Bot (Opt-in)**| N/A (VPS Sand host) | `superskill install cc --targets grok-bot` | Workflows (`<sandRoot>/workflows/`) | **Filesystem placement only.** Excluded from `--targets all`. Slash registration requires host handoff; no VPS GUI testing from local runner. |
 

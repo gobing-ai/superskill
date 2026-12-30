@@ -43,9 +43,10 @@ describe('applyHookTargetPolicy', () => {
     } as Cfg;
 
     it('drops cc/anti-hallucination for targets that cannot prevent stop', () => {
-        // WHY: OpenCode/omp/pi/Grok have no prevent-stop capability — emitting the hook there is a
+        // WHY: OpenCode/omp/pi/Grok have no prevent-stop capability and Antigravity has no
+        // transcript payload it could read (task 0192 R5) — emitting the hook there is a
         // false-security no-op + per-stop spawn. The policy omits them, so they emit nothing.
-        for (const t of ['opencode', 'omp', 'pi', 'grok']) {
+        for (const t of ['opencode', 'omp', 'pi', 'grok', 'antigravity-cli', 'antigravity-ide']) {
             const out = applyHookTargetPolicy(stopConfig, t);
             expect(out.hooks?.Stop ?? []).toHaveLength(0);
         }
@@ -59,12 +60,10 @@ describe('applyHookTargetPolicy', () => {
         }
     });
 
-    it('appends --profile deny for Antigravity (Gemini AfterAgent contract)', () => {
+    it('appends no --profile for Antigravity, which no longer emits cc/anti-hallucination (task 0192 R5)', () => {
         for (const t of ['antigravity-cli', 'antigravity-ide']) {
             const out = applyHookTargetPolicy(stopConfig, t);
-            expect(out.hooks?.Stop?.[0]?.hooks?.[0]?.command).toBe(
-                'superskill hook run cc anti-hallucination --profile deny',
-            );
+            expect(out.hooks?.Stop ?? []).toHaveLength(0);
         }
     });
 
@@ -86,8 +85,6 @@ describe('applyHookTargetPolicy', () => {
 
     it('lists exactly the prevent-stop targets for cc/anti-hallucination', () => {
         expect(Object.keys(HOOK_TARGET_POLICY['cc/anti-hallucination'] ?? {}).sort()).toEqual([
-            'antigravity-cli',
-            'antigravity-ide',
             'claude',
             'codex',
             'hermes',

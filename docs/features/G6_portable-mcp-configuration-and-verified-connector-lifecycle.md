@@ -2,11 +2,11 @@
 schema_version: 1
 id: "G6"
 name: "Portable MCP configuration and verified connector lifecycle"
-status: backlog
+status: active
 priority: P2
 tags: []
 created_at: "2026-12-29T20:11:15.643Z"
-updated_at: "2026-12-29T22:18:54.795Z"
+updated_at: "2026-12-30T02:09:27.237Z"
 ---
 
 # G6: Portable MCP configuration and verified connector lifecycle
@@ -120,7 +120,7 @@ Feature: Portable MCP configuration and verified connector lifecycle
 | 0188 | Distinguish Grok bundles from verified hosted connector setups | todo |
 | 0189 | Recover partial MCP updates and protect concurrent edits | todo |
 | 0187 | Verify consent and tool discovery with redacted target receipts | todo |
-| 0185 | Inventory MCP target capabilities and normalize server definitions | todo |
+| 0185 | Inventory MCP target capabilities and normalize server definitions | testing |
 <!-- END AUTO-GENERATED -->
 
 ## Notes
@@ -128,4 +128,5 @@ Feature: Portable MCP configuration and verified connector lifecycle
 ## History
 
 - 2026-12-29T21:54:18.845Z moved J → G6 (system)
+- 2026-12-30T02:09:27.237Z backlog → active (system)
 

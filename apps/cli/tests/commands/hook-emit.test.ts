@@ -119,18 +119,18 @@ describe('hookEmit — single-target hook emission (F029)', () => {
         );
     });
 
-    it('emits codex hooks via runRulesync for a rulesync-supported target', async () => {
+    it('emits codex hooks via runSkillWriter for a rulesync-supported target', async () => {
         const workspace = createTempWorkspace();
         createPlugin(workspace, 'codexhooks');
 
         const stdout = spyOn(process.stdout, 'write').mockImplementation(() => true);
-        // Codex is a rulesync-supported target — runRulesync writes to global (homedir) by default,
+        // Codex is a rulesync-supported target — runSkillWriter writes to global (homedir) by default,
         // so use project scope to keep the artifact inside the temp workspace.
         await hookEmit({ name: 'codexhooks', target: 'codex', global: false, dryRun: false });
         const output = stdout.mock.calls.map((c) => String(c[0])).join('');
         stdout.mockRestore();
 
-        // runRulesync ran and produced output. The output message either reports emitted hooks
+        // runSkillWriter ran and produced output. The output message either reports emitted hooks
         // or "no mappable hooks" — both are valid signals that the rulesync path was taken.
         expect(output).toMatch(/codex|hook/);
     });

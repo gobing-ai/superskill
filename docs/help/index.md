@@ -76,13 +76,13 @@ Each operation is detailed in its command page, including usage, options, implem
 | Target | Engine | Output location |
 |--------|--------|-----------------|
 | `claude` | Direct `claude plugin install` | Claude Code marketplace |
-| `codex` | rulesync | `~/.agents/skills/` |
-| `pi` | rulesync + superskill hooks | Pi native format |
-| `omp` | superskill copy (via `pi` surrogate) | `~/.omp/agent/skills/` |
-| `opencode` | rulesync | `~/.agents/skills/` |
-| `antigravity-cli` | rulesync | `~/.gemini/antigravity-cli/skills/` |
-| `antigravity-ide` | rulesync | `~/.gemini/config/skills/` |
-| `hermes` | superskill copy (via `opencode` surrogate) | `~/.hermes/skills/` |
+| `codex` | superskill skill writer + hook merge | `~/.agents/skills/` |
+| `pi` | superskill skill writer + native hook modules | Pi native format |
+| `omp` | native plugin install + native hook modules | `~/.omp/agent/skills/` |
+| `opencode` | superskill skill writer + native hook modules | `~/.config/opencode/skills/` |
+| `antigravity-cli` | superskill skill writer + hook merge | `~/.gemini/antigravity-cli/skills/` |
+| `antigravity-ide` | superskill skill writer + hook merge | `~/.gemini/config/skills/` |
+| `hermes` | superskill copy + canonical hook merge | `~/.hermes/skills/` |
 | `openclaw` | implicit (reads `~/.agents/skills/`) | Shared skills root — no dedicated dispatch |
 
 See [entity locations](entity_locations.md) for the full per-target directory table (global + project-level).

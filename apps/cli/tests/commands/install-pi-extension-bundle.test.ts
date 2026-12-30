@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
-import type { RulesyncOptions, Target } from '@gobing-ai/superskill-core';
+import type { SkillWriterOptions, Target } from '@gobing-ai/superskill-core';
 import { executeInstall } from '../../src/commands/install';
 
 /**
@@ -76,11 +76,11 @@ describe('executeInstall — pi extension bundling', () => {
     }, 20_000);
 
     it('bundles the pi extension so the relative-import sibling is inlined (no dangling import)', async () => {
-        const mockRunRulesync = async (
+        const mockRunSkillWriter = async (
             _targets: Target[],
             _features: string[],
             _inputRoot: string,
-            _options: RulesyncOptions,
+            _options: SkillWriterOptions,
         ) => ({
             rulesCount: 0,
             rulesPaths: [],
@@ -106,7 +106,7 @@ describe('executeInstall — pi extension bundling', () => {
             'demo',
             ['pi'],
             { pluginPath: tmpPlugin, outputRoot: tmpHome, global: false, dryRun: false, verbose: false },
-            { runRulesync: mockRunRulesync },
+            { runSkillWriter: mockRunSkillWriter },
         );
 
         const extPath = join(tmpHome, '.pi', 'agent', 'plugins', 'demo', 'entry.ts');

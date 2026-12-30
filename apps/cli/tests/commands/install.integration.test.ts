@@ -12,7 +12,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { RulesyncOptions, Target } from '@gobing-ai/superskill-core';
+import type { SkillWriterOptions, Target } from '@gobing-ai/superskill-core';
 import {
     computeContentHash,
     getEnvVar,
@@ -74,14 +74,14 @@ describe('executeInstall', () => {
     it('resolves plugin via marketplace and cleans staging after target mapping', async () => {
         const { marketplacePath } = setupPluginDir();
 
-        let capturedOptions: RulesyncOptions | undefined;
+        let capturedOptions: SkillWriterOptions | undefined;
         const inputRoots: string[] = [];
         const featureSets: string[][] = [];
-        const mockRunRulesync = async (
+        const mockRunSkillWriter = async (
             _targets: Target[],
             _features: string[],
             inputRoot: string,
-            options: RulesyncOptions,
+            options: SkillWriterOptions,
         ) => {
             capturedOptions = options;
             inputRoots.push(inputRoot);
@@ -121,7 +121,7 @@ describe('executeInstall', () => {
             'demo',
             ['codex', 'pi'],
             { marketplacePath, global: true, dryRun: true, verbose: false },
-            { runRulesync: mockRunRulesync },
+            { runSkillWriter: mockRunSkillWriter },
         );
 
         expect(inputRoots).toHaveLength(2);
@@ -142,7 +142,7 @@ describe('executeInstall', () => {
         const { marketplacePath } = setupPluginDir();
 
         const allCapturedFeatures: string[][] = [];
-        const mockRunRulesync = async (_targets: Target[], features: string[]) => {
+        const mockRunSkillWriter = async (_targets: Target[], features: string[]) => {
             allCapturedFeatures.push([...features]);
             return {
                 rulesCount: 0,
@@ -170,7 +170,7 @@ describe('executeInstall', () => {
             'demo',
             ['codex'],
             { marketplacePath, global: false, dryRun: true, verbose: false },
-            { runRulesync: mockRunRulesync },
+            { runSkillWriter: mockRunSkillWriter },
         );
         // plugin-min has no mcp.json (mcp omitted) and no hooks.json (hooks pass skipped). Hooks are
         // now requested in a SEPARATE pass gated on mapResult.hooks, so a hookless plugin makes a
@@ -180,13 +180,13 @@ describe('executeInstall', () => {
         expect(allCapturedFeatures.some((f) => f.includes('hooks'))).toBe(false);
     });
 
-    it("includes 'mcp' feature only when the plugin actually ships an mcp.json", async () => {
+    it('0186: MCP entries leave rulesync — a plugin mcp.json no longer adds the mcp feature', async () => {
         const { marketplacePath, pluginDir } = setupPluginDir();
         // Add an mcp.json so the mapper reports mcp: true
         writeFileSync(join(pluginDir, 'mcp.json'), JSON.stringify({ mcpServers: {} }));
 
         const allCapturedFeatures: string[][] = [];
-        const mockRunRulesync = async (_targets: Target[], features: string[]) => {
+        const mockRunSkillWriter = async (_targets: Target[], features: string[]) => {
             allCapturedFeatures.push([...features]);
             return {
                 rulesCount: 0,
@@ -214,18 +214,51 @@ describe('executeInstall', () => {
             'demo',
             ['codex'],
             { marketplacePath, global: false, dryRun: true, verbose: false },
-            { runRulesync: mockRunRulesync },
+            { runSkillWriter: mockRunSkillWriter },
         );
-        // mcp present (no hooks.json) → main pass carries skills+mcp; still no hooks pass.
-        expect(allCapturedFeatures).toEqual([['skills', 'mcp']]);
-        expect(allCapturedFeatures.some((f) => f.includes('hooks'))).toBe(false);
+        // Task 0186: rulesync must never receive the mcp feature (it replaces the whole MCP table).
+        expect(allCapturedFeatures).toEqual([['skills']]);
+        expect(allCapturedFeatures.some((f) => f.includes('mcp'))).toBe(false);
+    });
+
+    it('0186 AC1: install keeps a pre-existing user MCP server in the codex config (fails before the fix)', async () => {
+        const { marketplacePath, pluginDir } = setupPluginDir();
+        writeFileSync(
+            join(pluginDir, 'mcp.json'),
+            JSON.stringify({ mcpServers: { demo: { command: 'node', args: ['demo.js'] } } }),
+        );
+        const outRoot = join(tmpDir, 'mcp-preserve');
+        mkdirSync(join(outRoot, '.codex'), { recursive: true });
+        const config = join(outRoot, '.codex', 'config.toml');
+        const before = '# user comment\nmodel = "gpt-5"\n\n[mcp_servers.mine]\ncommand = "node"\nargs = ["mine.js"]\n';
+        writeFileSync(config, before);
+        const fakeHome = join(tmpDir, 'home-mcp');
+        mkdirSync(fakeHome, { recursive: true });
+        const origHomeDir = getEnvVar('HOME_DIR');
+        setEnvVar('HOME_DIR', fakeHome);
+        try {
+            await executeInstall('demo', ['codex'], {
+                marketplacePath,
+                global: false,
+                dryRun: false,
+                verbose: false,
+                outputRoot: outRoot,
+            });
+        } finally {
+            if (origHomeDir === undefined) removeEnvVar('HOME_DIR');
+            else setEnvVar('HOME_DIR', origHomeDir);
+        }
+        const after = readFileSync(config, 'utf-8');
+        expect(after).toContain('# user comment');
+        expect(after).toContain('[mcp_servers.mine]');
+        expect(after).toContain('[mcp_servers.demo]');
     });
 
     it('filters out claude/hermes/omp from rulesync call', async () => {
         const { marketplacePath } = setupPluginDir();
 
         const capturedTargets: Target[] = [];
-        const mockRunRulesync = async (targets: Target[]) => {
+        const mockRunSkillWriter = async (targets: Target[]) => {
             capturedTargets.push(...targets);
             return {
                 rulesCount: 0,
@@ -254,7 +287,7 @@ describe('executeInstall', () => {
             ['claude', 'hermes', 'omp', 'codex'],
             // The repo's own CLAUDE.md is a symlink, which planning refuses; preview into a clean root.
             { marketplacePath, global: false, dryRun: true, verbose: false, outputRoot: join(tmpDir, 'filter-out') },
-            { runRulesync: mockRunRulesync },
+            { runSkillWriter: mockRunSkillWriter },
         );
         expect(capturedTargets).toEqual(['codex', 'opencode']);
     });
@@ -269,7 +302,7 @@ describe('executeInstall', () => {
         // rulesync call rather than from the filesystem afterwards.
         let capturedInputRoot = '';
         let skillContent = '';
-        const mockRunRulesync = async (_targets: Target[], _features: string[], inputRoot: string) => {
+        const mockRunSkillWriter = async (_targets: Target[], _features: string[], inputRoot: string) => {
             capturedInputRoot = inputRoot;
             skillContent = readFileSync(join(inputRoot, '.rulesync', 'skills', 'demo-run', 'SKILL.md'), 'utf-8');
             return {
@@ -298,7 +331,7 @@ describe('executeInstall', () => {
             'demo',
             ['codex'],
             { marketplacePath, global: false, dryRun: true, verbose: false },
-            { runRulesync: mockRunRulesync },
+            { runSkillWriter: mockRunSkillWriter },
         );
 
         // Same relative `.rulesync/.targets/<target>` shape under the ephemeral parent.
@@ -349,7 +382,7 @@ describe('executeInstall', () => {
     it('dry-run mode prints message', async () => {
         const { marketplacePath } = setupPluginDir();
 
-        const mockRunRulesync = async () => ({
+        const mockRunSkillWriter = async () => ({
             rulesCount: 0,
             rulesPaths: [],
             ignoreCount: 0,
@@ -382,7 +415,7 @@ describe('executeInstall', () => {
                 'demo',
                 ['codex'],
                 { marketplacePath, global: false, dryRun: true, verbose: false },
-                { runRulesync: mockRunRulesync },
+                { runSkillWriter: mockRunSkillWriter },
             );
         } finally {
             process.stdout.write = origWrite;
@@ -576,15 +609,15 @@ describe('executeInstall', () => {
         //      "no hooks" variant — gated to fire once per target by the post-loop echo
         //      suppression at install.ts (R-suppress).
         // Both should appear exactly once in verbose mode. We assert each independently.
-        const piRulesyncLines = output.match(/^\s*pi: \d+ skill\(s\) at .+$/gm) ?? [];
+        const piSkillLines = output.match(/^\s*pi: \d+ skill\(s\) at .+$/gm) ?? [];
         const piHookLines =
             output.match(/^\s*pi: (?:no hooks in plugin|no mappable hooks|.+? hook\(s\) emitted)/gm) ?? [];
-        const hermesRulesyncLines = output.match(/^\s*hermes: \d+ skill\(s\) at .+$/gm) ?? [];
+        const hermesSkillLines = output.match(/^\s*hermes: \d+ skill\(s\) at .+$/gm) ?? [];
         const hermesHookLines =
             output.match(/^\s*hermes: (?:no hooks in plugin|no hooks to install|.+? hook\(s\) copied)/gm) ?? [];
-        expect(piRulesyncLines).toHaveLength(1);
+        expect(piSkillLines).toHaveLength(1);
         expect(piHookLines).toHaveLength(1);
-        expect(hermesRulesyncLines).toHaveLength(0);
+        expect(hermesSkillLines).toHaveLength(0);
         expect(hermesHookLines).toHaveLength(1);
         // OMP is now installed natively — verbose output shows the native install message,
         // not a hook-emit line.
@@ -655,7 +688,7 @@ describe('executeInstall', () => {
     it('verbose install reports actual on-disk skill count, not the rulesync diff count', async () => {
         // Regression test: a re-install with no diff used to print "0 skill(s) at <path>"
         // (because rulesync returns 0 in hasDiff=false cases), which is misleading. The
-        // fix walks the target's skills dir after runRulesync and reports the actual
+        // fix walks the target's skills dir after runSkillWriter and reports the actual
         // count of directories containing SKILL.md. In dry-run, falls back to the
         // diff count (the dir doesn't exist yet).
         const { marketplacePath } = setupPluginDir();
@@ -861,7 +894,7 @@ describe('executeInstall', () => {
                 'demo',
                 ['claude'],
                 { marketplacePath, global: true, dryRun: false, verbose: false, magent: 'my-agent' },
-                { runRulesync: async () => mockEmptyRulesyncResult(), runClaudeInstall: async () => {} },
+                { runSkillWriter: async () => mockEmptySkillWriterResult(), runClaudeInstall: async () => {} },
             );
             const globalEntry = join(fakeHome, '.claude', 'CLAUDE.md');
             expect(existsSync(globalEntry)).toBe(true);
@@ -879,7 +912,7 @@ describe('executeInstall', () => {
                     outputRoot: projectRoot,
                     magent: 'second-agent',
                 },
-                { runRulesync: async () => mockEmptyRulesyncResult(), runClaudeInstall: async () => {} },
+                { runSkillWriter: async () => mockEmptySkillWriterResult(), runClaudeInstall: async () => {} },
             );
         } finally {
             if (origHomeDir === undefined) removeEnvVar('HOME_DIR');
@@ -899,7 +932,7 @@ describe('executeInstall', () => {
         writeFileSync(join(second, 'IDENTITY.md'), '# Second identity\n');
         writeFileSync(join(second, 'SOUL.md'), '# Second soul\n');
         const outRoot = join(tmpDir, 'ac6-out');
-        const deps = { runRulesync: async () => mockEmptyRulesyncResult(), runClaudeInstall: async () => {} };
+        const deps = { runSkillWriter: async () => mockEmptySkillWriterResult(), runClaudeInstall: async () => {} };
 
         await executeInstall(
             'demo',
@@ -1123,8 +1156,8 @@ describe('executeInstall', () => {
 
     // ── Plugin-level scripts staging (task 0090) ──
 
-    /** Minimal GenerateResult stub for tests that don't exercise rulesync output. */
-    function mockEmptyRulesyncResult() {
+    /** Minimal SkillWriterResult stub for tests that don't exercise rulesync output. */
+    function mockEmptySkillWriterResult() {
         return {
             rulesCount: 0,
             rulesPaths: [] as string[],
@@ -1168,7 +1201,7 @@ describe('executeInstall', () => {
             'demo',
             ['codex'],
             { marketplacePath, global: false, dryRun: false, verbose: true, outputRoot: outRoot },
-            { runRulesync: async () => mockEmptyRulesyncResult(), nowIso: '2026-09-27T01:02:03.000Z' },
+            { runSkillWriter: async () => mockEmptySkillWriterResult(), nowIso: '2026-09-27T01:02:03.000Z' },
         );
         spy.mockRestore();
 
@@ -1212,7 +1245,7 @@ describe('executeInstall', () => {
                 'demo',
                 ['codex'],
                 { marketplacePath, global: true, dryRun: false, verbose: false, outputRoot: globalRoot },
-                { runRulesync: async () => mockEmptyRulesyncResult(), nowIso: '2026-09-27T02:00:00.000Z' },
+                { runSkillWriter: async () => mockEmptySkillWriterResult(), nowIso: '2026-09-27T02:00:00.000Z' },
             );
 
             const stamp = JSON.parse(
@@ -1243,7 +1276,7 @@ describe('executeInstall', () => {
             'demo',
             ['codex'],
             { marketplacePath, global: false, dryRun: true, verbose: false, outputRoot: outRoot },
-            { runRulesync: async () => mockEmptyRulesyncResult() },
+            { runSkillWriter: async () => mockEmptySkillWriterResult() },
         );
 
         expect(readFileSync(join(scriptsDest, STAMP_FILENAME), 'utf-8')).toBe(sentinel);
@@ -1258,7 +1291,7 @@ describe('executeInstall', () => {
             'demo',
             ['codex'],
             { marketplacePath, global: false, dryRun: false, verbose: false, outputRoot: outRoot },
-            { runRulesync: async () => mockEmptyRulesyncResult() },
+            { runSkillWriter: async () => mockEmptySkillWriterResult() },
         );
 
         expect(existsSync(join(outRoot, '.agents', 'scripts', 'demo', STAMP_FILENAME))).toBe(false);
@@ -1281,7 +1314,7 @@ describe('executeInstall', () => {
                 'demo',
                 ['codex'],
                 { marketplacePath, global: false, dryRun: false, verbose: false, outputRoot: outRoot },
-                { runRulesync: async () => mockEmptyRulesyncResult() },
+                { runSkillWriter: async () => mockEmptySkillWriterResult() },
             ),
         ).rejects.toThrow(/reserved stamp path/);
 
@@ -1304,7 +1337,7 @@ describe('executeInstall', () => {
             'demo',
             ['codex'],
             { marketplacePath, global: false, dryRun: false, verbose: false, outputRoot: outRoot },
-            { runRulesync: async () => mockEmptyRulesyncResult() },
+            { runSkillWriter: async () => mockEmptySkillWriterResult() },
         );
 
         // Scripts staged at the shared agents root
@@ -1349,7 +1382,7 @@ describe('executeInstall', () => {
             'demo',
             ['codex'],
             { marketplacePath, global: false, dryRun: false, verbose: false, outputRoot: outRoot },
-            { runRulesync: async () => mockEmptyRulesyncResult() },
+            { runSkillWriter: async () => mockEmptySkillWriterResult() },
         );
         const stagedRoot = join(outRoot, '.agents', 'scripts', 'demo');
         for (const timeout of timeouts) {
@@ -1385,7 +1418,7 @@ describe('executeInstall', () => {
             'demo',
             ['codex'],
             { marketplacePath, global: false, dryRun: false, verbose: false, outputRoot: outRoot },
-            { runRulesync: async () => mockEmptyRulesyncResult() },
+            { runSkillWriter: async () => mockEmptySkillWriterResult() },
         );
 
         const stagedLib = join(outRoot, '.agents', 'scripts', 'demo', 'lib', 'policy.ts');
@@ -1416,7 +1449,7 @@ describe('executeInstall', () => {
             'demo',
             ['codex'],
             { marketplacePath, global: false, dryRun: false, verbose: false, outputRoot: outRoot },
-            { runRulesync: async () => mockEmptyRulesyncResult() },
+            { runSkillWriter: async () => mockEmptySkillWriterResult() },
         );
 
         expect(existsSync(join(stagedLib, 'current.ts'))).toBe(true);
@@ -1432,7 +1465,7 @@ describe('executeInstall', () => {
             'demo',
             ['codex'],
             { marketplacePath, global: false, dryRun: false, verbose: false, outputRoot: outRoot },
-            { runRulesync: async () => mockEmptyRulesyncResult() },
+            { runSkillWriter: async () => mockEmptySkillWriterResult() },
         );
 
         // No scripts root created when plugin has no scripts/
@@ -1452,7 +1485,7 @@ describe('executeInstall', () => {
             'demo',
             ['codex'],
             { marketplacePath, global: false, dryRun: true, verbose: false, outputRoot: outRoot },
-            { runRulesync: async () => mockEmptyRulesyncResult() },
+            { runSkillWriter: async () => mockEmptySkillWriterResult() },
         );
 
         // dry-run: scripts are NOT written
@@ -1502,7 +1535,7 @@ describe('executeInstall', () => {
             'demo',
             ['hermes'],
             { marketplacePath, global: false, dryRun: false, verbose: false, outputRoot: outRoot },
-            { runRulesync: async () => mockEmptyRulesyncResult() },
+            { runSkillWriter: async () => mockEmptySkillWriterResult() },
         );
 
         expect(existsSync(join(outRoot, '.agents', 'scripts', 'demo', 'util', 'helper.js'))).toBe(true);
@@ -1525,7 +1558,7 @@ describe('executeInstall', () => {
             ['claude', 'codex'],
             { marketplacePath, global: false, dryRun: false, verbose: false, outputRoot: outRoot },
             {
-                runRulesync: async () => mockEmptyRulesyncResult(),
+                runSkillWriter: async () => mockEmptySkillWriterResult(),
                 runClaudeInstall: async () => {},
             },
         );
@@ -1561,7 +1594,7 @@ describe('executeInstall', () => {
             'demo',
             ['codex'],
             { marketplacePath, global: false, dryRun: false, verbose: true, outputRoot: outRoot },
-            { runRulesync: async () => mockEmptyRulesyncResult() },
+            { runSkillWriter: async () => mockEmptySkillWriterResult() },
         );
         spy.mockRestore();
 

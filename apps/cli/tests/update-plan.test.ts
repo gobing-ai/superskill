@@ -144,17 +144,21 @@ describe('update-plan (task 0175)', () => {
             if (target === 'opencode') {
                 expect(rels).toContain('.config/opencode/skills/rich-s1/SKILL.md');
                 expect(rels).toContain('.config/opencode/commands/rich-c1.md');
-                expect(rels).toContain('.config/opencode/plugins/rulesync-hooks.js');
-                expect(rels).toContain('.config/opencode/opencode.json');
+                // Task 0191: OpenCode 2.x gets one generated module per hook, never rulesync's shared file.
+                expect(rels).toContain('.config/opencode/plugins/superskill-rich-check.js');
+                expect(rels).not.toContain('.config/opencode/plugins/rulesync-hooks.js');
+                // Task 0186: MCP entries are writer-owned, so update planning no longer replays
+                // the whole opencode config through rulesync.
+                expect(rels).not.toContain('.config/opencode/opencode.json');
             } else if (target === 'antigravity-cli') {
                 expect(rels).toContain('.gemini/antigravity-cli/skills/rich-s1/SKILL.md');
-                expect(rels).toContain('.gemini/config/mcp_config.json');
                 expect(rels).toContain('.gemini/config/hooks.json');
                 expect(rels).toContain(['.gemini/config', 'rules/r1.md'].join('/'));
+                expect(rels).not.toContain('.gemini/config/mcp_config.json');
             } else {
                 expect(rels).toContain('.gemini/config/skills/rich-s1/SKILL.md');
-                expect(rels).toContain('.gemini/config/mcp_config.json');
                 expect(rels).toContain('.gemini/config/hooks.json');
+                expect(rels).not.toContain('.gemini/config/mcp_config.json');
             }
         }
 

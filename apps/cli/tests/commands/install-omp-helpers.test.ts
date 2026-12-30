@@ -488,9 +488,9 @@ describe('defaultRunOmpInstall', () => {
 
 describe('emitHooksForSurrogateTarget', () => {
     it('emits hooks for omp via the pi surrogate source format', () => {
-        const rulesyncSourceDir = makeTempDir('superskill-omp-surrog-');
+        const stagedSkillSourceDir = makeTempDir('superskill-omp-surrog-');
         writeFileSync(
-            join(rulesyncSourceDir, 'hooks.json'),
+            join(stagedSkillSourceDir, 'hooks.json'),
             JSON.stringify({
                 hooks: {
                     preToolUse: [{ hooks: [{ type: 'command', command: 'echo hi' }] }],
@@ -502,7 +502,7 @@ describe('emitHooksForSurrogateTarget', () => {
 
         const result = emitHooksForSurrogateTarget(
             'omp',
-            rulesyncSourceDir,
+            stagedSkillSourceDir,
             outputRoot,
             {
                 dryRun: false,
@@ -531,9 +531,9 @@ describe('emitHooksForSurrogateTarget', () => {
     });
 
     it('reconciles policy-excluded hooks through the hook-emit surrogate path', () => {
-        const rulesyncSourceDir = makeTempDir('superskill-pi-surrog-');
+        const stagedSkillSourceDir = makeTempDir('superskill-pi-surrog-');
         writeFileSync(
-            join(rulesyncSourceDir, 'hooks.json'),
+            join(stagedSkillSourceDir, 'hooks.json'),
             JSON.stringify({
                 hooks: {
                     stop: [{ type: 'command', command: 'superskill hook run cc anti-hallucination' }],
@@ -554,7 +554,7 @@ describe('emitHooksForSurrogateTarget', () => {
 
         const result = emitHooksForSurrogateTarget(
             'pi',
-            rulesyncSourceDir,
+            stagedSkillSourceDir,
             outputRoot,
             { dryRun: false, global: false },
             'cc',

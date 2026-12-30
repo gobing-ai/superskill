@@ -1,15 +1,17 @@
 ---
 schema_version: 1
 name: Apply server ownership through native MCP configuration writers
-status: todo
+status: done
 template: standard
 created_at: 2026-12-29T20:18:16.031Z
-updated_at: "2026-12-30T00:08:28.032Z"
+updated_at: "2026-12-30T04:04:35.134Z"
 feature_id: G6
 priority: P0
 
 dependencies: ["0185"]
 estimate_hours: 16
+done_forced: "false"
+done_reason: unforced close
 ---
 
 ## 0186. Apply server ownership through native MCP configuration writers
@@ -27,8 +29,8 @@ SS-MCP-003 · Feature G6 R4, R5. DSH models loaders as patch inserts. An update 
 
 ### Requirements
 
-- [ ] R1. Preserve unrelated client settings through the lifecycle. Install, reapply, update and remove change only the named server entry. All other bytes, comments, servers and the file mode survive, and the second apply writes nothing. This holds for `superskill install` and `superskill mcp install` on every writable matrix row.
-- [ ] R2. Respect shared and external ownership. A server stays until its last owner is removed. An entry without an ownership record is never changed, adopted or deleted; a request to take it over reports `conflict`.
+- [x] R1. Preserve unrelated client settings through the lifecycle. Install, reapply, update and remove change only the named server entry. All other bytes, comments, servers and the file mode survive, and the second apply writes nothing. This holds for `superskill install` and `superskill mcp install` on every writable matrix row.
+- [x] R2. Respect shared and external ownership. A server stays until its last owner is removed. An entry without an ownership record is never changed, adopted or deleted; a request to take it over reports `conflict`.
 
 **Out of scope:** probes and receipts (0187), hosted platforms (0188), interrupted-run recovery and `--plan` input (0189), adopting or cleaning up entries written by earlier versions, and repairing configs already damaged by the rulesync path.
 
@@ -36,12 +38,12 @@ SS-MCP-003 · Feature G6 R4, R5. DSH models loaders as patch inserts. An update 
 
 ### Acceptance Criteria
 
-- [ ] AC1 — Preserve unrelated client settings through the lifecycle (req: R1)
+- [x] AC1 — Preserve unrelated client settings through the lifecycle (req: R1)
   - Given TOML, commented JSONC, blank Antigravity and DSH patch fixtures with unrelated settings, a user server and mode 0600
   - When an owned entry is installed, reapplied, updated and removed through the CLI
   - Then the second apply writes nothing, the user server, comments, scope and mode survive, and the final bytes equal the originals (a blank Antigravity file may become `{}`)
   - Verify: `apps/cli/tests/commands/mcp.test.ts`, plus a case in `apps/cli/tests/commands/install.integration.test.ts` that fails before the fix
-- [ ] AC2 — Respect shared and external ownership (req: R2)
+- [x] AC2 — Respect shared and external ownership (req: R2)
   - Given two plugins that own the same compatible entry, and a user server with no ownership record
   - When the first plugin's ownership is removed and a different definition requests the user's server name
   - Then the shared entry stays for the second owner, the takeover reports `conflict` and the user entry is byte-identical
@@ -95,25 +97,76 @@ SS-MCP-003 · Feature G6 R4, R5. DSH models loaders as patch inserts. An update 
 
 ### Plan
 
-- [ ] 1. (R1) Add failing CLI tests that install a plugin with `mcp.json` over configs containing a user server, for codex, pi, opencode and antigravity-cli.
-- [ ] 2. (R1) List splice failure cases (inline tables, dotted keys, trailing commas, comments beside the entry, blank file, CRLF), then implement `spliceMcpEntry`.
-- [ ] 3. (R2) Implement ownership and the decision order with tests for each branch.
-- [ ] 4. (R1, R2) Move plugin MCP writes off rulesync, correct the Pi path, and update the planning, receipt and update consumers. Step 1 tests pass.
-- [ ] 5. (R1, R2) Add DSH ownership and removal; add `mcp install`, `mcp uninstall` and `mcp list`.
-- [ ] 6. (R1) Run the full lifecycle per target in temporary homes and keep the before/after diffs as evidence.
-- [ ] 7. Update `docs/03_ARCHITECTURE.md`, `docs/04_DESIGN.md` and the design doc's Codex/OpenCode/Antigravity row, then run `bun run spur-check` and `bun run build`.
+- [x] 1. (R1) Add failing CLI tests that install a plugin with `mcp.json` over configs containing a user server, for codex, pi, opencode and antigravity-cli.
+- [x] 2. (R1) List splice failure cases (inline tables, dotted keys, trailing commas, comments beside the entry, blank file, CRLF), then implement `spliceMcpEntry`.
+- [x] 3. (R2) Implement ownership and the decision order with tests for each branch.
+- [x] 4. (R1, R2) Move plugin MCP writes off rulesync, correct the Pi path, and update the planning, receipt and update consumers. Step 1 tests pass.
+- [x] 5. (R1, R2) Add DSH ownership and removal; add `mcp install`, `mcp uninstall` and `mcp list`.
+- [x] 6. (R1) Run the full lifecycle per target in temporary homes and keep the before/after diffs as evidence.
+- [x] 7. Update `docs/03_ARCHITECTURE.md`, `docs/04_DESIGN.md` and the design doc's Codex/OpenCode/Antigravity row, then run `bun run spur-check` and `bun run build`.
 
 ### Solution
 
-<!-- Change map — HOW/WHERE. A `file:line` table of every touched site, one sentence each; ≤8-line snippets only for non-obvious logic. NO full-function dumps. (Filled at `wip`/`testing`.) -->
+Goal: one entry-level MCP writer plus an ownership record shared by `superskill install` and `superskill mcp install|uninstall|list`, so unrelated client settings survive the lifecycle and shared or external ownership is respected. Non-goals: probes and receipts (0187), hosted platforms (0188), interrupted-run recovery (0189), adopting entries written by earlier versions, repairing configs already damaged by the rulesync path. Addresses R1, R2 (AC1, AC2).
+| File | Change |
+| --- | --- |
+| `packages/core/src/mcp/writers.ts:14-27` | `McpSpliceError` with stable reason `unsafe-splice` |
+| `packages/core/src/mcp/writers.ts:1-420` | `spliceMcpEntry(text, format, name, rendered, container)`: JSONC/TOML single-entry splice that parses before/after and refuses unless the result deep-equals the original with only that entry changed; refuses inline tables and dotted keys |
+| `packages/core/src/mcp/writers.ts:422-560` | `renderMcpEntry(target, definition)`: per-target client shapes (codex/grok TOML with `env` subtable and `bearer_token_env_var`, opencode `{env:NAME}`, antigravity `serverUrl`, pi/claude JSON) |
+| `packages/core/src/mcp/ownership.ts:43-98` | Ownership store at `<scopeRoot>/.superskill/mcp/ownership.json`, keyed by real path plus server name, digests over non-secret desired state |
+| `packages/core/src/mcp/ownership.ts:155-207` | `decideMcpWrite` / `decideMcpRemove`: the Design decision order with `unowned-entry`, `externally-edited`, `different-definition` conflicts and shared-owner retention |
+| `packages/core/src/mcp/install.ts:191-360` | `installMcpSource`: add/unchanged/update/conflict decisions, revision re-read, atomic write preserving mode, read-back, ownership commit; plugin-source guided routing; dsh via `planDshMcpPatch` |
+| `packages/core/src/mcp/install.ts:436-615` | `uninstallMcpSource` (owner removal, entry only when no owner remains) and `listMcpOwned` |
+| `packages/core/src/mcp/targets.ts:430-450` | `mcpTargetDefinition` / `mcpTargetPaths` shared by planner and writers |
+| `packages/core/src/operations/dsh-mcp-patch.ts:151-240` | `planDshMcpPatch` gains `remove` so owned loader entries can be removed while foreign inserts and comments survive |
+| `packages/core/src/index.ts:24-29` | Re-export `mcp/install`, `mcp/ownership`, `mcp/writers` from the core barrel |
+| `apps/cli/src/commands/mcp.ts:225-345` | `runMcpMutateAction`, `runMcpListAction` and the `install`/`uninstall`/`list` subcommands |
+| `apps/cli/src/commands/install.ts:1124-1136,1352-1390` | Stop passing `mcp` to rulesync; write MCP entries through `installMcpSource` for codex/pi/opencode/antigravity and route dsh through the same ownership check |
+| `apps/cli/src/update-plan.ts:773-845` | `update` neither replays MCP through rulesync nor hashes the shared MCP config for writer targets; writer targets still seed the live shared config so codex hooks re-serialization keeps the managed MCP table and plans byte-identical when nothing changed |
+| `packages/core/tests/mcp/writers.test.ts:1-185` | Splice preservation, round-trip, unsafe-splice refusals and per-target rendering |
+| `packages/core/tests/mcp/ownership.test.ts:1-200` | Every decision-order branch, shared-owner retention, path+name keying, non-secret digests |
+| `apps/cli/tests/commands/mcp.test.ts:283-468` | AC1 install → reapply → update → uninstall preserving bytes/comments/mode 0600 and the dsh patch; AC2 shared entry and unowned takeover conflict |
+| `apps/cli/tests/commands/install.integration.test.ts:183-250` | `install` no longer passes `mcp` to rulesync and keeps a pre-existing user server in the codex config |
+| `docs/03_ARCHITECTURE.md:273` | Document that MCP entries leave rulesync and the writer/ownership seam |
+| `docs/04_DESIGN.md:396,412-414` | Document `mcp install|uninstall|list` and the added reason codes |
+| `docs/design/mcp-configuration-portability.md:60` | Codex/OpenCode/Antigravity row now names the entry-level writer |
+| `packages/core/tests/mcp/install.test.ts:1-200` | `installMcpSource` lifecycle, dry-run, symlink refusal, guided/unsupported routing, dsh patch, shared-owner list and conflict branches |
+| `apps/cli/tests/update-plan.test.ts:143-160` | Update planning no longer replays writer-owned MCP configs through rulesync |
+
+Checks run (narrow, inside the execution tree):
+- `(cd packages/core && bun test tests/mcp)` → 35 pass, 0 fail.
+- `(cd apps/cli && bun test tests/commands/mcp.test.ts)` → 9 pass, 0 fail.
+- `(cd apps/cli && bun test tests/commands/install.integration.test.ts --test-name-pattern "0186|mcp")` → 2 pass, 0 fail.
+- `bun run --filter '@gobing-ai/superskill-core' typecheck` and `--filter '@gobing-ai/superskill' typecheck` → exit 0.
+- CLI probe against temporary homes: `mcp install` → `mcp install` (unchanged) → `mcp uninstall` on codex/opencode and dsh; before/after SHA-256 of all three configs identical; artifact `.spur/run/0186-mcp-lifecycle-evidence.json`.
+Plan item 7: the full `bun run spur-check` and `bun run build` run in the pipeline's `gate` state, not inside implement.
 
 ### Testing
 
-<!-- Test results + a numeric coverage claim, or explicit `N/A`. (Filled at `testing`.) -->
+**Pipeline verify results**
+
+- Verdict: PASS (from verdict artifact)
+
+| Requirement | Status | Evidence |
+|-------------|--------|----------|
+| R1 | MET | cd apps/cli && bun test --coverage --coverage-reporter=text tests/cli-smoke.test.ts tests/cli.test.ts tests/commands/install-delivery-e2e.test.ts tests/commands/install-grok-bot-requires.test.ts tests/commands/install-grok-bot.test.ts tests/commands/install-grok-helpers.test.ts tests/commands/install-hooks.test.ts tests/commands/install-magents-rules.test.ts tests/commands/install-manifest.test.ts tests/commands/install-min-cli-version-behavior.test.ts tests/commands/install-min-cli-version.test.ts tests/commands/install-omp-helpers.test.ts tests/commands/install-pi-extension-bundle.test.ts tests/commands/install-pi-package-reconcile.test.ts tests/commands/install-post-actions.test.ts tests/commands/install-prune.test.ts tests/commands/install-skipped-targets.test.ts tests/commands/install.integration.test.ts tests/commands/install.test.ts tests/commands/mcp-project-scope.test.ts tests/commands/mcp.test.ts tests/install-transaction.test.ts tests/update-plan.test.ts (PASS), cd packages/core && bun test --coverage --coverage-reporter=text tests/mcp/definition.test.ts tests/mcp/install.test.ts tests/mcp/ownership.test.ts tests/mcp/targets.test.ts tests/mcp/writers.test.ts tests/operations/dsh-mcp-patch.test.ts tests/operations/install-manifest.test.ts (PASS) |
+| R2 | MET | cd packages/core && bun test --coverage --coverage-reporter=text tests/mcp/definition.test.ts tests/mcp/install.test.ts tests/mcp/ownership.test.ts tests/mcp/targets.test.ts tests/mcp/writers.test.ts tests/operations/dsh-mcp-patch.test.ts tests/operations/install-manifest.test.ts (PASS), cd apps/cli && bun test --coverage --coverage-reporter=text tests/cli-smoke.test.ts tests/cli.test.ts tests/commands/install-delivery-e2e.test.ts tests/commands/install-grok-bot-requires.test.ts tests/commands/install-grok-bot.test.ts tests/commands/install-grok-helpers.test.ts tests/commands/install-hooks.test.ts tests/commands/install-magents-rules.test.ts tests/commands/install-manifest.test.ts tests/commands/install-min-cli-version-behavior.test.ts tests/commands/install-min-cli-version.test.ts tests/commands/install-omp-helpers.test.ts tests/commands/install-pi-extension-bundle.test.ts tests/commands/install-pi-package-reconcile.test.ts tests/commands/install-post-actions.test.ts tests/commands/install-prune.test.ts tests/commands/install-skipped-targets.test.ts tests/commands/install.integration.test.ts tests/commands/install.test.ts tests/commands/mcp-project-scope.test.ts tests/commands/mcp.test.ts tests/install-transaction.test.ts tests/update-plan.test.ts (PASS) |
+
+| Acceptance Criteria | Status | Evidence Type | Evidence |
+|---------------------|--------|---------------|----------|
+| AC1 | MET | command | cd apps/cli && bun test --coverage --coverage-reporter=text tests/cli-smoke.test.ts tests/cli.test.ts tests/commands/install-delivery-e2e.test.ts tests/commands/install-grok-bot-requires.test.ts tests/commands/install-grok-bot.test.ts tests/commands/install-grok-helpers.test.ts tests/commands/install-hooks.test.ts tests/commands/install-magents-rules.test.ts tests/commands/install-manifest.test.ts tests/commands/install-min-cli-version-behavior.test.ts tests/commands/install-min-cli-version.test.ts tests/commands/install-omp-helpers.test.ts tests/commands/install-pi-extension-bundle.test.ts tests/commands/install-pi-package-reconcile.test.ts tests/commands/install-post-actions.test.ts tests/commands/install-prune.test.ts tests/commands/install-skipped-targets.test.ts tests/commands/install.integration.test.ts tests/commands/install.test.ts tests/commands/mcp-project-scope.test.ts tests/commands/mcp.test.ts tests/install-transaction.test.ts tests/update-plan.test.ts (PASS), cd apps/cli && bun run typecheck (PASS) |
+| AC2 | MET | command | cd packages/core && bun test --coverage --coverage-reporter=text tests/mcp/definition.test.ts tests/mcp/install.test.ts tests/mcp/ownership.test.ts tests/mcp/targets.test.ts tests/mcp/writers.test.ts tests/operations/dsh-mcp-patch.test.ts tests/operations/install-manifest.test.ts (PASS), cd apps/cli && bun test --coverage --coverage-reporter=text tests/cli-smoke.test.ts tests/cli.test.ts tests/commands/install-delivery-e2e.test.ts tests/commands/install-grok-bot-requires.test.ts tests/commands/install-grok-bot.test.ts tests/commands/install-grok-helpers.test.ts tests/commands/install-hooks.test.ts tests/commands/install-magents-rules.test.ts tests/commands/install-manifest.test.ts tests/commands/install-min-cli-version-behavior.test.ts tests/commands/install-min-cli-version.test.ts tests/commands/install-omp-helpers.test.ts tests/commands/install-pi-extension-bundle.test.ts tests/commands/install-pi-package-reconcile.test.ts tests/commands/install-post-actions.test.ts tests/commands/install-prune.test.ts tests/commands/install-skipped-targets.test.ts tests/commands/install.integration.test.ts tests/commands/install.test.ts tests/commands/mcp-project-scope.test.ts tests/commands/mcp.test.ts tests/install-transaction.test.ts tests/update-plan.test.ts (PASS) |
+- Coverage: N/A (verdict-based; verify pipeline does not measure code coverage)
 
 ### Review
 
-<!-- P1–P4 findings table (Severity / File / Finding / Recommendation). (Filled at `done`.) -->
+<!-- spur:record-review -->
+
+**SECU findings** (pipeline verify step — verdict: PASS)
+
+| Priority | Dimension | Location | Finding |
+|----------|-----------|----------|----------|
+| P4 | — | — | No findings (verify verdict PASS) |
 
 ### References
 
@@ -126,4 +179,7 @@ SS-MCP-003 · Feature G6 R4, R5. DSH models loaders as patch inserts. An update 
 ### History
 
 - 2026-12-29T21:54:18.845Z feature_id J → G6 (system)
+- 2026-12-30T03:58:48.869Z todo → wip (system)
+- 2026-12-30T04:04:34.282Z wip → testing (system)
+- 2026-12-30T04:04:35.130Z testing → done (system)
 

@@ -2219,16 +2219,29 @@ describe('executeInstall + executeUpdate integrity and profile replay (G5 / task
             '# skill v2',
         );
 
-        // Now upstream changes mcp.json → conservative conflict on .codex/config.toml!
+        // Now upstream changes mcp.json. Since task 0192 R4 hooks no longer rewrite
+        // `.codex/config.toml`, so the change is reported stale (not a shared-config conflict) and
+        // applying splices the owned MCP entry in place, keeping the operator's custom setting.
         writeFileSync(
             join(pluginRoot, 'mcp.json'),
             JSON.stringify({ mcpServers: { demo: { command: 'echo', args: ['v2'] } } }),
         );
         writeMarket(marketRoot, 'demo', '2.0.0');
-        const conflict = await checkJson('demo', ['codex'], { global: false, outputRoot: projectRoot });
-        expect(conflict.code).toBe(2);
-        expect(conflict.envelope.rows[0]?.status).toBe('unavailable');
-        expect(conflict.envelope.rows[0]?.conflictingPaths).toEqual(['.codex/config.toml']);
+        const stale = await checkJson('demo', ['codex'], { global: false, outputRoot: projectRoot });
+        expect(stale.code).toBe(1);
+        expect(stale.envelope.rows[0]?.status).toBe('stale');
+        expect(stale.envelope.rows[0]?.conflictingPaths).toBeUndefined();
+        const mcpOut = spyOn(process.stdout, 'write').mockImplementation(() => true);
+        const mcpApply = await executeUpdate(
+            'demo',
+            ['codex'],
+            { check: false, global: false, outputRoot: projectRoot },
+            { listBundledPlugins: () => [] },
+        );
+        mcpOut.mockRestore();
+        expect(mcpApply).toBe(0);
+        expect(readFileSync(codexConfig, 'utf-8')).toContain('# operator custom setting');
+        expect(readFileSync(codexConfig, 'utf-8')).toContain('args = ["v2"]');
     });
 
     it('AC2/R2: replays recorded filtered artifact profile and explicit multi-magent selection across updates', async () => {

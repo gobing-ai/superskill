@@ -11,7 +11,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { RulesyncOptions, Target } from '@gobing-ai/superskill-core';
+import type { SkillWriterOptions, Target } from '@gobing-ai/superskill-core';
 import { executeInstall, reconcileOwnedPiPackage } from '../../src/commands/install';
 import { PI_HOOK_BANNER } from '../../src/pi-hooks';
 
@@ -223,8 +223,8 @@ describe('reconcileOwnedPiPackage', () => {
 });
 
 describe('executeInstall pi package reconciliation', () => {
-    function mockRulesync() {
-        return async (_targets: Target[], _features: string[], _inputRoot: string, _options: RulesyncOptions) => ({
+    function mockSkillWriter() {
+        return async (_targets: Target[], _features: string[], _inputRoot: string, _options: SkillWriterOptions) => ({
             rulesCount: 0,
             rulesPaths: [],
             ignoreCount: 0,
@@ -301,7 +301,7 @@ describe('executeInstall pi package reconciliation', () => {
                 'demo',
                 ['pi'],
                 { pluginPath: pluginRoot, outputRoot: home, global: false, dryRun: false, verbose: false },
-                { runRulesync: mockRulesync() },
+                { runSkillWriter: mockSkillWriter() },
             );
             const out = stdout.mock.calls.map((call) => String(call[0])).join('');
             expect(out).toContain('removed superseded package install');
@@ -347,7 +347,7 @@ describe('executeInstall pi package reconciliation', () => {
                 'demo',
                 ['pi'],
                 { pluginPath: pluginRoot, outputRoot: home, global: false, dryRun: false, verbose: false },
-                { runRulesync: mockRulesync() },
+                { runSkillWriter: mockSkillWriter() },
             );
             expect(existsSync(join(home, '.pi', 'agent', 'plugins', 'demo', 'guard-extension.ts'))).toBe(false);
             expect(existsSync(join(home, '.pi', 'agent', 'plugins', 'demo', 'entry.ts'))).toBe(true);
@@ -381,7 +381,7 @@ describe('executeInstall pi package reconciliation', () => {
                 'demo',
                 ['pi'],
                 { pluginPath: pluginRoot, outputRoot: home, global: false, dryRun: false, verbose: true },
-                { runRulesync: mockRulesync() },
+                { runSkillWriter: mockSkillWriter() },
             );
             const out = stdout.mock.calls.map((call) => String(call[0])).join('');
             expect(out).toContain('Pi hooks: skipped (CLI below plugin minCliVersion)');

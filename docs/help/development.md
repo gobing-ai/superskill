@@ -13,7 +13,7 @@ Guide for contributors and internal developers. Covers stack, workspace layout, 
 | CLI framework | Commander.js |
 | Lint + format | Biome 2.5.15 (`.prototools:2`) |
 | Test runner | `bun:test` |
-| Format conversion | rulesync (npm) |
+| Format conversion | superskill native writers (`skill-writer.ts`, `hooks.ts`, `mcp/`; ADR-048) |
 | Quality store | SQLite via `@gobing-ai/ts-db` |
 | Constraint rules | Spur (`spur rule run`) |
 | Git hooks | Lefthook |
@@ -37,7 +37,7 @@ Workspaces reference each other by the project scope (`@gobing-ai/*`), set durin
 ### Key boundaries
 
 - **`apps/cli`** — the binary. Commander command registration, CLI-specific handlers, templates, rubrics. Imports `@gobing-ai/superskill-core`.
-- **`packages/core`** — reusable domain logic. Content parsing, quality heuristics, pipeline transforms, marketplace resolution, rulesync wrapper. Never imports from `apps/cli`, never calls `process.exit`, never writes to stdout/stderr.
+- **`packages/core`** — reusable domain logic. Content parsing, quality heuristics, pipeline transforms, marketplace resolution, native skill writer. Never imports from `apps/cli`, never calls `process.exit`, never writes to stdout/stderr.
 - **`vendors/`** — reference-only copies of upstream agent source code. **Never modify** files there.
 - **`plugins/cc/`** — the bundled Claude Code plugin that demonstrates the full authoring lifecycle.
 

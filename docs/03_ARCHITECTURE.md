@@ -2,7 +2,7 @@
 doc: 03_ARCHITECTURE
 owns: HOW — module boundaries, data flow, runtime model, invariants, rationale-in-depth
 authority: derived
-version: 2.27.0
+version: 2.28.0
 derived_from: [00_ADR, 01_PRD]
 owner: Robin Min
 updated_at: 2026-12-29
@@ -72,12 +72,12 @@ CLI command. Contract and handoff shape: [04](04_DESIGN.md#internal-post-install
 | Lint / format | Biome | 001 |
 | CLI framework | Commander.js | 003 |
 | Test runner | bun:test | 001 |
-| Format conversion | rulesync (npm) | 005 |
+| Format conversion | superskill native writers (`skill-writer.ts`, `hooks.ts`, `mcp/`) — rulesync retired by ADR-048 | 048 |
 | Data store (Phase 2) | bun:sqlite (via @gobing-ai/ts-db) | 014 |
 
 ## High-Level Architecture
 
-The superskill CLI is structured around clear separation between the CLI app (`apps/cli`) and reusable domain logic (`packages/core`). The CLI owns command handling, operation adapters, output formatting, persistence, and store-backed workflows; core owns content editing, quality scoring, conversion pipeline, target taxonomy, marketplace resolution, plugin mapping, the rulesync wrapper, and reusable operation APIs that have no app dependency. `apps/cli` imports `@gobing-ai/superskill-core`; core never depends on the app.
+The superskill CLI is structured around clear separation between the CLI app (`apps/cli`) and reusable domain logic (`packages/core`). The CLI owns command handling, operation adapters, output formatting, persistence, and store-backed workflows; core owns content editing, quality scoring, conversion pipeline, target taxonomy, marketplace resolution, plugin mapping, the native skill writer, and reusable operation APIs that have no app dependency. `apps/cli` imports `@gobing-ai/superskill-core`; core never depends on the app.
 
 ```mermaid
 graph TD
@@ -91,7 +91,7 @@ graph TD
     QUAL["Quality Evaluators (quality/)"]
     PIPE["Conversion Pipeline (pipeline/)"]
     CONTENT["Content Primitives (content/)"]
-    MAPPER["Mapper & Rulesync (mapper.ts, rulesync.ts)"]
+    MAPPER["Mapper & Skill writer (mapper.ts, skill-writer.ts)"]
     TARGETS["Targets & Marketplace (targets.ts, marketplace.ts)"]
 
     CLI --> CMDS
@@ -108,7 +108,7 @@ graph TD
     CORE --> CONTENT
     CORE --> MAPPER
     CORE --> TARGETS
-    MAPPER --> RS_PKG["rulesync (npm package)"]
+    MAPPER --> YAML["yaml (npm package)"]
     STORE --> SQLite["SQLite DB (.superskill/evaluations.db)"]
 ```
 
@@ -163,7 +163,18 @@ packages/core/src/                # ── Reusable domain logic (@gobing-ai/sup
 │   ├── slash-command.ts          # Slash-dialect translation mappings
 │   └── yaml-utils.ts             # YAML transform helpers
 │
+├── mcp/                          # ── Portable MCP configuration and lifecycle (ADR-047, G6) ──
+│   ├── definition.ts             # Normalizer, transport/secret/reference validation, reason codes (task 0185)
+│   ├── install.ts                # install/uninstall/list orchestration, journal hooks, plan-drift checks (tasks 0186, 0189)
+│   ├── ownership.ts              # Ownership store (<scopeRoot>/.superskill/mcp/ownership.json) + decision order (task 0186)
+│   ├── probe.ts                  # Bounded HTTP MCP probe, redirect/size/timeout guards, name sanitizing (task 0187)
+│   ├── receipt.ts                # Redacted McpReceiptV1 store, 24 h expiry, history cap (task 0187)
+│   ├── recovery.ts               # Pending ownership intent + per-file retry/rollback recovery (task 0189)
+│   ├── targets.ts                # MCP_TARGET_MATRIX, HOSTED_MCP_PLATFORMS, offline planMcp (tasks 0185, 0188)
+│   └── writers.ts                # Entry-level JSONC/TOML splicer + per-target rendering (task 0186)
+│
 ├── operations/                   # ── Reusable operation APIs with no app dependency ──
+│   ├── dsh-mcp-patch.ts          # DSH profile YAML patch planner (insert, update, remove) (task 0186)
 │   ├── install-manifest.ts       # Install provenance DTO, path, snapshot, atomic write (ADR-035)
 │   ├── grok-bot.ts               # Grok Bot Sand root resolution + bridge/full/plugin emission (ADR-036)
 │   ├── grok-bot-probe.ts         # Bot-written probe receipt schema v1 + never-throwing reader (task 0160)
@@ -183,8 +194,8 @@ packages/core/src/                # ── Reusable domain logic (@gobing-ai/sup
 │
 ├── targets.ts                    # Target mapping registries and conversions
 ├── marketplace.ts                # Marketplace manifest resolution + locator probe (ADR-011, ADR-034)
-├── mapper.ts                     # Mappings from plugin structure to rulesync canonical
-├── rulesync.ts                   # Rulesync invocation wrapper (ADR-010)
+├── mapper.ts                     # Mappings from plugin structure to the .rulesync/ canonical layout
+├── skill-writer.ts               # Native skill/command writer: one plan function, golden-parity output (task 0193, ADR-048)
 └── index.ts                      # Public API barrel (structured results, typed errors; no process/stdout)
 
 apps/cli/src/                     # ── CLI app (@gobing-ai/superskill) ──
@@ -199,6 +210,7 @@ apps/cli/src/                     # ── CLI app (@gobing-ai/superskill) ─�
 │   ├── install.ts                # superskill install command
 │   ├── magent.ts                 # superskill magent subcommands
 │   ├── mcp-project-scope.ts      # MCP project-root allowlist + SKILL.md scope resolution (ADR-043)
+│   ├── mcp.ts                    # superskill mcp subcommands (validate, plan, install, uninstall, list, verify) (G6)
 │   ├── script-convert.ts         # portable .mjs build command
 │   ├── script-path.ts            # staged plugin entrypoint resolver
 │   ├── script-run.ts             # registered plugin script dispatcher
@@ -226,9 +238,10 @@ apps/cli/src/                     # ── CLI app (@gobing-ai/superskill) ─�
 │   └── schema.ts                 # Database table schema definition
 │
 ├── config.ts                     # Configuration schema definition
-├── hook-host.ts                  # Hook host adapters: Pi/omp payload in, neutral result out
-├── hooks.ts                      # Hook emission (hermes/pi-style)
+├── hook-host.ts                  # Hook host adapters: Pi/omp/Antigravity payload in, neutral result out
+├── hooks.ts                      # Hook emission: codex/antigravity ownership merge, hermes canonical merge, policy
 ├── omp-hooks.ts                  # OMP hook-module reconciliation
+├── opencode-hooks.ts             # OpenCode 2.x per-plugin hook modules + legacy rulesync-hooks.js retirement (task 0191)
 ├── stdin.ts                      # Non-blocking bounded stdin payload reader
 ├── cli.ts                        # Program registration entrypoint
 └── index.ts                      # Executable entrypoint
@@ -239,7 +252,7 @@ apps/cli/src/                     # ── CLI app (@gobing-ai/superskill) ─�
 ### Workspace packages
 
 - [apps/cli/](../apps/cli/): Commander CLI binary — command registration, option parsing, output formatting, exit-code mapping, operation adapters, and the persistence layer.
-- [packages/core/](../packages/core/): Reusable domain logic — content editing, quality scoring, conversion pipeline, target taxonomy, marketplace resolution, plugin mapping, rulesync wrapper, and no-app operation APIs. Consumed by the CLI via `@gobing-ai/superskill-core`.
+- [packages/core/](../packages/core/): Reusable domain logic — content editing, quality scoring, conversion pipeline, target taxonomy, marketplace resolution, plugin mapping, native skill writer, and no-app operation APIs. Consumed by the CLI via `@gobing-ai/superskill-core`.
 
 ## Data flow
 
@@ -262,13 +275,23 @@ plugins/<name>/                  .rulesync/             ~/.agents/skills/
                   translateSlashCommands ─► rewriteSkillReferences
                   (frontmatter adaptation already applied by the mapper)
                         │
-                  rulesync.generate({ outputRoots, global, ... })
-                        │   writes <outputRoot>/<relativeDirPath> per rulesync
+                  skill writer (planSkillWrites → writeSkillWrites)
+                        │   writes <outputRoot>/<relativeDirPath> per target
                         │
                   Native host dispatch (Claude / OMP / Grok) or Hermes copy fallback
 ```
 
-`outputRoots = global ? [os.homedir()] : [process.cwd()]` (ADR-010). For rulesync-supported targets, writes are done by `generate()`. Claude, OMP, and Grok use their native host-plugin installers; Hermes receives the explicit copy fallback. OMP skills also read the shared `.agents/skills/` output natively.
+**OpenCode hooks leave rulesync (G7, task 0191).** OpenCode 2.x does not load rulesync's shared `rulesync-hooks.js`, and one shared file let each plugin's install replace the previous plugin's hooks: `apps/cli/src/opencode-hooks.ts` writes one generated module per declared hook into `~/.config/opencode/plugins/` / `.opencode/plugins/`, keyed to the plugin by banner + `// Plugin:` header.
+
+**Codex and Antigravity hooks leave rulesync (G7, task 0192).** A plugin's hooks are merged by owner into the client's own hook file — Codex `.codex/hooks.json` (entries owned by their `superskill hook run <plugin> …` command) and Antigravity `.agents/hooks.json` / `.gemini/config/hooks.json` (named group `superskill-<plugin>`, legacy `rulesync` group pruned per plugin) — by `apps/cli/src/hooks.ts`'s `emitCodexHooks` / `emitAntigravityHooks`. `TARGET_TO_RULESYNC_HOOKS` and `rulesyncHooksRelPaths` are deleted; install, planning, receipts, `update` and `hook emit` agree on these files, install never writes `.codex/config.toml`, and an unreadable/unexpected hook file is left byte-identical and reported. Antigravity matchers translate through the tool table (`hooks.ts`), and `hook-host.ts` adds the `antigravity` host: payload normalization, `{"decision":"deny|ask"}`/`{"decision":"continue"}` output at exit 0.
+
+`outputRoot = global ? [os.homedir()] : [process.cwd()]` (ADR-010). Skills and OpenCode commands are written by `packages/core/src/skill-writer.ts`; hooks by `apps/cli/src/hooks.ts`, `pi-hooks.ts`, `omp-hooks.ts` and `opencode-hooks.ts`; MCP entries by `packages/core/src/mcp/`. Claude, OMP, and Grok use their native host-plugin installers; Hermes receives the explicit copy fallback. OMP skills also read the shared `.agents/skills/` output natively.
+
+**Skills and commands leave rulesync (G7, task 0193).** `packages/core/src/skill-writer.ts` replaces `rulesync.ts`: `planSkillWrites` computes every output file (paths, filtered frontmatter bytes via `yaml`, copied sidecars) and `runSkillWriter` writes exactly that plan, so dry-run touches nothing and equals a real install. Output parity with `rulesync@8.29.0` is pinned by golden fixtures (`packages/core/tests/fixtures/skill-writer-golden.json`) for Codex/Pi, OpenCode and both Antigravity targets in both scopes. Two intended differences: a binary file is copied verbatim (rulesync read/wrote non-UTF-8 bytes as UTF-8 and corrupted them) and an executable file keeps its exec bit. Codex/Pi skills exclude a source skill's own `agents/` sidecars and get the generated `agents/openai.yaml` policy only for `disable-model-invocation: true` skills. The `rulesync` dependency is removed from both manifests and `bun.lock` (`TARGET_TO_RULESYNC` is deleted too).
+
+**MCP interrupted-update recovery (G6, task 0189).** Each MCP config-file write runs under its own `FilesystemTransaction` journal (`source.plugin = mcp:<source>`) plus a pending ownership intent; `packages/core/src/mcp/recovery.ts` (`recoverMcpTransactions`) reconciles pending MCP journals on `retry` (finish read-back/ownership when the live entry matches what we wrote, clear a journal whose file still equals the before-hash) and on `rollback` (restore the previous bytes, or splice the previous entry back when the user edited elsewhere), refusing to overwrite a file whose owned entry the user also changed.
+
+**MCP entries leave rulesync (G6, task 0186).** rulesync replaces the whole MCP table, deleting servers it did not generate (reproduced 2026-12-29 for codex, pi, opencode and antigravity). `mcp.json` therefore never enters a rulesync `mcp` feature: `packages/core/src/mcp/writers.ts` (`spliceMcpEntry`) edits one named entry in place after proving the parse before/after deep-equals the original with only that entry changed, and `packages/core/src/mcp/ownership.ts` records ownership at `<scopeRoot>/.superskill/mcp/ownership.json` keyed by real config path plus server name. `superskill install` and `superskill mcp install|uninstall` share `packages/core/src/mcp/install.ts`; dsh stays on `planDshMcpPatch` behind the same ownership check, and Claude/OMP/Grok plugin installs stay with their native installers.
 
 **OMP native plugin receipt resolution.** OMP installs Claude Code marketplace plugins into its native cache tree. Receipt discovery for provenance manifests follows a two-stage probe across ordered candidate roots (`[process.cwd(), resolveHomeDir()]` for project scope, `[resolveHomeDir()]` for global scope; task 0141): Stage A checks `installed_plugins.json` (keyed `plugin@marketplace`, scope-preferred entry) and wins whenever any root carries the key; Stage B runs only when Stage A misses in every root — no registry, or none carrying the key (omp 18.1.19 writes the payload without the registry — recorded at `docs/tasks/0140_fix-project-scope-provenance-inventory-for-native-targets-wh.md:57`) — and resolves the on-disk cache tree (`<root>/.omp/plugins/cache/plugins/<plugin>___<marketplace>___*`, first root with a hit, greatest tail by lexicographic sort, not semver). The `<plugin>___<marketplace>___` prefix is a full anchor, so another plugin's or marketplace's cache directory is never adopted. If both stages miss, one unconditional diagnostic line names every consulted root with what was found there, and — when `os.homedir()` diverges from the resolved `HOME_DIR` and receipts exist under it — reports that omp resolved its home independently of `$HOME`; foreign-root receipts are named for diagnosis and never adopted into the manifest (0140's snapshot contract is unchanged, and a both-empty inventory still fails the install).
 
@@ -452,23 +475,23 @@ Carried from cc-agents/scripts. Pipeline stages are pure functions per invariant
 
 ## Target taxonomy
 
-superskill maps each `Target` to a rulesync `ToolTarget` (`TARGET_TO_RULESYNC`) and to a ts-ai-runner `AgentName` for slash-dialect translation (`TARGET_TO_AGENT_NAME`, ADR-009 amendment). **superskill does not own per-target install paths** — rulesync resolves them from `<outputRoot>/<relativeDirPath>` (ADR-010). The global skill paths below are rulesync's resolved output *given* `outputRoot = ~`; they are documented for reference, not reimplemented in superskill.
+superskill maps each `Target` to a ts-ai-runner `AgentName` for slash-dialect translation (`TARGET_TO_AGENT_NAME`, ADR-009 amendment) and owns every target's output paths itself (ADR-048): the skill reldir tables live in `packages/core/src/targets.ts` (`TARGET_SKILLS_RELDIR`, `TARGET_GLOBAL_SKILLS_RELDIR`) and are resolved by `packages/core/src/skill-writer.ts` (`skillBaseRel`, `commandBaseRel`), hooks in `apps/cli/src/hooks.ts` and `*-hooks.ts`, MCP paths in `packages/core/src/mcp/targets.ts`, relative to `<outputRoot>` (ADR-010).
 
-| Target | rulesync target | AgentName (slash) | Global skill path | Note |
-| -------- | ---------------- | ------------------- | ------------------ | ------ |
-| `claude` | — | `claude` | native plugin cache | Native host-plugin install |
-| `codex` | `codexcli` | `codex` | `~/.agents/skills/` | Dual-emit - subagents -> Codex native agent TOML at `~/.codex/agents/` (ADR-033) |
-| `pi` | `codexcli` | `pi` | `~/.agents/skills/` | Unified — subagents → Pi native agent format |
-| `omp` | — | `omp` | `~/.agents/skills/` | Native plugin install; reads shared skills output |
-| `opencode` | `opencode` | `opencode` | `~/.config/opencode/skills/` | |
-| `antigravity-cli` | `antigravity-cli` | `antigravity-cli` | `~/.gemini/antigravity-cli/skills/` | Native — agy reads this dir |
-| `antigravity-ide` | `antigravity-ide` | `opencode` | `~/.gemini/config/skills/` | Native — IDE reads this dir |
-| `hermes` | — | `hermes` | `~/.hermes/skills/` | Copied by superskill |
-| `grok` | — | `grok` | native plugin cache | Native host-plugin install; slash conversion bypassed |
-| `grok-bot` | — | — | Sand `workflows/` or a Cursor bundle root (see below) | Install-only opt-in (ADR-036); never in `TARGETS` defaults |
+| Target | AgentName (slash) | Global skill path | Note |
+| -------- | ------------------- | ------------------ | ------ |
+| `claude` | `claude` | native plugin cache | Native host-plugin install |
+| `codex` | `codex` | `~/.agents/skills/` | Dual-emit - subagents -> Codex native agent TOML at `~/.codex/agents/` (ADR-033) |
+| `pi` | `pi` | `~/.agents/skills/` | Unified — subagents → Pi native agent format |
+| `omp` | `omp` | `~/.agents/skills/` | Native plugin install; reads shared skills output |
+| `opencode` | `opencode` | `~/.config/opencode/skills/` | Also gets OpenCode commands and per-plugin hook modules |
+| `antigravity-cli` | `antigravity-cli` | `~/.gemini/antigravity-cli/skills/` | Native — agy reads this dir |
+| `antigravity-ide` | `opencode` | `~/.gemini/config/skills/` | Native — IDE reads this dir |
+| `hermes` | `hermes` | `~/.hermes/skills/` | Copied by superskill |
+| `grok` | `grok` | native plugin cache | Native host-plugin install; slash conversion bypassed |
+| `grok-bot` | — | Sand `workflows/` or a Cursor bundle root (see below) | Install-only opt-in (ADR-036); never in `TARGETS` defaults |
 
 **Grok Bot mechanism (ADR-036).** `grok-bot` is an `InstallTarget`, not a `Target`: it never joins
-`TARGETS` default expansion, `TARGET_TO_RULESYNC`, or `TARGET_TO_AGENT_NAME` — no rulesync dispatch,
+`TARGETS` default expansion or `TARGET_TO_AGENT_NAME` — no skill-writer dispatch,
 no ts-ai-runner executor. Root resolution (`resolveSandRoot`, `operations/grok-bot.ts`):
 `SAND_DATA` env → existing `<home>/sand-data` → qualifying `<home>/agent-data`; host-global only,
 fails loudly on invalid explicit roots, never creates fallback alias roots. Mapped flat entities
@@ -512,7 +535,7 @@ mapping/handoff, with bootstrap guidance emitted after commit (recovery recipe p
 self-contained handoff prompt otherwise; no automatic CLI host registration exists — the recovery
 skill consumes handoffs from inside a Bot conversation).
 
-**Output root (ADR-010).** rulesync writes to `<outputRoot>/<relativeDirPath>` and never resolves `~`. `runRulesync` sets `outputRoots: [os.homedir()]` for `--global`, `[process.cwd()]` otherwise; rulesync's `global` flag only swaps the relative subdir. Claude, OMP, Hermes, and Grok have no `ToolTarget` mapping: Claude/OMP/Grok use native host-plugin dispatch, Hermes copies opencode-generated skills to `~/.hermes/skills/`, and OMP also reads the shared `~/.agents/skills/` output natively (ADR-010 amendment 2026-06-23).
+**Output root (ADR-010).** Every writer resolves its output against `<outputRoot>`: the skill writer (`runSkillWriter`) uses `[os.homedir()]` for `--global` and `[process.cwd()]` otherwise (or an explicit `outputRoot`), and the relative layout swaps with the scope (`global` → `.config/opencode/...`, `.gemini/.../skills`). Claude, OMP, and Grok use native host-plugin dispatch; Hermes copies opencode's skill output to `~/.hermes/skills/`, and OMP also reads the shared `~/.agents/skills/` output natively (ADR-010 amendment 2026-06-23).
 
 ## CLI routing
 
@@ -538,7 +561,7 @@ Commander registers nine root commands and families. Exact signatures and flags 
 
 #### Briefing
 
-Resolves the plugin root from the workspace directory or an optional marketplace locator. Maps source files into canonical `.rulesync/` layouts, applies targeted markdown conversions, executes `rulesync` for supported target agents, invokes native host-plugin installers for Claude/OMP/Grok, and copy-dispatches the Hermes fallback.
+Resolves the plugin root from the workspace directory or an optional marketplace locator. Maps source files into canonical `.rulesync/` layouts, applies targeted markdown conversions, runs the native skill writer for supported target agents, invokes native host-plugin installers for Claude/OMP/Grok, and copy-dispatches the Hermes fallback.
 
 #### Sequence Diagram
 
@@ -550,7 +573,7 @@ sequenceDiagram
     participant Marketplace as Marketplace Resolver (marketplace.ts)
     participant Mapper as Mapper (mapper.ts)
     participant Pipe as Per-target stage chain (install.ts)
-    participant Rulesync as Rulesync Wrapper (rulesync.ts)
+    participant Rulesync as Skill Writer (skill-writer.ts)
     participant Upstream as Target Agents / Local Paths
 
     User->>CLI: superskill install <plugin>
@@ -564,7 +587,7 @@ sequenceDiagram
         Note over Pipe: translateSlashCommands → rewriteSkillReferences<br/>(pure stage functions, applied in order)
         Pipe-->>CLI: Transformed files in target directories
     end
-    CLI->>Rulesync: runRulesync(targets)
+    CLI->>Rulesync: runSkillWriter(targets)
     Rulesync->>Upstream: Write files to output roots
     alt Claude Code installation
         CLI->>Upstream: ProcessExecutor.run "claude plugin install" (ts-runtime, ADR-032)
@@ -858,7 +881,7 @@ result alongside plugin-manifest rows and never writes a lock directly.
 1. **Single plugin per install.** `superskill install <plugin>` installs exactly one plugin at a time.
 2. **Idempotent output.** Running install twice with unchanged input produces identical output files.
 3. **No silent data loss.** If a target path is unwritable, the command fails before touching any target.
-4. **rulesync owns format knowledge for the features it still writes.** Superskill delegates those to `rulesync.generate()`. ADR-048 retires this invariant feature by feature: MCP (0186), hooks (0191, 0192), then skills and commands (0193). A feature that has moved has one superskill writer and no rulesync fallback.
+4. **Superskill owns every target output format (ADR-048).** Skills and commands (`packages/core/src/skill-writer.ts`), MCP entries (`packages/core/src/mcp/`) and hooks (`hooks.ts`, `*‑hooks.ts`) each have one superskill writer; `rulesync` is no longer a dependency and has no fallback. `yaml` is the only parsing/serialisation helper the skill writer uses for frontmatter.
 5. **Pipeline stages are pure functions.** Each transform is a pure `(content: string, …) => string` function (e.g. `translateSlashCommands(content, target)`, `rewriteSkillReferences(content, pluginPrefix)`) — no side effects, no filesystem access. install.ts composes them in order per target.
 6. **Transactional closed evolve loop.** A proposal becomes `accepted` only after its candidate
    passes every gate, the verification evaluation is persisted, and that exact inserted evaluation

@@ -1,12 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import {
-    TARGET_GLOBAL_SKILLS_RELDIR,
-    TARGET_SKILLS_RELDIR,
-    TARGET_TO_AGENT_NAME,
-    TARGET_TO_RULESYNC,
-    TARGET_TO_RULESYNC_HOOKS,
-    TARGETS,
-} from '../src/targets';
+import { TARGET_GLOBAL_SKILLS_RELDIR, TARGET_SKILLS_RELDIR, TARGET_TO_AGENT_NAME, TARGETS } from '../src/targets';
 
 describe('targets', () => {
     it('TARGETS covers 9 agents', () => {
@@ -22,23 +15,23 @@ describe('targets', () => {
         expect(TARGETS).toContain('grok');
     });
 
-    it('TARGET_TO_RULESYNC maps rulesync-supported targets to ToolTarget strings', () => {
-        expect(TARGET_TO_RULESYNC.codex).toBe('codexcli');
-        // codex, pi, omp all read '~/.agents/skills/' natively → share rulesync's codexcli
-        // target (ADR-010 amendment 2026-06-23). Antigravity does NOT — its CLI reads
-        // '~/.gemini/antigravity-cli/skills/' and its IDE reads '~/.gemini/config/skills/',
-        // so each routes to its own rulesync generator (task 0072).
-        expect(TARGET_TO_RULESYNC.pi).toBe('codexcli');
-        expect(TARGET_TO_RULESYNC.opencode).toBe('opencode');
-        expect(TARGET_TO_RULESYNC['antigravity-cli']).toBe('antigravity-cli');
-        expect(TARGET_TO_RULESYNC['antigravity-ide']).toBe('antigravity-ide');
+    it('skill reldir tables cover the skill-writing targets only', () => {
+        expect(TARGET_SKILLS_RELDIR.codex).toBe('.agents/skills');
+        expect(TARGET_SKILLS_RELDIR.pi).toBe('.agents/skills');
+        expect(TARGET_SKILLS_RELDIR.opencode).toBe('.opencode/skills');
+        expect(TARGET_SKILLS_RELDIR['antigravity-cli']).toBe('.agents/skills');
+        expect(TARGET_SKILLS_RELDIR['antigravity-ide']).toBe('.agents/skills');
+        expect(TARGET_SKILLS_RELDIR).not.toHaveProperty('claude');
+        expect(TARGET_SKILLS_RELDIR).not.toHaveProperty('omp');
+        expect(TARGET_SKILLS_RELDIR).not.toHaveProperty('hermes');
+        expect(TARGET_SKILLS_RELDIR).not.toHaveProperty('grok');
     });
 
-    it('TARGET_TO_RULESYNC excludes targets handled outside rulesync', () => {
-        expect(TARGET_TO_RULESYNC).not.toHaveProperty('claude');
-        expect(TARGET_TO_RULESYNC).not.toHaveProperty('omp');
-        expect(TARGET_TO_RULESYNC).not.toHaveProperty('hermes');
-        expect(TARGET_TO_RULESYNC).not.toHaveProperty('grok');
+    it('global skill reldirs keep each Antigravity target and OpenCode on its own path', () => {
+        expect(TARGET_GLOBAL_SKILLS_RELDIR['antigravity-cli']).toBe('.gemini/antigravity-cli/skills');
+        expect(TARGET_GLOBAL_SKILLS_RELDIR['antigravity-ide']).toBe('.gemini/config/skills');
+        expect(TARGET_GLOBAL_SKILLS_RELDIR.opencode).toBe('.config/opencode/skills');
+        expect(TARGET_GLOBAL_SKILLS_RELDIR.codex).toBe('.agents/skills');
     });
 
     it('TARGET_TO_AGENT_NAME bridges every Target to an AgentName', () => {
@@ -70,6 +63,5 @@ describe('targets', () => {
     it('grok is absent from rulesync skill reldir maps (native plugin peer of claude/omp)', () => {
         expect(TARGET_SKILLS_RELDIR).not.toHaveProperty('grok');
         expect(TARGET_GLOBAL_SKILLS_RELDIR).not.toHaveProperty('grok');
-        expect(TARGET_TO_RULESYNC_HOOKS).not.toHaveProperty('grok');
     });
 });

@@ -97,9 +97,9 @@ flowchart TD
         RR[".rulesync/hooks.json"]
     end
 
-    subgraph "rulesync targets"
+    subgraph "native hook emitters"
         PT["prepareTargetRulesyncInput"]
-        RS["runRulesync([target], [hooks])"]
+        RS["emitCodexHooks / emitAntigravityHooks / emitOpenCodeNativeHooks"]
     end
 
     subgraph "Surrogate targets (pi/omp/hermes)"
@@ -134,7 +134,7 @@ sequenceDiagram
     participant Cmd as commands/hook.ts
     participant MP as marketplace.ts
     participant Map as mapper.ts
-    participant RS as rulesync.ts
+    participant RS as hooks.ts / opencode-hooks.ts
     participant H as hooks.ts
     participant FS as Filesystem
 
@@ -144,11 +144,11 @@ sequenceDiagram
     Cmd->>Map: mapPluginToRulesync(pluginRoot, name, ".rulesync")
     Map->>FS: write .rulesync/hooks.json
 
-    alt rulesync target (codex/opencode/antigravity/claude)
+    alt native hook target (codex/opencode/antigravity-cli/antigravity-ide)
         Cmd->>Cmd: prepareTargetRulesyncInput(".rulesync", target)
-        Cmd->>RS: runRulesync([target], ["hooks"], input)
-        RS->>FS: write native hook config
-        RS-->>Cmd: {hooksCount}
+        Cmd->>RS: emitCodexHooks / emitAntigravityHooks / emitOpenCodeNativeHooks
+        RS->>FS: merge or write native hook config
+        RS-->>Cmd: {count, message}
     else surrogate target (pi/omp/hermes)
         Cmd->>Cmd: surrogate = hermes→opencode, else pi
         Cmd->>Cmd: prepareTargetRulesyncInput(".rulesync", surrogate)

@@ -27,7 +27,7 @@ function createPlugin(root: string, pluginName = 'demo'): string {
 }
 
 /** Mock rulesync that actually writes the mapped skill dirs to the dest so prune + write is realistic. */
-function mockRulesyncThatWrites(destSkillsDir: (target: string) => string) {
+function mockSkillWriterThatWrites(destSkillsDir: (target: string) => string) {
     return async (targets: readonly string[]) => {
         for (const target of targets) {
             const dir = destSkillsDir(target);
@@ -108,7 +108,7 @@ describe('install --prune (R4/R5/R6)', () => {
             'demo',
             ['codex'],
             { global: false, dryRun: false, verbose: false, outputRoot: outRoot, prune: true },
-            { runRulesync: mockRulesyncThatWrites(() => join(outRoot, '.agents', 'skills')) },
+            { runSkillWriter: mockSkillWriterThatWrites(() => join(outRoot, '.agents', 'skills')) },
         );
 
         expect(existsSync(join(skillsDest, 'demo-oldcmd'))).toBe(false);
@@ -129,7 +129,7 @@ describe('install --prune (R4/R5/R6)', () => {
             'demo',
             ['codex'],
             { global: false, dryRun: false, verbose: false, outputRoot: outRoot, prune: true },
-            { runRulesync: mockRulesyncThatWrites(() => join(outRoot, '.agents', 'skills')) },
+            { runSkillWriter: mockSkillWriterThatWrites(() => join(outRoot, '.agents', 'skills')) },
         );
 
         // The stale references file is gone (dir was replaced before rulesync rewrote SKILL.md)
@@ -149,7 +149,7 @@ describe('install --prune (R4/R5/R6)', () => {
             'demo',
             ['codex'],
             { global: false, dryRun: false, verbose: false, outputRoot: outRoot }, // no prune
-            { runRulesync: mockRulesyncThatWrites(() => join(outRoot, '.agents', 'skills')) },
+            { runSkillWriter: mockSkillWriterThatWrites(() => join(outRoot, '.agents', 'skills')) },
         );
 
         // Leftover remains — default install is additive
@@ -168,7 +168,7 @@ describe('install --prune (R4/R5/R6)', () => {
             'demo',
             ['codex'],
             { global: false, dryRun: true, verbose: false, outputRoot: outRoot, prune: true },
-            { runRulesync: mockRulesyncThatWrites(() => join(outRoot, '.agents', 'skills')) },
+            { runSkillWriter: mockSkillWriterThatWrites(() => join(outRoot, '.agents', 'skills')) },
         );
 
         // Dry-run: leftover survives

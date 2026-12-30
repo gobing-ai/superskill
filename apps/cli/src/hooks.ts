@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { StopProfile } from '../../../plugins/cc/scripts/anti-hallucination/ah_guard';
 
 /**
@@ -144,13 +144,12 @@ export function readCanonicalHooks(rulesyncDir: string): CanonicalHooksConfig | 
 export const HOOK_TARGET_POLICY: Record<string, Record<string, { profile: StopProfile }>> = {
     // cc/anti-hallucination (Stop): only command transports that can prevent stop.
     // Pi uses the cc plugin's own native settlement extension (`extensions.pi`), which
-    // replaces generated hook modules; OpenCode/omp/Grok cannot request continuation. Antigravity/Gemini use
-    // `decision:"deny"` (AfterAgent); Claude/Codex/Hermes use `decision:"block"`.
+    // replaces generated hook modules; OpenCode/omp/Grok cannot request continuation and Antigravity
+    // has no transcript payload for it (task 0192 R5 — reported as skipped there).
+    // Claude/Codex/Hermes use `decision:"block"`.
     'cc/anti-hallucination': {
         claude: { profile: 'block' },
         codex: { profile: 'block' },
-        'antigravity-cli': { profile: 'deny' },
-        'antigravity-ide': { profile: 'deny' },
         hermes: { profile: 'block' },
     },
 };
@@ -213,13 +212,15 @@ export function applyHookTargetPolicy(config: CanonicalHooksConfig, target: stri
     return { ...config, hooks: out };
 }
 
-/** Read `<rulesyncDir>/hooks.json`, apply {@link applyHookTargetPolicy} for `target`, write it back. */
-export function writeHooksForTarget(rulesyncDir: string, target: string): void {
-    const config = readCanonicalHooks(rulesyncDir);
-    if (!config?.hooks) return;
-    writeFileSync(
-        join(rulesyncDir, 'hooks.json'),
-        `${JSON.stringify(applyHookTargetPolicy(config, target), null, 4)}\n`,
+/** Targets that receive hook files (a hook-bearing plugin has hooks for these targets). */
+export function targetEmitsHooks(target: string): boolean {
+    return (
+        target === 'codex' ||
+        target === 'antigravity-cli' ||
+        target === 'antigravity-ide' ||
+        target === 'pi' ||
+        target === 'hermes' ||
+        target === 'opencode'
     );
 }
 
@@ -392,13 +393,27 @@ export function emitPiStyleHooks(
 function mergeCanonicalHooks(hooksPath: string, newConfig: CanonicalHooksConfig, plugin: string): CanonicalHooksConfig {
     let existingHooks: Record<string, CanonicalHookDefinition[]> = {};
     if (existsSync(hooksPath)) {
+        let parsed: unknown;
         try {
-            const raw = JSON.parse(readFileSync(hooksPath, 'utf-8'));
-            if (raw && typeof raw.hooks === 'object' && raw.hooks !== null) {
-                existingHooks = raw.hooks as Record<string, CanonicalHookDefinition[]>;
-            }
+            parsed = JSON.parse(readFileSync(hooksPath, 'utf-8'));
         } catch {
-            existingHooks = {};
+            throw new HookFileError('hermes', hooksPath, 'is not valid JSON');
+        }
+        if (!isRecord(parsed)) throw new HookFileError('hermes', hooksPath, 'does not hold a JSON object');
+        if (parsed.hooks !== undefined) {
+            if (!isRecord(parsed.hooks)) {
+                throw new HookFileError('hermes', hooksPath, 'has an unexpected shape (hooks is not an object)');
+            }
+            for (const [event, defs] of Object.entries(parsed.hooks)) {
+                if (!Array.isArray(defs) || defs.some((def) => !isRecord(def))) {
+                    throw new HookFileError(
+                        'hermes',
+                        hooksPath,
+                        `has an unexpected shape (hooks.${event} is not an array)`,
+                    );
+                }
+            }
+            existingHooks = parsed.hooks as Record<string, CanonicalHookDefinition[]>;
         }
     }
 
@@ -485,6 +500,487 @@ export function emitHermesHooks(
         count: hookCount,
         path: hooksPath,
         message: `hermes: ${hookCount} hook(s) merged (rung c — copy-step)`,
+    };
+}
+
+// ── Codex / Antigravity hook-file adapters (task 0192) ───────────────────────
+
+/** Error raised when an existing hook file cannot be read or has an unexpected shape (R2). */
+export class HookFileError extends Error {
+    readonly target: string;
+    readonly path: string;
+
+    constructor(target: string, path: string, reason: string) {
+        super(`${target}: hook file ${path} ${reason}; left byte-identical`);
+        this.name = 'HookFileError';
+        this.target = target;
+        this.path = path;
+    }
+}
+
+/** Canonical (camelCase) event key → Codex CLI hook event name (the events 8.29.0 supports). */
+export const CODEX_HOOK_EVENTS: Record<string, string> = {
+    preToolUse: 'PreToolUse',
+    postToolUse: 'PostToolUse',
+    sessionStart: 'SessionStart',
+    userPromptSubmit: 'UserPromptSubmit',
+    beforeSubmitPrompt: 'UserPromptSubmit',
+    stop: 'Stop',
+    preCompact: 'PreCompact',
+};
+
+/** Canonical (camelCase) event key → Antigravity hook event name (agy 1.6.5). */
+export const ANTIGRAVITY_HOOK_EVENTS: Partial<Record<string, string>> = {
+    preToolUse: 'PreToolUse',
+    postToolUse: 'PostToolUse',
+    sessionStart: 'SessionStart',
+    stop: 'Stop',
+};
+
+/** Antigravity events whose value is a flat handler list (no matcher group). */
+export const ANTIGRAVITY_FLAT_EVENTS: ReadonlySet<string> = new Set(['SessionStart', 'Stop']);
+
+/** One canonical tool's Antigravity spellings and argument mapping (agy 1.6.5; rulesync 8.29.0 table). */
+export interface AntigravityToolRow {
+    names: readonly string[];
+    /** Map an agy `toolCall.args` object onto the canonical tool input. */
+    input: (args: Record<string, unknown>) => Record<string, unknown>;
+}
+
+function pickString(args: Record<string, unknown>, ...keys: string[]): string | undefined {
+    for (const key of keys) {
+        const value = args[key];
+        if (typeof value === 'string') return value;
+    }
+    return undefined;
+}
+
+/** Canonical tool name → Antigravity tool names and argument mapping. */
+export const ANTIGRAVITY_TOOL_TABLE: Record<string, AntigravityToolRow> = {
+    Bash: {
+        names: ['run_command'],
+        input: (a) => ({ command: pickString(a, 'CommandLine', 'command') ?? '' }),
+    },
+    Read: {
+        names: ['view_file', 'read_file'],
+        input: (a) => ({ file_path: pickString(a, 'AbsolutePath', 'Path', 'file_path') ?? '' }),
+    },
+    Write: {
+        names: ['write_to_file', 'write_file'],
+        input: (a) => ({
+            file_path: pickString(a, 'TargetFile', 'Path', 'file_path') ?? '',
+            content: pickString(a, 'CodeContent', 'Content', 'content') ?? '',
+        }),
+    },
+    Edit: {
+        names: ['replace_file_content', 'edit_file'],
+        input: (a) => ({
+            file_path: pickString(a, 'TargetFile', 'Path', 'file_path') ?? '',
+            old_string: pickString(a, 'TargetContent', 'Target', 'old_string') ?? '',
+            new_string: pickString(a, 'ReplacementContent', 'Replacement', 'new_string') ?? '',
+        }),
+    },
+};
+
+/** Canonical tool name for an Antigravity `toolCall.name`, else null when the name has no row. */
+export function antigravityCanonicalToolName(agyName: string): string | null {
+    for (const [canonical, row] of Object.entries(ANTIGRAVITY_TOOL_TABLE)) {
+        if (row.names.includes(agyName)) return canonical;
+    }
+    return null;
+}
+
+/** Expand a canonical matcher through the Antigravity table; null when no alternative survives. */
+export function translateMatcherToAntigravity(matcher: string): { matcher: string | null; dropped: string[] } {
+    const raw = matcher.trim();
+    if (raw === '' || raw === '*') return { matcher: '.*', dropped: [] };
+    const dropped: string[] = [];
+    const names: string[] = [];
+    for (const alternative of raw.split('|')) {
+        const alt = alternative.trim();
+        if (!alt) continue;
+        if (alt === '*') {
+            names.push('.*');
+            continue;
+        }
+        const key = Object.keys(ANTIGRAVITY_TOOL_TABLE).find((c) => c.toLowerCase() === alt.toLowerCase());
+        const row = key ? ANTIGRAVITY_TOOL_TABLE[key] : undefined;
+        if (!row) {
+            dropped.push(alt);
+            continue;
+        }
+        names.push(...row.names);
+    }
+    return { matcher: names.length > 0 ? names.join('|') : null, dropped };
+}
+
+/** One hook handler as written to a Codex/Antigravity hook list. */
+interface HookHandler {
+    type: 'command';
+    command: string;
+    timeout?: number;
+}
+
+/** Result of {@link buildCodexHooksFile} / {@link buildAntigravityHooksFile}. */
+export interface HookFileBuild {
+    /** Content that should be on disk after the merge, or null when nothing should exist. */
+    text: string | null;
+    /** Number of hook handlers the plugin owns in the merged file. */
+    count: number;
+    /** Skipped events, policy-excluded hooks and untranslatable matcher alternatives. */
+    skipped: string[];
+    changed: boolean;
+}
+
+/** Result of {@link emitCodexHooks} / {@link emitAntigravityHooks}. */
+export interface HookFileEmitResult extends EmitHooksResult {
+    files: string[];
+    skipped: string[];
+    changed: boolean;
+}
+
+type JsonRecord = Record<string, unknown>;
+
+function isRecord(value: unknown): value is JsonRecord {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** Project `.codex/hooks.json` (also `~/.codex/hooks.json` in global scope, under the home root). */
+export function codexHooksPath(outputRoot: string): string {
+    return join(outputRoot, '.codex', 'hooks.json');
+}
+
+/** Antigravity hook file: `.agents/hooks.json` (project) or `~/.gemini/config/hooks.json` (global). */
+export function antigravityHooksPath(outputRoot: string, global: boolean): string {
+    return global ? join(outputRoot, '.gemini', 'config', 'hooks.json') : join(outputRoot, '.agents', 'hooks.json');
+}
+
+function parseHookFileObject(target: string, path: string, text: string): JsonRecord {
+    let parsed: unknown;
+    try {
+        parsed = JSON.parse(text);
+    } catch {
+        throw new HookFileError(target, path, 'is not valid JSON');
+    }
+    if (!isRecord(parsed)) throw new HookFileError(target, path, 'does not hold a JSON object');
+    return parsed;
+}
+
+interface TargetCall {
+    event: string;
+    matcher: string;
+    handler: HookHandler;
+}
+
+function collectTargetCalls(
+    config: CanonicalHooksConfig,
+    target: string,
+    eventMap: Partial<Record<string, string>>,
+    targetLabel: string,
+    skipped: string[],
+): TargetCall[] {
+    const calls: TargetCall[] = [];
+    for (const [rawEvent, defs] of Object.entries(config.hooks ?? {})) {
+        const camel = rawEvent.charAt(0).toLowerCase() + rawEvent.slice(1);
+        const event = eventMap[camel];
+        const flats = [...flattenCanonicalHookEntries(defs)].filter(
+            (flat) => (!flat.type || flat.type === 'command') && typeof flat.command === 'string' && flat.command,
+        );
+        if (flats.length === 0) continue;
+        if (!event) {
+            skipped.push(`${camel.charAt(0).toUpperCase() + camel.slice(1)} (no ${targetLabel} event)`);
+            continue;
+        }
+        for (const flat of flats) {
+            const command = flat.command as string;
+            const key = hookRunKey(command);
+            const policy = HOOK_TARGET_POLICY[key];
+            let resolved = command;
+            if (policy) {
+                const entry = policy[target];
+                if (!entry) {
+                    skipped.push(`${key} (not installed on ${target})`);
+                    continue;
+                }
+                if (entry.profile !== 'block') resolved = `${command} --profile ${entry.profile}`;
+            }
+            const handler: HookHandler =
+                flat.timeout !== undefined
+                    ? { type: 'command', command: resolved, timeout: flat.timeout }
+                    : { type: 'command', command: resolved };
+            calls.push({ event, matcher: flat.matcher, handler });
+        }
+    }
+    return calls;
+}
+
+/**
+ * Merge a plugin's canonical hooks into a Codex `.codex/hooks.json` (`{ hooks: { Event: [{ matcher, hooks }] } }`).
+ * Only entries whose command is `superskill hook run <plugin> …` belong to the plugin; user entries,
+ * other plugins' entries and unknown top-level keys are kept. An unreadable or unexpected file throws
+ * {@link HookFileError} (left byte-identical).
+ */
+export function buildCodexHooksFile(
+    existingText: string | null,
+    config: CanonicalHooksConfig,
+    plugin: string,
+    path: string,
+): HookFileBuild {
+    const skipped: string[] = [];
+    const calls = collectTargetCalls(config, 'codex', CODEX_HOOK_EVENTS, 'Codex', skipped);
+    const desired: Record<string, JsonRecord[]> = {};
+    for (const call of calls) {
+        const groups = desired[call.event] ?? [];
+        desired[call.event] = groups;
+        let group = groups.find((g) => g.matcher === call.matcher);
+        if (!group) {
+            group = { matcher: call.matcher, hooks: [] };
+            groups.push(group);
+        }
+        (group.hooks as unknown[]).push(call.handler);
+    }
+
+    const existing = existingText === null ? {} : parseHookFileObject('codex', path, existingText);
+    const existingHooks: Record<string, JsonRecord[]> = {};
+    if (existing.hooks !== undefined) {
+        if (!isRecord(existing.hooks)) {
+            throw new HookFileError('codex', path, 'has an unexpected shape (hooks is not an object)');
+        }
+        for (const [event, groups] of Object.entries(existing.hooks)) {
+            if (!Array.isArray(groups)) {
+                throw new HookFileError('codex', path, `has an unexpected shape (hooks.${event} is not an array)`);
+            }
+            for (const group of groups) {
+                if (
+                    !isRecord(group) ||
+                    (group.matcher !== undefined && typeof group.matcher !== 'string') ||
+                    !Array.isArray(group.hooks) ||
+                    group.hooks.some((handler) => !isRecord(handler))
+                ) {
+                    throw new HookFileError(
+                        'codex',
+                        path,
+                        `has an unexpected shape (hooks.${event} is not a matcher-group list)`,
+                    );
+                }
+            }
+            existingHooks[event] = groups as JsonRecord[];
+        }
+    }
+
+    const isOwned = (command: unknown): boolean => hookRunKey(command).startsWith(`${plugin}/`);
+    const merged = reconcileOwnedHookEvents<JsonRecord>(existingHooks, desired, {
+        pruneOwned: (group) => {
+            const hooks = (group.hooks as JsonRecord[]).filter((handler) => !isOwned(handler.command));
+            if (hooks.length === 0) return undefined;
+            return hooks.length === (group.hooks as JsonRecord[]).length ? group : { ...group, hooks };
+        },
+        signature: (group) => JSON.stringify(group),
+    });
+
+    const next = { ...existing, hooks: merged };
+    const text = existingText !== null || calls.length > 0 ? `${JSON.stringify(next, null, 2)}\n` : null;
+    return { text, count: calls.length, skipped, changed: text !== existingText };
+}
+
+function pruneAntigravityLegacyGroup(group: JsonRecord, isOwned: (command: unknown) => boolean): JsonRecord | null {
+    const out: JsonRecord = {};
+    let hasEntries = false;
+    for (const [key, value] of Object.entries(group)) {
+        if (key === 'enabled' && typeof value === 'boolean') {
+            out[key] = value;
+            continue;
+        }
+        if (!Array.isArray(value)) continue;
+        const kept: JsonRecord[] = [];
+        for (const entry of value as JsonRecord[]) {
+            if (Array.isArray(entry.hooks)) {
+                const hooks = (entry.hooks as JsonRecord[]).filter((handler) => !isOwned(handler.command));
+                if (hooks.length === 0) continue;
+                kept.push(hooks.length === (entry.hooks as JsonRecord[]).length ? entry : { ...entry, hooks });
+            } else if (!isOwned(entry.command)) {
+                kept.push(entry);
+            }
+        }
+        if (kept.length > 0) {
+            out[key] = kept;
+            hasEntries = true;
+        }
+    }
+    return hasEntries ? out : null;
+}
+
+/**
+ * Merge a plugin's canonical hooks into an Antigravity `hooks.json` (`{ "<group>": { Event: […] } }`),
+ * owned by the group key `superskill-<plugin>`. The installing plugin's commands are also pruned from
+ * the legacy `rulesync` group (the group is deleted once empty). An unreadable or unexpected file
+ * throws {@link HookFileError} (left byte-identical).
+ */
+export function buildAntigravityHooksFile(
+    existingText: string | null,
+    config: CanonicalHooksConfig,
+    plugin: string,
+    target: 'antigravity-cli' | 'antigravity-ide',
+    path: string,
+): HookFileBuild {
+    const skipped: string[] = [];
+    const calls = collectTargetCalls(config, target, ANTIGRAVITY_HOOK_EVENTS, 'Antigravity', skipped);
+    const desiredEvents: Record<string, JsonRecord[]> = {};
+    let count = 0;
+    for (const call of calls) {
+        if (ANTIGRAVITY_FLAT_EVENTS.has(call.event)) {
+            const flatHandlers = desiredEvents[call.event] ?? [];
+            desiredEvents[call.event] = flatHandlers;
+            flatHandlers.push(call.handler as unknown as JsonRecord);
+            count++;
+            continue;
+        }
+        const translated = translateMatcherToAntigravity(call.matcher);
+        for (const dropped of translated.dropped) {
+            skipped.push(`${call.event}: ${dropped} (no Antigravity tool name)`);
+        }
+        if (translated.matcher === null) {
+            skipped.push(`${call.event}: ${call.matcher} (no Antigravity tool name)`);
+            continue;
+        }
+        const entries = desiredEvents[call.event] ?? [];
+        desiredEvents[call.event] = entries;
+        let group = entries.find((g) => g.matcher === translated.matcher);
+        if (!group) {
+            group = { matcher: translated.matcher, hooks: [] };
+            entries.push(group);
+        }
+        (group.hooks as unknown[]).push(call.handler);
+        count++;
+    }
+
+    const existing = existingText === null ? {} : parseHookFileObject(target, path, existingText);
+    for (const [groupName, group] of Object.entries(existing)) {
+        if (!isRecord(group)) {
+            throw new HookFileError(target, path, `has an unexpected shape (group '${groupName}' is not an object)`);
+        }
+        for (const [event, entries] of Object.entries(group)) {
+            if (event === 'enabled' && typeof entries === 'boolean') continue;
+            if (!Array.isArray(entries) || entries.some((entry) => !isRecord(entry))) {
+                throw new HookFileError(
+                    target,
+                    path,
+                    `has an unexpected shape ('${groupName}.${event}' is not a handler list)`,
+                );
+            }
+        }
+    }
+
+    const isOwned = (command: unknown): boolean => hookRunKey(command).startsWith(`${plugin}/`);
+    const pluginGroup = `superskill-${plugin}`;
+    const next: Record<string, JsonRecord> = { ...(existing as Record<string, JsonRecord>) };
+    delete next[pluginGroup];
+    if (next.rulesync !== undefined) {
+        const legacy = pruneAntigravityLegacyGroup(next.rulesync, isOwned);
+        if (legacy === null) delete next.rulesync;
+        else next.rulesync = legacy;
+    }
+    if (Object.keys(desiredEvents).length > 0) next[pluginGroup] = desiredEvents;
+
+    const text = existingText !== null || Object.keys(next).length > 0 ? `${JSON.stringify(next, null, 2)}\n` : null;
+    return { text, count, skipped, changed: text !== existingText };
+}
+
+/** Emit a plugin's hooks into the Codex `.codex/hooks.json` through the ownership-aware merge. */
+export function emitCodexHooks(
+    canonicalDir: string,
+    outputRoot: string,
+    options: EmitHooksOptions,
+    plugin: string,
+): HookFileEmitResult {
+    const path = codexHooksPath(outputRoot);
+    const config = readCanonicalHooks(canonicalDir);
+    if (!config?.hooks) {
+        return {
+            target: 'codex',
+            emitted: false,
+            count: 0,
+            message: 'codex: no hooks in plugin',
+            path,
+            files: [],
+            skipped: [],
+            changed: false,
+        };
+    }
+    let existingText: string | null = null;
+    if (existsSync(path)) {
+        try {
+            existingText = readFileSync(path, 'utf-8');
+        } catch {
+            throw new HookFileError('codex', path, 'is unreadable');
+        }
+    }
+    const build = buildCodexHooksFile(existingText, config, plugin, path);
+    if (build.changed && build.text !== null && !options.dryRun) {
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, build.text);
+    }
+    const trust = build.changed
+        ? ' — Codex runs hooks only after you trust them; review them in Codex (superskill never writes trust state).'
+        : '';
+    const skippedText = build.skipped.length > 0 ? ` · skipped: ${build.skipped.join(', ')}` : '';
+    return {
+        target: 'codex',
+        emitted: build.count > 0,
+        count: build.count,
+        path,
+        files: build.text !== null ? [path] : [],
+        skipped: build.skipped,
+        changed: build.changed,
+        message: `codex: ${build.count} hook(s) merged${trust}${skippedText}`,
+    };
+}
+
+/** Emit a plugin's hooks into the Antigravity `hooks.json` through the ownership-aware merge. */
+export function emitAntigravityHooks(
+    canonicalDir: string,
+    outputRoot: string,
+    options: EmitHooksOptions,
+    plugin: string,
+    target: 'antigravity-cli' | 'antigravity-ide' = 'antigravity-cli',
+): HookFileEmitResult {
+    const path = antigravityHooksPath(outputRoot, options.global);
+    const config = readCanonicalHooks(canonicalDir);
+    if (!config?.hooks) {
+        return {
+            target,
+            emitted: false,
+            count: 0,
+            message: `${target}: no hooks in plugin`,
+            path,
+            files: [],
+            skipped: [],
+            changed: false,
+        };
+    }
+    let existingText: string | null = null;
+    if (existsSync(path)) {
+        try {
+            existingText = readFileSync(path, 'utf-8');
+        } catch {
+            throw new HookFileError(target, path, 'is unreadable');
+        }
+    }
+    const build = buildAntigravityHooksFile(existingText, config, plugin, target, path);
+    if (build.changed && build.text !== null && !options.dryRun) {
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, build.text);
+    }
+    const skippedText = build.skipped.length > 0 ? ` · skipped: ${build.skipped.join(', ')}` : '';
+    return {
+        target,
+        emitted: build.count > 0,
+        count: build.count,
+        path,
+        files: build.text !== null ? [path] : [],
+        skipped: build.skipped,
+        changed: build.changed,
+        message: `${target}: ${build.count} hook(s) merged${skippedText}`,
     };
 }
 

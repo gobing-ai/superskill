@@ -277,12 +277,12 @@ G31 (rubric config)   ← fitness function; both seams read it
 
 Design: [design-doc-phase5.md](design/design-doc-phase5.md)
 
-Deliver one canonical hook definition that installs across every supported agent — by **leveraging
-`rulesync`'s native hook feature** (not a bespoke abstraction) — and restore the deterministic verbs
-deleted in Phase 3. **Corrected scope (2026-06-17):** hooks **already emit** for the 4 rulesync-hook
-targets (codex, opencode, antigravity-cli/ide) — `runRulesync` already forwards `'hooks'` to
-`generate()`. The real install work is **surfacing** the dropped `hooksCount`, not "un-stubbing
-`rulesync.ts`." The only hook *coverage* gaps are Pi/omp/hermes.
+Deliver one canonical hook definition that installs across every supported agent — emitted natively per
+host (ADR-048; originally via `rulesync`'s native hook feature) — and restore the deterministic verbs
+deleted in Phase 3. **Corrected scope (2026-06-17, superseded):** hooks then emitted for the 4
+rulesync-hook targets (codex, opencode, antigravity-cli/ide) through `generate()`. The superskill
+emitters now own every target's hook file (tasks 0191, 0192): native modules for Pi/OMP/OpenCode and
+owner-merged hook files for Codex/Antigravity/Hermes. The only hook *coverage* gaps were Pi/omp/hermes.
 
 ### Feature list
 
@@ -318,10 +318,11 @@ G43 (adapt gap + phase closing gate) ── independent
 > routes through the **Phase 4 generation seam (G33)**. It cannot ship its refinement layer before
 > Phase 4; a deterministic merge core can land first, refinement layered after (design §3 NOTE).
 
-> **Invariants (design §7):** rulesync owns hook format knowledge — superskill never hardcodes a
-> target's hook file format (#1); one canonical `.rulesync/hooks.json` (`HookDefinitionSchema`), no
-> parallel abstract schema (#2); restored verbs live in the CLI, never as plugin scripts (#3); hook
-> content is untrusted (#4); coverage is evidenced from the vendor matrix, shims only for proven gaps (#5).
+> **Invariants (design §7, superseded by ADR-048):** superskill owns every target's hook file format
+> via the emitters in `apps/cli/src/hooks.ts` and `*-hooks.ts` (#1; originally delegated to rulesync);
+> one canonical `.rulesync/hooks.json` (`HookDefinitionSchema`), no parallel abstract schema (#2);
+> restored verbs live in the CLI, never as plugin scripts (#3); hook content is untrusted (#4);
+> coverage is evidenced from the vendor matrix, shims only for proven gaps (#5).
 
 ### Foundation (carried forward)
 
@@ -378,7 +379,7 @@ Tasks: 0097 (scaffold), 0098 (source-parser/sanitize/frontmatter), 0099 (agents/
 
 G6 — [Portable MCP configuration](features/G6_portable-mcp-configuration-and-verified-connector-lifecycle.md) — ⏳ planned under ADR-047, tasks 0185–0189.
 
-G7 — [Own target output and retire rulesync](features/G7_own-target-output-and-retire-rulesync.md) — ⏳ planned under ADR-048, tasks 0190–0193.
+G7 — [Own target output and retire rulesync](features/G7_own-target-output-and-retire-rulesync.md) — 🔶 active under ADR-048, tasks 0190–0193 (0190–0192 done: rulesync pin, native OpenCode hooks, Codex/Antigravity ownership merge; 0193 implements the native skill/command writer and removes the rulesync dependency).
 
 ---
 

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { RulesyncOptions, Target } from '@gobing-ai/superskill-core';
+import type { SkillWriterOptions, Target } from '@gobing-ai/superskill-core';
 import { getEnvVar, removeEnvVar, setEnvVar } from '@gobing-ai/superskill-core';
 import type { ProcessExecutor, ProcessOptions } from '@gobing-ai/ts-runtime';
 import { executeInstall } from '../../src/commands/install';
@@ -18,11 +18,11 @@ let tempDir: string;
 let home: string;
 const saved: Record<string, string | undefined> = {};
 
-function mockRulesync(): (
+function mockSkillWriter(): (
     targets: Target[],
     features: string[],
     inputRoot: string,
-    options: RulesyncOptions,
+    options: SkillWriterOptions,
 ) => Promise<{
     rulesCount: number;
     rulesPaths: string[];
@@ -128,7 +128,7 @@ describe('skipped native targets get no writes', () => {
             'demo',
             ['claude', 'pi'],
             { marketplacePath: tempDir, global: true, dryRun: false, verbose: true },
-            { runRulesync: mockRulesync() },
+            { runSkillWriter: mockSkillWriter() },
         );
         const out = stdout.mock.calls.map((call) => String(call[0])).join('');
         const err = stderr.mock.calls.map((call) => String(call[0])).join('');
@@ -152,7 +152,7 @@ describe('skipped native targets get no writes', () => {
             'demo',
             ['grok', 'pi'],
             { marketplacePath: tempDir, global: true, dryRun: false, verbose: true },
-            { runRulesync: mockRulesync() },
+            { runSkillWriter: mockSkillWriter() },
         );
         const out = stdout.mock.calls.map((call) => String(call[0])).join('');
         const err = stderr.mock.calls.map((call) => String(call[0])).join('');
@@ -176,7 +176,7 @@ describe('skipped native targets get no writes', () => {
             'demo',
             ['grok', 'pi'],
             { marketplacePath: tempDir, global: true, dryRun: false, verbose: true },
-            { runRulesync: mockRulesync(), processExecutor: okExecutor },
+            { runSkillWriter: mockSkillWriter(), processExecutor: okExecutor },
         );
         const out = stdout.mock.calls.map((call) => String(call[0])).join('');
         stdout.mockRestore();

@@ -148,6 +148,8 @@ function sameEntry(left: unknown, right: unknown): boolean {
 export function planDshMcpPatch(input: {
     existing: string | null;
     servers: readonly DshMcpServer[];
+    /** Server names whose owned loader entries must be removed (task 0186). */
+    remove?: readonly string[];
     /** Reported in messages only; the caller owns the real path. */
     path?: string;
 }): DshMcpPatchPlan {
@@ -207,6 +209,28 @@ export function planDshMcpPatch(input: {
                 .split('\n')
                 .map((line) => `+ ${line}`),
         );
+    }
+
+    const removed = new Set<string>();
+    for (const serverName of input.remove ?? []) {
+        for (let index = entries.items.length - 1; index >= 0; index--) {
+            const entry = entries.items[index];
+            if (isOwnedLoader(entry, serverName)) {
+                entries.items.splice(index, 1);
+                removed.add(serverName);
+                continue;
+            }
+            const insert = isMap(entry) ? entry.get('insert', true) : undefined;
+            if (!isSeq(insert)) continue;
+            const kept = insert.items.filter((item) => !isOwnedLoader(item, serverName));
+            if (kept.length === insert.items.length) continue;
+            removed.add(serverName);
+            if (kept.length === 0) entries.items.splice(index, 1);
+            else insert.items = kept;
+        }
+    }
+    for (const serverName of removed) {
+        diff.push(`- ${DSH_MCP_LOADER} serverName ${serverName} (removed)`);
     }
 
     const content = diff.length === 0 ? (input.existing ?? '') : String(doc);

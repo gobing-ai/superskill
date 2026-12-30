@@ -2,7 +2,7 @@
 doc: 00_ADR
 owns: WHY — which cross-cutting decision was made, and the one-line reason
 authority: authoritative
-version: 1.22.0
+version: 1.23.0
 owner: Robin Min
 updated_at: 2026-12-29
 read_before: any structural change; add a dated entry before diverging from a decision
@@ -937,11 +937,13 @@ an entry at all.
 
 ## ADR-047: Share server ownership across plugin and standalone MCP installs
 
-**Status:** Accepted (design) · **Date:** 2026-12-29
+**Status:** Accepted · **Date:** 2026-12-29
 
 **Decision.** Use a single Superskill planner and owner record per target resource and server. Report configuration, consent, discovery and verified action separately.
 
 **Why.** Independent installers could overwrite each other. Shared ownership requires revision checks and explicit conflict recovery for legacy files.
+
+**Amendment (2026-12-29, G6 shipped).** Implemented across tasks 0185–0189: offline normalizer, target matrix and `mcp validate|plan` (0185); entry-level JSONC/TOML splicer, ownership record at `<scopeRoot>/.superskill/mcp/ownership.json` and `mcp install|uninstall|list` (0186); bounded HTTP probe and redacted `McpReceiptV1` via `mcp verify` (0187); planning-only hosted classification for `muse`/`rakazo` and `generated`-only Grok Bot bundle receipts (0188); per-file `FilesystemTransaction` journaling, `--plan` revision checks and `recoverMcpTransactions` / `--rollback` (0189).
 
 **Detail:** [Portable MCP configuration and verified connector lifecycle](design/mcp-configuration-portability.md).
 
@@ -949,10 +951,12 @@ an entry at all.
 
 ## ADR-048: Superskill owns target output formats; rulesync is retired in stages
 
-**Status:** Accepted (design) · **Date:** 2026-12-29
+**Status:** Accepted · **Date:** 2026-12-29
 
 **Decision.** Superskill writes MCP configuration, hooks, skills and commands for Codex, OpenCode and Antigravity itself. Each feature leaves `rulesync` separately, and the package is removed after the last one. Until then it is pinned to exactly `rulesync@8.29.0` and not upgraded. Supersedes ADR-005 and amends ADR-010.
 
 **Why.** Installs must preserve entries owned by the user and by other plugins, and rulesync replaces them in both `rulesync@8.29.0` and `rulesync@58.0.0`.
+
+**Amendment (2026-12-29, G7 shipped).** Implemented across tasks 0190–0193 (following MCP departure in 0186): pinned `rulesync@8.29.0` during transition (0190); native per-plugin OpenCode 2.x hook modules and legacy `rulesync-hooks.js` retirement (0191); owner-keyed Codex and Antigravity hook merge, `antigravity` host adapter, and fail-closed unreadable-file handling including Hermes (0192 — live `agy` 1.6.5 run unverified due to interactive OAuth); native `packages/core/src/skill-writer.ts` with golden-fixture parity, deleting `packages/core/src/rulesync.ts` and removing `rulesync` from manifests and `bun.lock` (0193). `vendors/rulesync` remains read-only reference.
 
 **Detail:** 03 §Conversion pipeline; [G7](features/G7_own-target-output-and-retire-rulesync.md) (tasks 0190–0193); MCP under ADR-047 (task 0186).

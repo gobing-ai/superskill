@@ -21,6 +21,15 @@ export * from './content/types';
 export * from './env';
 export * from './mapper';
 export * from './marketplace';
+// ── MCP definitions and target matrix (feature G6) ───────────────────────────
+export * from './mcp/definition';
+export * from './mcp/install';
+export * from './mcp/ownership';
+export * from './mcp/probe';
+export * from './mcp/receipt';
+export * from './mcp/recovery';
+export * from './mcp/targets';
+export * from './mcp/writers';
 // ── Operations ───────────────────────────────────────────────────────────────
 export * from './operations/dsh-mcp-patch';
 export * from './operations/grok-bot';
@@ -56,7 +65,7 @@ export * from './quality/replay';
 export * from './quality/rubric';
 export * from './quality/skill';
 export * from './quality/types';
-export * from './rulesync';
+export * from './skill-writer';
 // ── Skills ecosystem (ported from vercel-labs/skills, MIT — see vendors/skills/LICENSE) ──
 export * from './skills-ecosystem/agents';
 export * from './skills-ecosystem/discovery';

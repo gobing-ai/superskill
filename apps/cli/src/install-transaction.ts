@@ -12,21 +12,22 @@ import {
     magentGlobalDir,
     magentOutputFilename,
     magentRulesRelDir,
+    mcpTargetPaths,
     type NativeDispatchRecord,
     type PlanTransactionPathInput,
-    planRulesyncPaths,
+    planSkillWrites,
     readInstallManifest,
+    type SkillWriterFeature,
     snapshotFiles,
     TARGET_GLOBAL_SKILLS_RELDIR,
     TARGET_SKILLS_RELDIR,
-    TARGET_TO_RULESYNC_HOOKS,
     TARGETS,
     type Target,
     type TransactionRootKind,
     withSkillMutationGuard,
 } from '@gobing-ai/superskill-core';
-import type { Feature } from 'rulesync';
-import { applyHookTargetPolicy, readCanonicalHooks } from './hooks';
+import { applyHookTargetPolicy, buildAntigravityHooksFile, buildCodexHooksFile, readCanonicalHooks } from './hooks';
+import { planOpenCodeHookFiles } from './opencode-hooks';
 import { emitPiNativeHooks, listPiHookModules, piExtensionsDir } from './pi-hooks';
 
 /** Flattened skills targets whose dest is a shared or per-target skills root. */
@@ -39,14 +40,17 @@ const FLATTENED_TARGETS: ReadonlySet<Target> = new Set([
     'hermes',
 ]);
 
-/** Rulesync-backed targets that run through `runRulesync`. */
-const RULESYNC_TARGETS: ReadonlySet<Target> = new Set([
+/** Targets that receive skills/commands from the native skill writer. */
+const SKILL_WRITER_TARGETS: ReadonlySet<Target> = new Set([
     'codex',
     'pi',
     'opencode',
     'antigravity-cli',
     'antigravity-ide',
 ]);
+
+/** Targets whose MCP entries the ownership-aware entry writer owns (task 0186). */
+const MCP_WRITER_TARGETS: ReadonlySet<Target> = SKILL_WRITER_TARGETS;
 
 /** Native host targets whose external CLI writes are observed and reconciled, not rolled back. */
 export const NATIVE_HOST_TARGETS: ReadonlySet<Target> = new Set(['claude', 'omp', 'grok']);
@@ -441,9 +445,8 @@ export function planInstallMutations(args: {
         });
     };
 
-    const rulesyncFeatures: Feature[] = [];
-    if (mapResult.skills + mapResult.commands + mapResult.subagents > 0) rulesyncFeatures.push('skills');
-    if (mapResult.mcp) rulesyncFeatures.push('mcp');
+    const skillFeatures: SkillWriterFeature[] = [];
+    if (mapResult.skills + mapResult.commands + mapResult.subagents > 0) skillFeatures.push('skills');
 
     const hasOpencodeTarget = targets.includes('opencode');
     const selectedMagents = selectStagedMagents(outputDir, plugin, options.magent);
@@ -488,67 +491,101 @@ export function planInstallMutations(args: {
             }
         }
 
-        // 2. Rulesync paths (preserving true global vs project layout via planRulesyncPaths).
-        if (RULESYNC_TARGETS.has(target)) {
+        // 2. Skill/command writer paths (task 0193): one plan function drives planning and writing.
+        if (SKILL_WRITER_TARGETS.has(target)) {
             const inputRoot = targetInputRoots.get(target) ?? outputDir;
-            if (rulesyncFeatures.length > 0) {
-                const targetFeatures: Feature[] =
-                    target === 'opencode' ? [...rulesyncFeatures, 'commands'] : rulesyncFeatures;
-                const planned = planRulesyncPaths([target], targetFeatures, inputRoot, {
+            if (skillFeatures.length > 0) {
+                const targetFeatures: SkillWriterFeature[] =
+                    target === 'opencode' ? [...skillFeatures, 'commands'] : skillFeatures;
+                const planned = planSkillWrites([target], targetFeatures, inputRoot, {
                     global: options.global,
                     outputRoot: options.outputRoot,
                     homeDir: homeRoot,
                 });
                 const rootKind = resolveRootKindForDir(planned.root, scopeRoot, homeRoot);
-                for (const rel of planned.byTarget.get(target) ?? []) {
-                    addPlanned(target, join(planned.root, ...rel.split('/')), rootKind, 'write', 'file');
+                for (const file of planned.files) {
+                    addPlanned(target, file.path, rootKind, 'write', 'file');
                 }
             }
-            if (canonicalHooks && TARGET_TO_RULESYNC_HOOKS[target]) {
-                const applicable = applyHookTargetPolicy(canonicalHooks, target);
-                if (Object.keys(applicable.hooks ?? {}).length > 0) {
-                    const hookPlan = planRulesyncPaths([target], ['hooks'], inputRoot, {
-                        global: options.global,
-                        outputRoot: options.outputRoot,
-                        targetMap: TARGET_TO_RULESYNC_HOOKS,
-                        homeDir: homeRoot,
-                    });
-                    const rootKind = resolveRootKindForDir(hookPlan.root, scopeRoot, homeRoot);
-                    for (const rel of hookPlan.byTarget.get(target) ?? []) {
-                        addPlanned(target, join(hookPlan.root, ...rel.split('/')), rootKind, 'write', 'file');
-                    }
+            // MCP writer paths (task 0186): planned so the transaction covers the entry writer's
+            // write and preserves a locally edited shared config's baseline hash.
+            if (mapResult.mcp && MCP_WRITER_TARGETS.has(target)) {
+                const candidates = mcpTargetPaths(target, options.global ? 'global' : 'project', {
+                    home: homeRoot,
+                    projectRoot: scopeRoot,
+                });
+                const plannedMcpPath = candidates[0];
+                if (plannedMcpPath !== undefined) {
+                    addPlanned(
+                        target,
+                        plannedMcpPath,
+                        resolveRootKindForDir(dirname(plannedMcpPath), scopeRoot, homeRoot),
+                        'write',
+                        'file',
+                    );
+                }
+            }
+            if (
+                canonicalHooks &&
+                (target === 'codex' || target === 'antigravity-cli' || target === 'antigravity-ide')
+            ) {
+                const hookRoot = resolve(options.outputRoot ?? (options.global ? homeRoot : scopeRoot));
+                const hookRel =
+                    target === 'codex'
+                        ? join('.codex', 'hooks.json')
+                        : join(options.global ? '.gemini/config' : '.agents', 'hooks.json');
+                const hooksPath = join(hookRoot, hookRel);
+                let existingText: string | null = null;
+                if (existsSync(hooksPath)) {
+                    existingText = readFileSync(hooksPath, 'utf-8');
+                }
+                const build =
+                    target === 'codex'
+                        ? buildCodexHooksFile(existingText, canonicalHooks, plugin, hooksPath)
+                        : buildAntigravityHooksFile(existingText, canonicalHooks, plugin, target, hooksPath);
+                if (build.count > 0 || existsSync(hooksPath)) {
+                    addPlanned(
+                        target,
+                        hooksPath,
+                        resolveRootKindForDir(hookRoot, scopeRoot, homeRoot),
+                        'write',
+                        'file',
+                    );
                 }
             }
         }
 
-        // 3. Hermes local paths (surrogate opencode rulesync when opencode not requested + .hermes tree).
+        // 2b. OpenCode 2.x native hook modules (task 0191): one generated module per declared hook,
+        // planned in the live plugin dir so the install transaction covers them like the rulesync outputs.
+        if (target === 'opencode' && canonicalHooks && !hooksBlockedByCliVersion) {
+            const opencodeInputRoot = targetInputRoots.get(target) ?? outputDir;
+            const opencodeLiveRoot = resolve(options.outputRoot ?? (options.global ? homeRoot : scopeRoot));
+            const opencodeGlobal = options.outputRoot ? false : options.global;
+            const plannedHooks = planOpenCodeHookFiles(
+                join(rulesyncSourceRoot(opencodeInputRoot, outputDir), '.rulesync'),
+                opencodeLiveRoot,
+                { global: opencodeGlobal },
+                plugin,
+            );
+            const rootKind = resolveRootKindForDir(opencodeLiveRoot, scopeRoot, homeRoot);
+            for (const file of plannedHooks.files) {
+                addPlanned(target, file.path, rootKind, 'write', 'file');
+            }
+        }
+
+        // 3. Hermes local paths (surrogate opencode skill output when opencode not requested + .hermes tree).
         if (target === 'hermes') {
             const opencodeInput = targetInputRoots.get('opencode') ?? outputDir;
             if (!hasOpencodeTarget) {
-                if (rulesyncFeatures.length > 0) {
-                    const planned = planRulesyncPaths(['opencode'], [...rulesyncFeatures, 'commands'], opencodeInput, {
+                if (skillFeatures.length > 0) {
+                    const planned = planSkillWrites(['opencode'], [...skillFeatures, 'commands'], opencodeInput, {
                         global: options.global,
                         outputRoot: options.outputRoot,
                         homeDir: homeRoot,
                     });
                     const rootKind = resolveRootKindForDir(planned.root, scopeRoot, homeRoot);
-                    for (const rel of planned.byTarget.get('opencode') ?? []) {
-                        addPlanned(target, join(planned.root, ...rel.split('/')), rootKind, 'write', 'file');
-                    }
-                }
-                if (canonicalHooks && TARGET_TO_RULESYNC_HOOKS.opencode) {
-                    const applicable = applyHookTargetPolicy(canonicalHooks, 'opencode');
-                    if (Object.keys(applicable.hooks ?? {}).length > 0) {
-                        const hookPlan = planRulesyncPaths(['opencode'], ['hooks'], opencodeInput, {
-                            global: options.global,
-                            outputRoot: options.outputRoot,
-                            targetMap: TARGET_TO_RULESYNC_HOOKS,
-                            homeDir: homeRoot,
-                        });
-                        const rootKind = resolveRootKindForDir(hookPlan.root, scopeRoot, homeRoot);
-                        for (const rel of hookPlan.byTarget.get('opencode') ?? []) {
-                            addPlanned(target, join(hookPlan.root, ...rel.split('/')), rootKind, 'write', 'file');
-                        }
+                    for (const file of planned.files) {
+                        addPlanned(target, file.path, rootKind, 'write', 'file');
                     }
                 }
             }

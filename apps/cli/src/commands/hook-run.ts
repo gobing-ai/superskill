@@ -337,7 +337,7 @@ export async function runHookScript(
         stderr: `superskill hook run ${plugin} ${id}: ${cause}; failing open (exit 0).${detail ? `\n${detail}` : ''}`,
     });
     const runtime = hookScriptRuntime(env);
-    const host = detectHookHost(env);
+    const host = detectHookHost(env, stdinText);
     const payload = normalizeHookPayload(stdinText, env);
     const event = hookEventOf(payload, env);
     const extra: Record<string, string> = {
@@ -397,7 +397,7 @@ export async function runHookScript(
         // Legacy: Claude-native JSON. Verbatim on Claude Code, minus a bare PreToolUse allow (it
         // would auto-approve the call); elsewhere re-express the PreToolUse decision as an exit code.
         if (host === 'claude' && isPreToolUseAllow(output)) return withScriptErr({ output: '', exitCode: 0 });
-        const adapted = host === 'claude' ? null : preToolUseByExitCode(output);
+        const adapted = host === 'claude' ? null : preToolUseByExitCode(output, host);
         if (adapted) return withScriptErr(adapted);
     }
     return withScriptErr({ output, exitCode });
@@ -452,6 +452,19 @@ export async function hookRun(
     const runner = HOOK_RUNNERS[`${plugin}/${hookId}`];
     if (runner) {
         result = await runner.run(env, stdinText, profile);
+        if (detectHookHost(env, stdinText) === 'antigravity') {
+            const neutral = parseNeutralResult(result.output);
+            if (neutral) {
+                const event = hookEventOf(normalizeHookPayload(stdinText, env), env);
+                const adapted = translateHookResult(neutral, 'antigravity', event, profile);
+                const stderr = [adapted.stderr, result.stderr].filter(Boolean).join('\n');
+                result = {
+                    output: adapted.output,
+                    exitCode: adapted.exitCode,
+                    ...(stderr ? { stderr } : {}),
+                };
+            }
+        }
     } else {
         const resolved = resolveHookScript(plugin, hookId, env, location);
         if (!resolved) {

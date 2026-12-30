@@ -30,9 +30,7 @@ import {
     checkTargetCapabilities,
     collectBotSkillEntries,
     computeContentHash,
-    createDshMcpPatchAction,
     createPostInstallRegistry,
-    dshServersFromMcpJson,
     emitGrokBotInstall,
     FilesystemTransaction,
     fetchRepoCommitSha,
@@ -50,6 +48,7 @@ import {
     type InstallSnapshot,
     type InstallTarget,
     installManifestPath,
+    installMcpSource,
     installTransactionsDir,
     isInstallTarget,
     isRuntimeRequirement,
@@ -64,17 +63,20 @@ import {
     magentRulesRelDir,
     mapPluginToRulesync,
     materializeRepoSubdir,
+    mcpExpiresAt,
     measureAlwaysOnDescriptions,
     normalizeInstallProfile,
     type PlanTransactionPathInput,
     parseFrontmatter,
     parseGitHubRepoUrl,
+    parseMcpDefinitions,
     parseRuntimeRequires,
     planGrokBotInstall,
     pluginBundleResolution,
     type RepoTree,
     RUNTIME_REQUIREMENT_GRAMMAR,
     type RuntimeRequirement,
+    recordMcpObservation,
     recoverPendingTransactions,
     renderCursorPluginManifest,
     resolveMarketplaceRegistration,
@@ -82,17 +84,18 @@ import {
     resolveSandRoot,
     rewriteSkillReferences,
     runPostInstallActions,
-    runRulesync,
+    runSkillWriter,
+    type SkillWriterFeature,
     type SnapshotInputEntry,
     snapshotFiles,
     TARGET_GLOBAL_SKILLS_RELDIR,
     TARGET_SKILLS_RELDIR,
-    TARGET_TO_RULESYNC_HOOKS,
     TARGETS,
     type Target,
     type TransactionSourceIdentity,
     translateSlashCommands,
     writeInstallManifest,
+    writeMcpReceipt,
 } from '@gobing-ai/superskill-core';
 import { NodeProcessExecutor, type ProcessExecutor } from '@gobing-ai/ts-runtime';
 import { echo, echoError } from '@gobing-ai/ts-utils';
@@ -101,10 +104,11 @@ import { z } from 'zod';
 import { loadConfig } from '../config';
 import {
     type EmitHooksResult,
+    emitAntigravityHooks,
+    emitCodexHooks,
     emitHermesHooks,
     emitPiStyleHooks,
     readCanonicalHooks,
-    writeHooksForTarget,
 } from '../hooks';
 import {
     absoluteFilesFromNativeDispatch,
@@ -123,6 +127,7 @@ import {
     withInstallMutationGuards,
 } from '../install-transaction';
 import { generateOmpHookModules, type OmpHookResult } from '../omp-hooks';
+import { emitOpenCodeNativeHooks, retireLegacyOpenCodeHookFile } from '../opencode-hooks';
 import {
     emitPiNativeHooks,
     listPiHookModules,
@@ -304,7 +309,7 @@ export interface InstallOptions {
 }
 
 interface InstallDependencies {
-    runRulesync?: typeof runRulesync;
+    runSkillWriter?: typeof runSkillWriter;
     /** Fetch impl for remote marketplace materialization. Mockable for tests. */
     fetchFn?: typeof fetch;
     /** Spawn `claude plugin marketplace add` + `claude plugin install`. Mockable for tests. */
@@ -675,14 +680,14 @@ export async function resolveRemoteMarketplace(
     return { root: cacheRoot, resolvedRef: tree.sha, commitSha };
 }
 
-/** Execute the full install flow: resolve → map → pipeline → rulesync → dispatch. */
+/** Execute the full install flow: resolve → map → pipeline → skill writer → dispatch. */
 export async function executeInstall(
     plugin: string,
     targets: readonly InstallTarget[],
     options: InstallOptions,
     dependencies: InstallDependencies = {},
 ): Promise<void> {
-    const runRulesyncImpl = dependencies.runRulesync ?? runRulesync;
+    const runSkillWriterImpl = dependencies.runSkillWriter ?? runSkillWriter;
     const executor = dependencies.processExecutor ?? defaultProcessExecutor;
     const runClaudeInstallImpl =
         dependencies.runClaudeInstall ?? ((r, m, p, g) => defaultRunClaudeInstall(r, m, p, g, executor));
@@ -1115,28 +1120,23 @@ export async function executeInstall(
                     `Plugin '${plugin}' produces no mcp.json — target 'dsh' publishes only the MCP loader entry`,
                 );
             }
-            const dshServers = dshServersFromMcpJson(JSON.parse(readFileSync(stagedMcp, 'utf8')) as unknown);
-            if (dshServers.length === 0) {
+            const parsedDsh = parseMcpDefinitions(stagedMcp);
+            if (parsedDsh.servers.length === 0) {
                 throw new Error(`Plugin '${plugin}' mcp.json declares no server — nothing to publish to dsh`);
             }
-            const dshAction = createDshMcpPatchAction({
-                home: resolveHomeDir(),
-                servers: dshServers,
-                // temp+rename inside the target directory: the patch is never observed half-written.
-                writeTransactional: async (absPath, content) => {
-                    const temporary = `${absPath}.${basename(String(process.pid))}.tmp`;
-                    writeFileSync(temporary, content);
-                    renameSync(temporary, absPath);
-                },
-            });
-            const dshContext = {
-                target: 'dsh' as const,
-                plugin,
-                installRoot: resolveHomeDir(),
-                stagingRoot: outputDir,
+            // Task 0186: dsh passes the shared ownership check and writes through planDshMcpPatch.
+            const dshHome = resolve(resolveHomeDir());
+            const dshResult = installMcpSource({
+                definitions: parsedDsh.servers,
+                sourceKind: 'plugin',
+                sourceLabel: plugin,
+                targets: ['dsh'],
+                scope: 'global',
+                scopeRoot: dshHome,
+                home: dshHome,
+                projectRoot: resolve(process.cwd()),
                 dryRun: options.dryRun === true,
-            };
-            const dshResult = options.dryRun ? await dshAction.preview(dshContext) : await dshAction.apply(dshContext);
+            });
             for (const message of dshResult.messages) echo(message);
         }
 
@@ -1150,9 +1150,17 @@ export async function executeInstall(
         // Step 4: Prepare rulesync features and shared dispatch metadata.
         // omp and grok install natively (marketplace add + plugin install — see dispatch loop);
         // hermes reuses opencode's rulesync output (see ADR-010).
-        const rulesyncFeatures: Array<'skills' | 'mcp'> = [];
-        if (mapResult.skills + mapResult.commands + mapResult.subagents > 0) rulesyncFeatures.push('skills');
-        if (mapResult.mcp) rulesyncFeatures.push('mcp');
+        const skillFeatures: SkillWriterFeature[] = [];
+        if (mapResult.skills + mapResult.commands + mapResult.subagents > 0) skillFeatures.push('skills');
+        // Feature G6 (task 0186): MCP writes no longer flow through rulesync — it replaces the whole
+        // MCP table and deletes servers it did not generate. The shared entry writer owns them.
+        const MCP_ENTRY_WRITER_TARGETS: readonly Target[] = [
+            'codex',
+            'pi',
+            'opencode',
+            'antigravity-cli',
+            'antigravity-ide',
+        ];
         if (execTargets.includes('hermes') && !execTargets.includes('opencode') && !targetInputRoots.has('opencode')) {
             targetInputRoots.set('opencode', prepareTargetRulesyncInput(outputDir, 'opencode', plugin));
         }
@@ -1267,12 +1275,12 @@ export async function executeInstall(
                         if (reldir) mkdirSync(join(rulesyncRoot, reldir), { recursive: true });
                     }
                 }
-                if (options.verbose) echo(`Running rulesync for ${unitRulesyncTargets.join(', ')}...`);
-                if (rulesyncFeatures.length > 0) {
+                if (options.verbose) echo(`Running skill writer for ${unitRulesyncTargets.join(', ')}...`);
+                if (skillFeatures.length > 0) {
                     for (const target of unitRulesyncTargets) {
-                        const targetFeatures =
-                            target === 'opencode' ? [...rulesyncFeatures, 'commands' as const] : rulesyncFeatures;
-                        const result = await runRulesyncImpl(
+                        const targetFeatures: SkillWriterFeature[] =
+                            target === 'opencode' ? [...skillFeatures, 'commands'] : skillFeatures;
+                        const result = await runSkillWriterImpl(
                             [target],
                             targetFeatures,
                             targetInputRoots.get(target) ?? outputDir,
@@ -1315,32 +1323,6 @@ export async function executeInstall(
                         }
                     }
                 }
-                if (mapResult.hooks && !hooksBlockedByCliVersion) {
-                    for (const target of unitRulesyncTargets) {
-                        if (!TARGET_TO_RULESYNC_HOOKS[target]) continue;
-                        writeHooksForTarget(rulesyncSourceRoot(targetInputRoots.get(target), outputDir), target);
-                        const hookResult = await runRulesyncImpl(
-                            [target],
-                            ['hooks'],
-                            targetInputRoots.get(target) ?? outputDir,
-                            {
-                                global: options.global,
-                                dryRun: options.dryRun,
-                                verbose: options.verbose,
-                                outputRoot: options.outputRoot,
-                                targetMap: TARGET_TO_RULESYNC_HOOKS,
-                            },
-                        );
-                        resultCounts.hooksCount += hookResult.hooksCount;
-                        const expandedHooks = expandInstallPaths(outputRoot, hookResult.hooksPaths);
-                        const hookReceiptTarget =
-                            target === 'opencode' && !hasOpencodeInRun && unitTargets.includes('hermes')
-                                ? 'hermes'
-                                : target;
-                        addReceiptFiles(hookReceiptTarget, expandedHooks);
-                        recordExtraLocal(hookReceiptTarget, expandedHooks);
-                    }
-                }
                 if (options.verbose) {
                     echo(
                         `  Skills written: ${resultCounts.skillsCount}, Commands: ${resultCounts.commandsCount}, Subagents: ${resultCounts.subagentsCount}, Hooks: ${resultCounts.hooksCount}`,
@@ -1348,7 +1330,100 @@ export async function executeInstall(
                 }
             }
 
+            // Feature G6 (task 0186): MCP entries are written per target through the ownership-aware
+            // entry writer, not by rulesync. `pi` now writes Pi's own file; `superskill install`
+            // keeps claude/omp/grok on their native installers and dsh on its patch action.
+            const mcpWriterTargets = unitTargets.filter((target) => MCP_ENTRY_WRITER_TARGETS.includes(target));
+            if (configuredFeatures.has('mcp') && mapResult.mcp && mcpWriterTargets.length > 0) {
+                const stagedMcpPath = join(outputDir, 'mcp.json');
+                if (existsSync(stagedMcpPath)) {
+                    try {
+                        const parsedMcp = parseMcpDefinitions(stagedMcpPath);
+                        const mcpScope = options.global ? 'global' : 'project';
+                        const mcpResult = installMcpSource({
+                            definitions: parsedMcp.servers,
+                            sourceKind: 'plugin',
+                            sourceLabel: plugin,
+                            targets: mcpWriterTargets,
+                            scope: mcpScope,
+                            scopeRoot: mcpScope === 'global' ? homeRoot : scopeRoot,
+                            home: homeRoot,
+                            projectRoot: scopeRoot,
+                            dryRun: options.dryRun === true,
+                        });
+                        for (const message of mcpResult.messages) {
+                            if (options.verbose || /conflict|unsupported/.test(message)) echo(`  ${message}`);
+                        }
+                        for (const outcome of mcpResult.outcomes) {
+                            if (
+                                outcome.path !== null &&
+                                mcpResult.writtenFiles.includes(outcome.path) &&
+                                typeof outcome.target === 'string' &&
+                                (TARGETS as readonly string[]).includes(outcome.target)
+                            ) {
+                                addReceiptFiles(outcome.target as Target, [outcome.path]);
+                                recordExtraLocal(outcome.target as Target, [outcome.path]);
+                            }
+                        }
+                    } catch (err) {
+                        const message = err instanceof Error ? err.message : String(err);
+                        echoError(`MCP configuration for '${plugin}' failed — ${message}`);
+                    }
+                }
+            }
+
             for (const target of unitTargets) {
+                // Task 0192: Codex and Antigravity hooks are merged by owner into their native hook
+                // files — no rulesync hooks pass, and `.codex/config.toml` is never written.
+                if (target === 'codex' || target === 'antigravity-cli' || target === 'antigravity-ide') {
+                    if (mapResult.hooks && !hooksBlockedByCliVersion) {
+                        const canonicalDir = rulesyncSourceRoot(targetInputRoots.get(target), outputDir);
+                        const emitOptions = { dryRun: options.dryRun === true, global: options.global };
+                        const hookResult =
+                            target === 'codex'
+                                ? emitCodexHooks(canonicalDir, outputRoot, emitOptions, plugin)
+                                : emitAntigravityHooks(canonicalDir, outputRoot, emitOptions, plugin, target);
+                        hookEmitResults.push(hookResult);
+                        resultCounts.hooksCount += hookResult.count;
+                        if (!options.dryRun && hookResult.files.length > 0) {
+                            const expandedHooks = expandInstallPaths(outputRoot, hookResult.files);
+                            addReceiptFiles(target, expandedHooks);
+                            recordExtraLocal(target, expandedHooks);
+                        }
+                        if (options.verbose) echo(`  ${hookResult.message}`);
+                    } else if (options.verbose && mapResult.hooks) {
+                        echo(`  ${target} hooks: skipped (CLI below plugin minCliVersion)`);
+                    }
+                }
+                // Task 0191: OpenCode 2.x hook modules are generated per plugin (rulesync's shared
+                // rulesync-hooks.js does not load there). A legacy generated file is retired here.
+                if (target === 'opencode') {
+                    if (mapResult.hooks && !hooksBlockedByCliVersion) {
+                        const hookResult = emitOpenCodeNativeHooks(
+                            rulesyncSourceRoot(targetInputRoots.get('opencode'), outputDir),
+                            outputRoot,
+                            { dryRun: options.dryRun === true, global: options.global },
+                            plugin,
+                        );
+                        hookEmitResults.push(hookResult);
+                        if (!options.dryRun && hookResult.files.length > 0) {
+                            addReceiptFiles(target, hookResult.files);
+                            recordExtraLocal(target, hookResult.files);
+                        }
+                        const legacy = retireLegacyOpenCodeHookFile(
+                            outputRoot,
+                            options.global,
+                            plugin,
+                            options.dryRun === true,
+                        );
+                        if (legacy.state === 'removed') echo(legacy.message);
+                        else if (legacy.state === 'kept-hand-edited') echoError(legacy.message);
+                        if (options.verbose) echo(`  ${hookResult.message}`);
+                        for (const skipped of hookResult.skipped) {
+                            if (options.verbose) echo(`  opencode: ${skipped}`);
+                        }
+                    }
+                }
                 if (target === 'claude') {
                     if (options.verbose) echo('Claude Code: registering marketplace and installing plugin...');
                     if (!options.dryRun) {
@@ -2135,6 +2210,35 @@ async function installCursorPluginBundle(args: {
         echo(`grok-bot: pruned ${emitted.pruned.length} obsolete skill(s): ${emitted.pruned.join(', ')}`);
     }
     echo(`grok-bot: ${args.entries.length} skills in Cursor plugin bundle at ${args.pluginDir}`);
+    // Task 0188: a generated bundle proves `generated` only — never `installed`. The receipt lands
+    // under the user's home scope beside the other MCP receipts; sign-in and discovery arrive later
+    // through `mcp verify --observed`.
+    if (args.stagedMcp) {
+        // Parse the staged (pre-substitution) definition: the bundle's Cursor root variable is a
+        // Grok Bot target substitution and would reject as an unsupported reference.
+        const stagedMcp = join(args.stagingDir, 'mcp.json');
+        if (existsSync(stagedMcp)) {
+            const parsedBundle = parseMcpDefinitions(stagedMcp);
+            const home = resolveHomeDir();
+            const at = nowIso;
+            for (const server of parsedBundle.servers) {
+                const identity = {
+                    server: server.name,
+                    source: join(args.pluginRoot, 'mcp.json'),
+                    target: 'grok-bot',
+                    scope: 'global' as const,
+                    mode: 'bundle',
+                };
+                const receipt = recordMcpObservation(null, identity, {
+                    stage: 'generated',
+                    origin: 'config-readback',
+                    at,
+                    expiresAt: mcpExpiresAt(at),
+                });
+                writeMcpReceipt(home, receipt);
+            }
+        }
+    }
 }
 
 /**
@@ -3551,9 +3655,9 @@ export function resolvePluginRoot(
     throw new Error(`Plugin '${plugin}' not found. ${msg}`);
 }
 
-/** Prepares a target-transformed rulesync input layout — copies source into
+/** Prepares a target-transformed canonical input layout — copies source into
  * `$sourceRoot/.targets/$target/.rulesync` and applies markdown transforms.
- * Returns the target root path consumed by {@link runRulesync}.
+ * Returns the target root path consumed by {@link runSkillWriter} and the hook emitters.
  *
  * @param pluginName  Plugin prefix (e.g. `cc`) for scoped colon-reference
  *                   rewriting (`pluginName:foo` → `pluginName-foo`). */
@@ -3647,7 +3751,7 @@ export function readPluginJsonDescription(pluginRoot: string): string | undefine
  *
  * Returns the {@link EmitHooksResult} from the underlying emit function. For
  * non-surrogate targets (codex/opencode/antigravity/claude) returns `null` —
- * those go through {@link runRulesync} directly.
+ * those are emitted by their native hook emitters.
  */
 export function emitHooksForSurrogateTarget(
     target: Target,

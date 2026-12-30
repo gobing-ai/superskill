@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, mock, spyOn } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { GenerateResult } from 'rulesync';
+import type { SkillWriterResult } from '@gobing-ai/superskill-core';
 import { executeInstall } from '../../src/commands/install';
 
 const originalCwd = process.cwd();
@@ -33,7 +33,7 @@ function createPluginWithFloor(root: string, floor: string, pluginName = 'floord
     return pluginRoot;
 }
 
-function makeResult(overrides: Partial<GenerateResult> = {}): GenerateResult {
+function makeResult(overrides: Partial<SkillWriterResult> = {}): SkillWriterResult {
     return {
         rulesCount: 0,
         rulesPaths: [],
@@ -83,7 +83,7 @@ describe('executeInstall — minCliVersion compat gate', () => {
             'floorblock',
             ['pi'],
             { global: false, dryRun: false, verbose: true },
-            { runRulesync: async () => makeResult({ skillsCount: 1 }) },
+            { runSkillWriter: async () => makeResult({ skillsCount: 1 }) },
         );
 
         const output = stdout.mock.calls.map((call) => String(call[0])).join('');
@@ -121,7 +121,7 @@ describe('executeInstall — minCliVersion compat gate', () => {
             'nofloor',
             ['pi'],
             { global: false, dryRun: false, verbose: true },
-            { runRulesync: async () => makeResult({ skillsCount: 1 }) },
+            { runSkillWriter: async () => makeResult({ skillsCount: 1 }) },
         );
 
         const output = stdout.mock.calls.map((call) => String(call[0])).join('');
@@ -145,7 +145,7 @@ describe('executeInstall — minCliVersion compat gate', () => {
             'lowfloor',
             ['pi'],
             { global: false, dryRun: false, verbose: true },
-            { runRulesync: async () => makeResult({ skillsCount: 1 }) },
+            { runSkillWriter: async () => makeResult({ skillsCount: 1 }) },
         );
 
         const output = stdout.mock.calls.map((call) => String(call[0])).join('');
@@ -170,7 +170,7 @@ describe('executeInstall — minCliVersion compat gate', () => {
             ['pi'],
             { global: false, dryRun: false, verbose: false },
             {
-                runRulesync: async (_targets, _features, inputRoot) => {
+                runSkillWriter: async (_targets, _features, inputRoot) => {
                     canonicalHooks = JSON.parse(readFileSync(join(inputRoot, '.rulesync', 'hooks.json'), 'utf-8'));
                     return makeResult({ skillsCount: 1 });
                 },

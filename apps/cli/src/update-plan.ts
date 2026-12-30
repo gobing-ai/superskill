@@ -30,19 +30,17 @@ import {
     magentRulesRelDir,
     mapPluginToRulesync,
     normalizeInstallProfile,
-    runRulesync,
+    planSkillWrites,
+    type SkillWriterFeature,
     TARGET_GLOBAL_SKILLS_RELDIR,
     TARGET_SKILLS_RELDIR,
-    TARGET_TO_RULESYNC,
-    TARGET_TO_RULESYNC_HOOKS,
     type Target,
     type TargetComparisonResult,
     type TargetPathState,
     type TransactionRootKind,
 } from '@gobing-ai/superskill-core';
-import type { Feature } from 'rulesync';
 import { compareSemver, isPluginOwnedPath, prepareTargetRulesyncInput } from './commands/install';
-import { applyHookTargetPolicy, emitHermesHooks, readCanonicalHooks, writeHooksForTarget } from './hooks';
+import { emitAntigravityHooks, emitCodexHooks, emitHermesHooks, readCanonicalHooks, targetEmitsHooks } from './hooks';
 import {
     canonicalRoot,
     findStaleInstructionFiles,
@@ -52,11 +50,12 @@ import {
     resolveRootKindForDir,
     selectStagedMagents,
 } from './install-transaction';
+import { emitOpenCodeNativeHooks, openCodeHookModulePrefix } from './opencode-hooks';
 import { emitPiNativeHooks, piExtensionsDir, piHookModulePrefix, prunePiShimHooks } from './pi-hooks';
 import { readScriptStamp, SCRIPT_STAMP_FILENAME, type ScriptStampV1, snapshotScriptRootFiles } from './script-stamp';
 
-/** Rulesync-backed targets that emit via `runRulesync`. */
-const RULESYNC_TARGETS: ReadonlySet<Target> = new Set([
+/** Targets whose skills/commands come from the native skill writer (task 0193). */
+const SKILL_WRITER_TARGETS: ReadonlySet<Target> = new Set([
     'codex',
     'pi',
     'opencode',
@@ -224,89 +223,6 @@ function hasUpstreamCategoryChanged(
     }
 }
 
-function mapRulesyncProjectRelToLive(target: Target, projectRel: string, effectiveGlobal: boolean): string {
-    if (!effectiveGlobal) return projectRel;
-    if (target === 'opencode') {
-        if (projectRel.startsWith('.opencode/skills/')) {
-            return `.config/opencode/skills/${projectRel.slice('.opencode/skills/'.length)}`;
-        }
-        if (projectRel.startsWith('.opencode/commands/')) {
-            return `.config/opencode/commands/${projectRel.slice('.opencode/commands/'.length)}`;
-        }
-        if (projectRel === '.opencode/plugins/rulesync-hooks.js') {
-            return '.config/opencode/plugins/rulesync-hooks.js';
-        }
-        if (projectRel === 'opencode.jsonc' || projectRel === 'opencode.json') {
-            return `.config/opencode/${projectRel}`;
-        }
-    }
-    if (target === 'antigravity-cli') {
-        if (projectRel.startsWith('.agents/skills/')) {
-            return `.gemini/antigravity-cli/skills/${projectRel.slice('.agents/skills/'.length)}`;
-        }
-        if (projectRel === '.agents/mcp_config.json') return '.gemini/config/mcp_config.json';
-        if (projectRel === '.agents/hooks.json') return '.gemini/config/hooks.json';
-    }
-    if (target === 'antigravity-ide') {
-        if (projectRel.startsWith('.agents/skills/')) {
-            return `.gemini/config/skills/${projectRel.slice('.agents/skills/'.length)}`;
-        }
-        if (projectRel === '.agents/mcp_config.json') return '.gemini/config/mcp_config.json';
-        if (projectRel === '.agents/hooks.json') return '.gemini/config/hooks.json';
-    }
-    return projectRel;
-}
-
-function seedSharedConfigIntoScratch(
-    target: Target,
-    liveRoot: string,
-    scratchRoot: string,
-    effectiveGlobal: boolean,
-): void {
-    const pairs: Array<{ liveRel: string; scratchRel: string; repairEmptyJson?: boolean }> = [];
-    if (target === 'codex' || target === 'pi') {
-        pairs.push({ liveRel: '.codex/config.toml', scratchRel: '.codex/config.toml' });
-        pairs.push({ liveRel: '.codex/hooks.json', scratchRel: '.codex/hooks.json' });
-    } else if (target === 'opencode') {
-        const base = effectiveGlobal ? '.config/opencode/' : '';
-        pairs.push({ liveRel: `${base}opencode.jsonc`, scratchRel: 'opencode.jsonc' });
-        pairs.push({ liveRel: `${base}opencode.json`, scratchRel: 'opencode.json' });
-        pairs.push({
-            liveRel: effectiveGlobal
-                ? '.config/opencode/plugins/rulesync-hooks.js'
-                : '.opencode/plugins/rulesync-hooks.js',
-            scratchRel: '.opencode/plugins/rulesync-hooks.js',
-        });
-    } else if (target === 'antigravity-cli' || target === 'antigravity-ide') {
-        pairs.push({
-            liveRel: effectiveGlobal ? '.gemini/config/mcp_config.json' : '.agents/mcp_config.json',
-            scratchRel: '.agents/mcp_config.json',
-            repairEmptyJson: true,
-        });
-        pairs.push({
-            liveRel: effectiveGlobal ? '.gemini/config/hooks.json' : '.agents/hooks.json',
-            scratchRel: '.agents/hooks.json',
-        });
-    }
-    for (const pair of pairs) {
-        const livePath = join(liveRoot, ...pair.liveRel.split('/'));
-        if (!existsSync(livePath)) continue;
-        try {
-            const st = lstatSync(livePath);
-            if (st.isSymbolicLink() || !st.isFile()) continue;
-            let bytes = readFileSync(livePath);
-            if (pair.repairEmptyJson && bytes.toString('utf8').trim() === '') {
-                bytes = Buffer.from('{}\n', 'utf8');
-            }
-            const dest = join(scratchRoot, ...pair.scratchRel.split('/'));
-            mkdirSync(dirname(dest), { recursive: true });
-            writeFileSync(dest, bytes);
-        } catch {
-            // Unreadable live config is caught during live preimage inspection.
-        }
-    }
-}
-
 /**
  * Inspect live owned files recorded in a provenance manifest against the current filesystem.
  * Resolves `manifest.installedRoot === 'home'` against `homeRoot` and otherwise `scopeRoot`,
@@ -402,12 +318,12 @@ function detectPluginClassesFromDisk(pluginRoot: string, target: Target): Set<Ma
         classes.add('subagents');
     }
     if (existsSync(join(pluginRoot, 'hooks.json')) || existsSync(join(pluginRoot, 'hooks', 'hooks.json'))) {
-        if (TARGET_TO_RULESYNC_HOOKS[target] || target === 'pi' || target === 'hermes') {
+        if (targetEmitsHooks(target)) {
             classes.add('hooks');
         }
     }
     if (existsSync(join(pluginRoot, 'mcp.json')) || existsSync(join(pluginRoot, 'mcp', 'mcp.json'))) {
-        if (RULESYNC_TARGETS.has(target)) {
+        if (SKILL_WRITER_TARGETS.has(target)) {
             classes.add('mcp');
         }
     }
@@ -421,9 +337,11 @@ function detectPluginClassesFromSnapshot(snapshot: InstallSnapshot, target: Targ
         else if (/^commands\/[^/]+\.md$/.test(rel)) classes.add('commands');
         else if (/^agents\/[^/]+\.md$/.test(rel)) classes.add('subagents');
         else if (rel === 'hooks.json' || rel === 'hooks/hooks.json') {
-            if (TARGET_TO_RULESYNC_HOOKS[target] || target === 'pi' || target === 'hermes') classes.add('hooks');
+            if (targetEmitsHooks(target)) {
+                classes.add('hooks');
+            }
         } else if (rel === 'mcp.json' || rel === 'mcp/mcp.json') {
-            if (RULESYNC_TARGETS.has(target)) classes.add('mcp');
+            if (SKILL_WRITER_TARGETS.has(target)) classes.add('mcp');
         }
     }
     return classes;
@@ -505,7 +423,9 @@ function installedHasClass(
                     key === '.hermes/hooks.json' ||
                     key.startsWith(`.pi/agent/plugins/${manifest.plugin}/`) ||
                     key.startsWith(`.pi/agent/extensions/${piHookModulePrefix(manifest.plugin)}`) ||
-                    key.startsWith(`.pi/extensions/${piHookModulePrefix(manifest.plugin)}`),
+                    key.startsWith(`.pi/extensions/${piHookModulePrefix(manifest.plugin)}`) ||
+                    key.startsWith(`.opencode/plugins/${openCodeHookModulePrefix(manifest.plugin)}`) ||
+                    key.startsWith(`.config/opencode/plugins/${openCodeHookModulePrefix(manifest.plugin)}`),
             );
         }
         case 'mcp': {
@@ -770,77 +690,94 @@ export async function planTargetEmittedFiles(args: {
             }
         }
 
-        const rulesyncFeatures: Array<'skills' | 'mcp'> = [];
-        if (mapResult.skills + mapResult.commands + mapResult.subagents > 0) rulesyncFeatures.push('skills');
-        if (mapResult.mcp) rulesyncFeatures.push('mcp');
+        const skillFeatures: SkillWriterFeature[] = [];
+        if (mapResult.skills + mapResult.commands + mapResult.subagents > 0) skillFeatures.push('skills');
 
-        const planRulesyncEmission = async (rulesyncTarget: Target): Promise<void> => {
-            const targetInputRoot = prepareTargetRulesyncInput(outputDir, rulesyncTarget, plugin);
-            const scratchRoot = join(stageParent, 'scratch', rulesyncTarget);
-            mkdirSync(scratchRoot, { recursive: true });
-            const liveRulesyncRoot = outputRoot ? canonicalRoot(outputRoot) : global ? realHome : realScope;
-            const rulesyncRootKind = resolveRootKindForDir(liveRulesyncRoot, realScope, realHome);
-            seedSharedConfigIntoScratch(rulesyncTarget, liveRulesyncRoot, scratchRoot, effectiveGlobal);
-
-            if (rulesyncFeatures.length > 0) {
-                const targetFeatures: Feature[] =
-                    rulesyncTarget === 'opencode' ? [...rulesyncFeatures, 'commands'] : rulesyncFeatures;
-                await runRulesync([rulesyncTarget], targetFeatures, targetInputRoot, {
-                    global: false,
-                    dryRun: false,
-                    verbose: false,
-                    outputRoot: scratchRoot,
+        const planSkillEmission = (writerTarget: Target): void => {
+            const targetInputRoot = prepareTargetRulesyncInput(outputDir, writerTarget, plugin);
+            const liveRoot = outputRoot ? canonicalRoot(outputRoot) : global ? realHome : realScope;
+            const rootKind = resolveRootKindForDir(liveRoot, realScope, realHome);
+            if (skillFeatures.length > 0) {
+                const targetFeatures: SkillWriterFeature[] =
+                    writerTarget === 'opencode' ? [...skillFeatures, 'commands'] : skillFeatures;
+                const plan = planSkillWrites([writerTarget], targetFeatures, targetInputRoot, {
+                    global: effectiveGlobal,
+                    root: liveRoot,
                 });
+                for (const file of plan.files) {
+                    recordFile(file.path, rootKind, file.bytes);
+                }
             }
-            if (mapResult.hooks && !hooksBlockedByCliVersion && TARGET_TO_RULESYNC_HOOKS[rulesyncTarget]) {
-                const canonicalHooks = readCanonicalHooks(outputDir);
-                const applicable = canonicalHooks ? applyHookTargetPolicy(canonicalHooks, rulesyncTarget) : null;
-                if (applicable && Object.keys(applicable.hooks ?? {}).length > 0) {
-                    const rulesyncDir = join(targetInputRoot, '.rulesync');
-                    writeHooksForTarget(rulesyncDir, rulesyncTarget);
-                    await runRulesync([rulesyncTarget], ['hooks'], targetInputRoot, {
-                        global: false,
-                        dryRun: false,
-                        verbose: false,
-                        outputRoot: scratchRoot,
-                        targetMap: TARGET_TO_RULESYNC_HOOKS,
+            // `.codex/config.toml` stays a planned shared config so update keeps its baseline hash
+            // and reports local drift; MCP writes are entry-writer-owned (task 0186) and hooks never
+            // touch it (task 0192 R4).
+            if (writerTarget === 'codex' && mapResult.mcp) {
+                const configPath = join(liveRoot, '.codex', 'config.toml');
+                if (existsSync(configPath) && lstatSync(configPath).isFile()) {
+                    recordFile(configPath, rootKind, readFileSync(configPath), {
+                        isSharedConfig: true,
+                        sharedConfigSource: 'mcp-or-hooks',
                     });
                 }
             }
-
-            const producedRels: string[] = [];
-            listRelativeRegularFiles(scratchRoot, scratchRoot, producedRels);
-            for (const projectRel of producedRels) {
-                const liveRel = mapRulesyncProjectRelToLive(rulesyncTarget, projectRel, effectiveGlobal);
-                // Ignore seeded shared configs that rulesync did not actually plan to touch.
-                const sharedSource = sharedConfigSourceForPath(liveRel);
-                if (sharedSource !== undefined) {
-                    const wantsMcp =
-                        rulesyncFeatures.includes('mcp') && TARGET_TO_RULESYNC[rulesyncTarget] !== undefined;
-                    const wantsHooks =
-                        mapResult.hooks &&
-                        !hooksBlockedByCliVersion &&
-                        TARGET_TO_RULESYNC_HOOKS[rulesyncTarget] !== undefined;
-                    const needed =
-                        (sharedSource === 'mcp' && wantsMcp) ||
-                        (sharedSource === 'hooks' && wantsHooks) ||
-                        (sharedSource === 'mcp-or-hooks' && (wantsMcp || wantsHooks));
-                    if (!needed) continue;
-                }
-                const bytes = readFileSync(join(scratchRoot, ...projectRel.split('/')));
-                recordFile(join(liveRulesyncRoot, ...liveRel.split('/')), rulesyncRootKind, bytes);
-            }
         };
 
-        // 1. Rulesync-backed targets.
-        if (RULESYNC_TARGETS.has(target)) {
-            await planRulesyncEmission(target);
+        // 1. Skill/command writer targets.
+        if (SKILL_WRITER_TARGETS.has(target)) {
+            planSkillEmission(target);
+        }
+
+        // 1b. Codex / Antigravity hooks (task 0192): merged by owner into their native hook files.
+        if (
+            mapResult.hooks &&
+            !hooksBlockedByCliVersion &&
+            (target === 'codex' || target === 'antigravity-cli' || target === 'antigravity-ide')
+        ) {
+            const targetInputRoot = prepareTargetRulesyncInput(outputDir, target, plugin);
+            const canonicalDir = join(targetInputRoot, '.rulesync');
+            const liveHookRoot = outputRoot ? canonicalRoot(outputRoot) : global ? realHome : realScope;
+            const rootKind = resolveRootKindForDir(liveHookRoot, realScope, realHome);
+            const hookRel =
+                target === 'codex'
+                    ? join('.codex', 'hooks.json')
+                    : join(effectiveGlobal ? '.gemini/config' : '.agents', 'hooks.json');
+            const livePath = join(liveHookRoot, hookRel);
+            const scratchRoot = join(stageParent, 'scratch', `hooks-${target}`);
+            mkdirSync(scratchRoot, { recursive: true });
+            const scratchPath = join(scratchRoot, hookRel);
+            if (existsSync(livePath)) {
+                try {
+                    if (lstatSync(livePath).isFile()) {
+                        mkdirSync(dirname(scratchPath), { recursive: true });
+                        writeFileSync(scratchPath, readFileSync(livePath));
+                    }
+                } catch {
+                    // Caught during live inspection.
+                }
+            }
+            if (target === 'codex') {
+                emitCodexHooks(canonicalDir, scratchRoot, { dryRun: false, global: effectiveGlobal }, plugin);
+            } else {
+                emitAntigravityHooks(
+                    canonicalDir,
+                    scratchRoot,
+                    { dryRun: false, global: effectiveGlobal },
+                    plugin,
+                    target,
+                );
+            }
+            if (existsSync(scratchPath)) {
+                recordFile(livePath, rootKind, readFileSync(scratchPath), {
+                    isSharedConfig: true,
+                    sharedConfigSource: 'hooks',
+                });
+            }
         }
 
         // 2. Hermes skills + hooks (+ surrogate opencode rulesync when opencode is not updated alongside hermes).
         if (target === 'hermes') {
             if (!suppressHermesSurrogateOpencode) {
-                await planRulesyncEmission('opencode');
+                planSkillEmission('opencode');
             }
             const opencodeInput = prepareTargetRulesyncInput(outputDir, 'opencode', plugin);
             const skillsSrc = join(opencodeInput, '.rulesync', 'skills');
@@ -878,6 +815,25 @@ export async function planTargetEmittedFiles(args: {
                         sharedConfigSource: 'hooks',
                     });
                 }
+            }
+        }
+
+        // 2b. OpenCode 2.x native hook modules (task 0191).
+        if (target === 'opencode' && mapResult.hooks && !hooksBlockedByCliVersion) {
+            const opencodeInput = prepareTargetRulesyncInput(outputDir, 'opencode', plugin);
+            const scratchOpenCode = join(stageParent, 'scratch', 'opencode-hooks');
+            mkdirSync(scratchOpenCode, { recursive: true });
+            const hookResult = emitOpenCodeNativeHooks(
+                join(opencodeInput, '.rulesync'),
+                scratchOpenCode,
+                { dryRun: false, global: effectiveGlobal },
+                plugin,
+            );
+            const liveOpenCodeRoot = outputRoot ? canonicalRoot(outputRoot) : global ? realHome : realScope;
+            const opencodeRootKind = resolveRootKindForDir(liveOpenCodeRoot, realScope, realHome);
+            for (const emittedFile of hookResult.files) {
+                const rel = relative(scratchOpenCode, emittedFile).split(sep).join('/');
+                recordFile(join(liveOpenCodeRoot, ...rel.split('/')), opencodeRootKind, readFileSync(emittedFile));
             }
         }
 
@@ -1485,8 +1441,9 @@ export async function evaluateTargetUpdate(args: {
         const normalizedPath = displayToNormalized.get(comp.path);
         if (!normalizedPath) continue;
         const entry = byNormalized.get(normalizedPath);
-        if (!entry || entry.baselineHash === null || !entry.plannedFile) continue;
-        const pristineBytes = entry.plannedFile.hash === entry.baselineHash ? entry.plannedFile.bytes : undefined;
+        if (!entry || entry.baselineHash === null) continue;
+        const pristineBytes =
+            entry.plannedFile && entry.plannedFile.hash === entry.baselineHash ? entry.plannedFile.bytes : undefined;
         preservedPaths.set(normalizedPath, {
             normalizedPath,
             rootKind: entry.rootKind,

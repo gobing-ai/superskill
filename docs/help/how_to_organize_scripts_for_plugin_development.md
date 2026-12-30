@@ -260,7 +260,7 @@ Is it triggered by a host hook event (Stop/PreToolUse/…)?
 | Choosing the registry contract for a flag-driven or externally-maintained script | `ScriptRunner` is argv-less, synchronous, and hardcoded in superskill's tree | Standard contract: portable twin + `$(superskill script path …)` |
 | Ad-hoc manual copy of scripts into target dirs | Bypasses staging dedup and re-install safety; drifts from source | Let `superskill install` stage; never copy by hand |
 
-> **Note on "copying scripts":** install-time staging to `~/.agents/scripts/<plugin>/` (rulesync/hermes) and native plugin tree delivery (Claude/OMP/Grok) is the **intended** mechanism. What remains wrong is *ad-hoc* copying and *repo-relative* invocation — staging is the fix, not the anti-pattern.
+> **Note on "copying scripts":** install-time staging to `~/.agents/scripts/<plugin>/` (flattened targets: codex, pi, opencode, antigravity, hermes) and native plugin tree delivery (Claude/OMP/Grok) is the **intended** mechanism. What remains wrong is *ad-hoc* copying and *repo-relative* invocation — staging is the fix, not the anti-pattern.
 
 ## Testing and coverage
 
@@ -274,7 +274,7 @@ Is it triggered by a host hook event (Stop/PreToolUse/…)?
 | Surface | State |
 | --- | --- |
 | Plugin-level `scripts/<feature>/` layout + prose-only skills (ADR-015) | Shipped |
-| `superskill install` staging of plugin scripts → `~/.agents/scripts/<plugin>/` (rulesync + hermes); native tree for Claude/OMP/Grok | Shipped (task 0090) |
+| `superskill install` staging of plugin scripts → `~/.agents/scripts/<plugin>/` (flattened targets); native tree for Claude/OMP/Grok | Shipped (task 0090) |
 | `superskill script path <plugin> <rel>` — fail-closed path resolution (exit 0 found / 2 not-found / 1 invalid) | Shipped (task 0091) |
 | `superskill script convert <plugin> <rel>` — build a portable `.mjs` twin from a plugin script `.ts` (reusable across plugins) | Shipped; `cc anti-hallucination/validate_response.mjs` built via `build:scripts`. Rejects `Bun.*` globals that would survive the bundle (non-zero exit, writes nothing) — see [Build the portable twin](#build-the-portable-twin--script-convert). |
 | Entrypoint Contract v1 (Node `.js`/`.mjs`, POSIX `.sh`; exit-code classes) | Defined (task 0089) |

@@ -29,6 +29,8 @@ let tempDir: string;
 let stdoutSpy: ReturnType<typeof spyOn> | undefined;
 const saved: Record<string, string | undefined> = {};
 
+const DOLLAR = String.fromCharCode(36);
+
 function botEnv(): { home: string; sand: string } {
     const home = join(tempDir, 'home');
     const sand = join(tempDir, 'sand');
@@ -642,6 +644,33 @@ describe('grok-bot plugin materialization (task 0161)', () => {
         });
         expect(existsSync(join(withoutMcp, 'mcp.json'))).toBe(false);
         expect(existsSync(sand)).toBe(false);
+    });
+
+    it('0188 AC1: a generated bundle writes a generated receipt and keeps ${CURSOR_PLUGIN_ROOT}', async () => {
+        const { home } = botEnv();
+        const pluginRoot = createBundlePlugin(tempDir);
+        writeFileSync(
+            join(pluginRoot, 'mcp.json'),
+            JSON.stringify({ mcpServers: { demo: { command: `\${PLUGIN_ROOT}/bin/run` } } }, null, 2),
+        );
+        const bundleDir = join(tempDir, 'bundle-receipt');
+        await executeInstall('bundler', ['grok-bot'], bundleOpts(bundleDir, pluginRoot));
+
+        const bundleMcp = readFileSync(join(bundleDir, 'mcp.json'), 'utf-8');
+        expect(bundleMcp).toContain(`${DOLLAR}{CURSOR_PLUGIN_ROOT}/bin/run`);
+        expect(bundleMcp).not.toContain(`${DOLLAR}{PLUGIN_ROOT}`);
+
+        const receiptPath = join(home, '.superskill', 'mcp', 'receipts', 'grok-bot', 'demo.json');
+        expect(existsSync(receiptPath)).toBe(true);
+        const receipt = JSON.parse(readFileSync(receiptPath, 'utf-8')) as {
+            mode: string;
+            target: string;
+            current: { stage: string; origin: string; at: string; expiresAt: string };
+        };
+        expect(receipt).toMatchObject({ mode: 'bundle', target: 'grok-bot' });
+        expect(receipt.current).toMatchObject({ stage: 'generated', origin: 'config-readback' });
+        expect(receipt.current.stage).not.toBe('installed');
+        expect(receipt.current.expiresAt).toBeTypeOf('string');
     });
 
     it('AC4: reinstall + --prune delete owned dirs only, and foreign/drifted content is protected', async () => {

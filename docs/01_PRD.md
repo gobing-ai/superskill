@@ -18,7 +18,7 @@ sync: [T1, T4, T6]
 The `cc-agents/scripts` toolchain synchronizes Claude Code plugin-format skills, slash commands, subagents, hooks, and MCP config to multiple coding agents. It works, but has structural issues:
 
 1. **Plugin-locked.** Hardcoded to `rd3` and `wt` namespaces. Adding a third plugin requires editing bash internals.
-2. **Bash sprawl.** ~1,500 lines of bash reimplement platform knowledge that `rulesync` already provides for 30+ targets. Only one subcommand actually calls `rulesync`, and even then as a pass-through.
+2. **Bash sprawl.** ~1,500 lines of bash reimplemented target format knowledge for 30+ targets. (Initially delegated to the rulesync dependency; ADR-048 moved every writer — skills/commands, hooks, MCP — into superskill.)
 3. **Format adaptation is hand-rolled.** Slash dialect, colon→hyphen, @-file stripping, Pi subagent conversion — all in bash regex.
 4. **Agent coverage is stale.** No Hermes, omp, antigravity-cli, or antigravity-ide. Gemini CLI and old antigravity are deprecated.
 5. **No quality loop.** The meta-agent skills that create/validate/evaluate skills, commands, subagents, hooks, and main-agent configs live as Claude Code plugin skills in `cc-agents/plugins/rd3/skills/cc-agents` — usable only inside Claude Code. They have no self-evolution capability.
@@ -27,7 +27,7 @@ The `cc-agents/scripts` toolchain synchronizes Claude Code plugin-format skills,
 
 **superskill** — a TypeScript CLI with two layers:
 
-**Layer 1 — Distribution.** `superskill install` replicates what `cc-agents/scripts/setup-all.sh` does: take a Claude Code plugin and install its skills, commands, subagents, magents, hooks, and MCP config to any target coding agent. Uses `rulesync`'s programmatic `generate()` API as the conversion engine; superskill owns the output root (project vs `~`), native host-plugin dispatch, and the Hermes fallback. See ADR-010.
+**Layer 1 — Distribution.** `superskill install` replicates what `cc-agents/scripts/setup-all.sh` does: take a Claude Code plugin and install its skills, commands, subagents, magents, hooks, and MCP config to any target coding agent. Superskill owns its target writers (ADR-048: `skill-writer.ts` for skills and OpenCode commands, `hooks.ts` and the `*-hooks.ts` emitters for hooks, `mcp/` for MCP entries) once provided by rulesync; it also owns the output root (project vs `~`), native host-plugin dispatch, and the Hermes fallback. See ADR-010 and ADR-048.
 
 **Layer 2 — Authoring + quality.** Five subcommands (`agent`, `skill`, `command`, `hook`, `magent`) that migrate the meta-agent skills out of the Claude Code plugin and into first-class CLI operations. They provide the lifecycle appropriate to each artifact; skills additionally support ecosystem install/update and package/migrate workflows, while hooks expose deterministic emit/run operations. These commands work locally (no Claude Code required) and improve themselves over time through structured evolution workflows.
 
@@ -39,7 +39,7 @@ The `cc-agents/scripts` toolchain synchronizes Claude Code plugin-format skills,
 
 ## Principles
 
-1. **Install anywhere.** One plugin source → any target agent. `rulesync` owns platform knowledge; superskill adds distribution + cc-agents-specific transforms.
+1. **Install anywhere.** One plugin source → any target agent. Superskill owns the target format writers (`skill-writer.ts`, hooks, MCP) and adds distribution + cc-agents-specific transforms.
 2. **Author anywhere.** Quality workflows for agent-facing content are first-class CLI operations, not Claude Code plugin skills.
 3. **Self-evolving.** Evaluation → refinement → evolution loop built into every authoring command. Content improves over time through structured data, not gut feel.
 4. **Boring stack.** Bun + TypeScript + Biome + Commander. No new runtimes, package managers, or linters.
@@ -53,7 +53,7 @@ The `cc-agents/scripts` toolchain synchronizes Claude Code plugin-format skills,
 | `superskill install` | Install a Claude Code plugin's skills, commands, subagents, magents, hooks, MCP config to specified coding agents; `--magent` selects a main-agent config | 005, 006, 034 |
 | Portable MCP lifecycle (G6, planned) | Manage server ownership, installation and target-side verification for standalone and bundled definitions | 047 |
 | Plugin → `.rulesync/` mapper | Canonical intermediate representation | 005 |
-| rulesync programmatic API | `rulesync.generate()` called from TypeScript | 005 |
+| Native skill writer (`packages/core/src/skill-writer.ts`) | `planSkillWrites()` + `runSkillWriter()`: skills for Codex/Pi/OpenCode/Antigravity and OpenCode commands; rulesync retired by ADR-048 | 048 |
 | Conversion pipeline | Slash dialect, colon→hyphen, @-file stripping, Pi subagent format | 006 |
 | Target agents | Claude Code, Codex, Pi, omp, OpenCode, antigravity-cli, antigravity-ide, Hermes, Grok | 005 |
 | Target post-install customization | Reusable customization actions within install/update, first applied to Grok Bot registration handoff preparation; future coding-agent customizations use the same mechanism. Grok Bot remains explicit opt-in; host registration and per-Bot enablement remain separate. Planned follow-up: supported automatic registration where verified, with a complete recovery-skill fallback for all mapped artifact kinds; no speculative host transport. Grok Bot capabilities: a read-only host probe reports its findings as a receipt `doctor` reads (never a host probe by superskill), `--materialize plugin` emits a Cursor-plugin bundle for a host's own plugin route, and `requires:` frontmatter lets the Bot catalog exclude or degrade entities whose declared runtime the host declares it lacks. The Bot-side plugin install route, skill-save tool, CLI persistence and MCP support stay **unverified** until a real-Bot probe receipt records them. Scope: [feature D](features/D_grok-bot-opt-in-install-target-task-0128-adr-036.md), [feature D1](features/D1_grok-bot-plugin-native-distribution-and-host-probe.md) | 036, 037 |
@@ -111,7 +111,7 @@ The `agent`, `command`, `magent`, and `skill` authoring lifecycles support five 
 | ------ | ------------------------ |
 | Remote in-manifest plugin `source` objects (Layer B: `github`, `url`, `git-subdir`, `npm`) | In-manifest object `source` still deferred. **Remote *marketplaces* ship via `--marketplace <locator>`** (local dir, `.claude-plugin/`, GitHub URL, or `owner/repo` shorthand; ADR-034) with content cached at `~/.cache/superskill/marketplaces/<owner>/<repo>/<ref>/`. `--marketplace-source github` is deprecated (ADR-034). |
 | Import from non-Claude formats (Codex, Pi) | After Phase 1 install is stable; needs custom import mapper |
-| `rulesync` upstream contribution (Hermes, omp) | When Hermes/omp adoption warrants it; local targets sufficient initially |
+| Upstream format-engine contribution (Hermes, omp) | Closed: superskill writes all target formats itself since ADR-048 retired rulesync |
 | Cross-platform adaptation (adapt command) | After Phase 2 authoring commands stabilize; generate Codex/Pi/etc. variants from a single abstract definition |
 | `superskill list`, `doctor`, `init` | After Phase 1 install is stable; thin commands that read config + check paths. `doctor` shipped grok-bot-scoped in task 0128 (ADR-036) and reports a Bot-written probe receipt additively ([feature D1](features/D1_grok-bot-plugin-native-distribution-and-host-probe.md)); general diagnostics deferred |
 | GUI / TUI | When target-user workflow demands it |

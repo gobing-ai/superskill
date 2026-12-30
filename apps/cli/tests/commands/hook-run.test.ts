@@ -16,6 +16,7 @@ import {
     resolveHookScript,
     runHookScript,
 } from '../../src/commands/hook-run';
+import { buildAntigravityHooksFile } from '../../src/hooks';
 import { cliVersion } from '../../src/version';
 
 /**
@@ -758,4 +759,115 @@ describe('hook run — cc/anti-hallucination (Stop, canonical output contract)',
         expect(code).toBe(0);
         expect(JSON.parse(out).decision).toBeUndefined();
     });
+});
+
+describe('hook run — Antigravity host (task 0192 AC3)', () => {
+    let dir: string;
+    let root: string;
+    beforeEach(() => {
+        dir = mkdtempSync(join(tmpdir(), 'hook-run-agy-'));
+        root = makePluginRoot(join(dir, 'acme'), 'acme', { script: ['hooks/h.ts'] });
+    });
+    afterEach(() => {
+        rmSync(dir, { recursive: true, force: true });
+    });
+
+    // Documented agy 1.6.5 tool payload shapes (live agy run recorded as unverified in the task).
+    const tools = [
+        { agy: 'run_command', args: { CommandLine: 'echo hi' }, canonical: 'Bash', input: { command: 'echo hi' } },
+        { agy: 'view_file', args: { AbsolutePath: '/a.ts' }, canonical: 'Read', input: { file_path: '/a.ts' } },
+        {
+            agy: 'write_to_file',
+            args: { TargetFile: '/w.ts', CodeContent: 'code' },
+            canonical: 'Write',
+            input: { file_path: '/w.ts', content: 'code' },
+        },
+        {
+            agy: 'replace_file_content',
+            args: { TargetFile: '/e.ts', TargetContent: 'old', ReplacementContent: 'new' },
+            canonical: 'Edit',
+            input: { file_path: '/e.ts', old_string: 'old', new_string: 'new' },
+        },
+    ];
+    const payloadFor = (tool: (typeof tools)[number]) => ({
+        hookEventName: 'PreToolUse',
+        conversationId: 'conv-1',
+        transcriptPath: '/tmp/t.jsonl',
+        cwd: '/work',
+        continuationActive: false,
+        toolCall: { name: tool.agy, args: tool.args },
+    });
+    const envFor = (mode: string) => ({
+        PATH: getEnvVar('PATH'),
+        SUPERSKILL_PLUGIN_ROOT: root,
+        FIXTURE_DIR: dir,
+        FIXTURE_MODE: mode,
+        SUPERSKILL_HOOK_TIMEOUT_MS: '60000',
+        // agy inherits variables such as CLAUDE_PROJECT_DIR from the shell; the payload shape wins.
+        CLAUDE_PROJECT_DIR: '/inherited',
+    });
+
+    it('matches the written agy matcher, normalizes canonical name+input, and answers exit-0 JSON', async () => {
+        const built = buildAntigravityHooksFile(
+            null,
+            {
+                hooks: {
+                    PreToolUse: [
+                        {
+                            matcher: 'Bash|Read|Write|Edit',
+                            hooks: [{ type: 'command', command: 'superskill hook run acme h' }],
+                        },
+                    ],
+                },
+            },
+            'acme',
+            'antigravity-cli',
+            join(dir, 'hooks.json'),
+        );
+        const written = JSON.parse(built.text ?? '{}');
+        const matcher: string = written['superskill-acme'].PreToolUse[0].matcher;
+        const matcherRe = new RegExp(`^(?:${matcher})$`);
+
+        for (const tool of tools) {
+            expect(matcherRe.test(tool.agy), tool.agy).toBe(true);
+            const result = await capture('acme', 'h', envFor('deny'), JSON.stringify(payloadFor(tool)), undefined, {
+                home: dir,
+                cwd: dir,
+            });
+            expect(result.code).toBe(0);
+            expect(result.out).toBe('{"decision":"deny","reason":"nope"}\n');
+            expect(result.err).toBe('');
+            const seen = JSON.parse(readFileSync(join(dir, 'stdin'), 'utf-8'));
+            expect(seen.hook_event_name).toBe('PreToolUse');
+            expect(seen.tool_name).toBe(tool.canonical);
+            expect(seen.tool_input).toEqual(tool.input);
+            expect(seen.cwd).toBe('/work');
+            expect(seen.session_id).toBe('conv-1');
+            expect(seen.transcript_path).toBe('/tmp/t.jsonl');
+            expect(JSON.parse(readFileSync(join(dir, 'env'), 'utf-8')).host).toBe('antigravity');
+        }
+    }, 120_000);
+
+    it('stays ask on an ask result and answers a blocking Stop with continue', async () => {
+        const ask = await capture(
+            'acme',
+            'h',
+            envFor('ask'),
+            JSON.stringify(payloadFor(tools[0] as (typeof tools)[number])),
+            undefined,
+            { home: dir, cwd: dir },
+        );
+        expect(ask.code).toBe(0);
+        expect(JSON.parse(ask.out)).toEqual({ decision: 'ask', reason: 'sure?' });
+
+        const stopPayload = JSON.stringify({
+            hookEventName: 'Stop',
+            conversationId: 'conv-1',
+            continuationActive: false,
+            cwd: '/work',
+        });
+        const stop = await capture('acme', 'h', envFor('block'), stopPayload, undefined, { home: dir, cwd: dir });
+        expect(stop.code).toBe(0);
+        expect(JSON.parse(stop.out)).toEqual({ decision: 'continue', reason: 'inbox' });
+    }, 120_000);
 });

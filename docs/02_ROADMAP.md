@@ -15,7 +15,7 @@ sync: [T5]
 
 ## Phase 1: Distribution — `superskill install`
 
-**Goal:** Install a Claude Code plugin's skills, commands, subagents, hooks, and MCP config to any target coding agent, using `rulesync` as the conversion engine.
+**Goal:** Install a Claude Code plugin's skills, commands, subagents, hooks, and MCP config to any target coding agent, using superskill's own target writers (ADR-048; originally the rulesync engine, retired by task 0193).
 
 **Design:** [design-doc-phase1.md](design/design-doc-phase1.md)
 
@@ -23,7 +23,7 @@ sync: [T5]
 - [x] Target taxonomy + live `superskill.jsonc` defaults
 - [x] Marketplace manifest resolver — `--marketplace` local/GitHub locator (ADR-011, ADR-034)
 - [x] Codex skills-only plugin ZIP emitted by root build (ADR-038)
-- [x] `superskill install <plugin>` — plugin → `.rulesync/` → `rulesync.generate()` → targets
+- [x] `superskill install <plugin>` — plugin → `.rulesync/` → native writers → targets
 - [x] Install provenance manifest + `superskill update [--check]` (ADR-035, feature B)
 - [x] Conversion pipeline: slash dialect, colon→hyphen, frontmatter normalization
 - [x] Feature dispatch: skills, commands, subagents, hooks, MCP, Claude Code marketplace
@@ -94,11 +94,11 @@ sync: [T5]
 
 ## Phase 5: Universal hooks & deterministic verb restoration
 
-**Goal:** Deliver one canonical hook definition that installs across every supported agent — by **leveraging `rulesync`'s native hook feature** (not a bespoke abstraction) — and restore the deterministic verbs deleted in Phase 3.
+**Goal:** Deliver one canonical hook definition that installs across every supported agent — emitted natively per target (ADR-048; originally via rulesync's native hook feature) — and restore the deterministic verbs deleted in Phase 3.
 
 **Design:** [design-doc-phase5.md](design/design-doc-phase5.md)
 
-> **Finding:** rulesync already ships a canonical hook schema, event taxonomy, per-tool support matrix, and `superskill install` already maps `hooks.json` into `.rulesync/` **and forwards `hooks` to `generate()`** — hooks already emit for the 4 rulesync-hook-supported targets. The deleted `cc-hooks` bash emitters reinvented this. Phase 5 adopts rulesync's format rather than rebuilding one.
+> **Finding (historical):** rulesync already shipped a canonical hook schema, event taxonomy, per-tool support matrix, and `superskill install` already maps `hooks.json` into `.rulesync/` — the superskill emitters now own every target's hook file (tasks 0191, 0192). The deleted `cc-hooks` bash emitters reinvented this; Phase 5 adopted a canonical format rather than rebuilding one.
 
 - [x] Hook target coverage verified and Pi/omp/Hermes enablement shipped (H8)
 - [x] Install result surfaces emitted hook counts (F6)

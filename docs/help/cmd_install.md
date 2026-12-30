@@ -70,13 +70,13 @@ superskill install cc --targets codex,pi --prune
 | Target | Engine | Output location (global) |
 | -------- | -------- | -------------------------- |
 | `claude` | `claude plugin install` CLI | Claude Code marketplace |
-| `codex` | rulesync | `~/.agents/skills/` |
-| `pi` | rulesync + superskill hook shim | `~/.agents/skills/` (+ `~/.pi/agent/agents/` for agents) |
+| `codex` | superskill skill writer + hook merge | `~/.agents/skills/` |
+| `pi` | superskill skill writer + native hook modules | `~/.agents/skills/` (+ `~/.pi/agent/agents/` for agents) |
 | `omp` | native (`omp plugin install` via claude-plugins provider) + hook shim | `~/.omp/plugins/cache/plugins/<marketplace>___<plugin>___<version>/` |
 | `grok` | native (`grok plugin install` CLI, Claude-format package) | `~/.grok/installed-plugins/<plugin>-<hash>/` |
-| `opencode` | rulesync | `~/.config/opencode/skills/` |
-| `antigravity-cli` | rulesync | `~/.gemini/antigravity-cli/skills/` |
-| `antigravity-ide` | rulesync | `~/.gemini/config/skills/` |
+| `opencode` | superskill skill writer + native hook modules | `~/.config/opencode/skills/` |
+| `antigravity-cli` | superskill skill writer + hook merge | `~/.gemini/antigravity-cli/skills/` |
+| `antigravity-ide` | superskill skill writer + hook merge | `~/.gemini/config/skills/` |
 | `hermes` | superskill copy (via `opencode` surrogate) | `~/.hermes/skills/` |
 | `openclaw` | implicit (reads `~/.agents/skills/`) | Shared skills root — no dedicated dispatch |
 | `grok-bot` | native Sand workflow writer (opt-in) | `<sandRoot>/workflows/<plugin>-<name>/SKILL.md` (bridge / full) |
@@ -111,7 +111,7 @@ flowchart TD
     end
 
     subgraph "Stage 4: Generate"
-        G["runRulesync<br/>(rulesync.ts)"]
+        G["runSkillWriter<br/>(skill-writer.ts)"]
     CL["claude / omp / grok<br/>plugin install (direct CLI)"]
     end
 
@@ -139,7 +139,7 @@ flowchart TD
 
 ### Stage 2 — Map to the canonical `.rulesync/` layout
 
-`mapPluginToRulesync()` (in `mapper.ts`) translates the Claude Code plugin directory into the `.rulesync/` canonical layout that `rulesync.generate()` expects:
+`mapPluginToRulesync()` (in `mapper.ts`) translates the Claude Code plugin directory into the `.rulesync/` canonical layout the skill writer and hook emitters read:
 
 | Plugin source | Canonical target |
 | --------------- | ------------------ |
@@ -205,63 +205,40 @@ superskill install cc --magent team-stark-children --verbose
 | `slash-command.ts` | Translate `/plugin-command` ↔ `/skill:` dialects | pi, omp, opencode, antigravity, hermes |
 | `rewrite-references.ts` | Rewrite `<pluginPrefix>:name` → `<pluginPrefix>-name` (plugin-prefix-scoped) | all non-Claude targets |
 | `pi-subagent.ts` | Convert subagent frontmatter to Pi native agent format | pi, omp |
-Target-to-rulesync and target-to-agent-name mappings live in `targets.ts`. **Skills and hooks use separate maps** (task 0151): skills collapse Antigravity onto `codexcli` so all `~/.agents/skills/` readers share one copy; hooks must NOT share that routing, because rulesync ships native Antigravity hook generators that would emit codex-style files at the wrong path.
+Target-to-agent-name mappings live in `targets.ts`, and `skill-writer.ts` owns the skill/command base path table (`TARGET_SKILLS_RELDIR`, `TARGET_GLOBAL_SKILLS_RELDIR`, `commandBaseRel`). `codex`/`pi` share `.agents/skills/`; `antigravity-cli` and `antigravity-ide` use `.agents/skills/` in project scope and their own `.gemini/.../skills/` paths globally; `opencode` uses `.opencode/skills/` (project) or `.config/opencode/skills/` (global) and also gets OpenCode commands.
 
 ```mermaid
 flowchart LR
-    subgraph "TARGETS (superskill)"
-        CL[claude] -.->|"no rulesync"| DIRECT[direct CLI]
-        CX[codex] --> RCX[codexcli]
-        PI[pi] --> RPI[codexcli]
-        OC[opencode] --> ROC[opencode]
-        AGCLI[antigravity-cli] --> RAGCLI[antigravity-cli]
-        AGIDE[antigravity-ide] --> RAGIDE[antigravity-ide]
-        OMP[omp] -.->|"no rulesync"| OMPDIRECT[direct CLI]
-        GRK[grok] -.->|"no rulesync"| GRKDIRECT[direct CLI]
-        HE[hermes] -.->|"surrogate"| ROC
-    end
-    subgraph "TARGET_TO_RULESYNC (skills)"
-        RCX
-        RPI
-        ROC
-        RAGCLI
-        RAGIDE
+    subgraph "skill targets (superskill skill writer)"
+        CL[claude] -.->|"native plugin"| DIRECT[direct CLI]
+        CX[codex] --> S1[.agents/skills]
+        PI[pi] --> S1
+        OC[opencode] --> S2[.opencode/skills]
+        AGCLI[antigravity-cli] --> S1
+        AGIDE[antigravity-ide] --> S1
+        OMP[omp] -.->|"native plugin"| OMPDIRECT[direct CLI]
+        GRK[grok] -.->|"native plugin"| GRKDIRECT[direct CLI]
+        HE[hermes] -.->|"copy"| S2
     end
 ```
 
-```mermaid
-flowchart LR
-    CX[codex] --> RCX[codexcli]
-    OC[opencode] --> ROC[opencode]
-    AGCLI[antigravity-cli] --> RAGCLI[antigravity-cli]
-    AGIDE[antigravity-ide] --> RAGIDE[antigravity-ide]
-    subgraph "TARGET_TO_RULESYNC_HOOKS (hooks-only pass)"
-        RCX
-        ROC
-        RAGCLI
-        RAGIDE
-    end
-```
-
-`omp` and `grok` install natively via their own plugin CLIs (no rulesync pass); `hermes` reuses `opencode`'s rulesync output (ADR-010). Claude, omp, grok, and hermes have no rulesync mapping and are skipped by `runRulesync()`. The hooks map omits `pi`/`omp`/`grok`/`hermes` — `pi` gets generated native extension modules, `omp` native hook modules; `grok` consumes `hooks.json` natively; `hermes` gets a verbatim `hooks.json` copy.
+`omp` and `grok` install natively via their own plugin CLIs; `hermes` copies `opencode`'s skill output (ADR-010). Skills and commands come from the native skill writer; hooks never route through it: `pi`/`omp`/`opencode` get generated native hook modules, `codex`/`antigravity-*` merge by owner into their own hook files, and `hermes` merges the canonical `hooks.json`.
 
 ### Stage 4 — Generate target outputs
 
 Two generation paths:
 
-1. **rulesync path** (`runRulesync` in `rulesync.ts`) — calls `rulesync.generate()` programmatically (not the CLI) with the mapped `ToolTarget` strings, the per-target input root, and `outputRoots` set to `homedir()` (global) or `process.cwd()` (project). rulesync writes skills, commands, subagents, and MCP configs to each target's native directory.
-
-   **Two-pass hook routing (task 0151):** `hooks` is NOT carried in the main pass. The main pass carries `skills` (+ `mcp` when present) through the skills map (`TARGET_TO_RULESYNC`). When the plugin produced a canonical `hooks.json` (`mapResult.hooks`), a **second hooks-only pass** routes through `TARGET_TO_RULESYNC_HOOKS` so each Antigravity target reaches its own native hook generator (`antigravity-cli` → `.agents/hooks.json` project, `antigravity-ide` → `.gemini/config/hooks.json` global) instead of being collapsed onto `codexcli` (which would emit codex-style hook files at the wrong path). `pi`/`omp` have no rulesync hook target and are handled by the surrogate shim below; `hermes` gets `hooks.json` copied verbatim. A hookless plugin makes a single skills-only pass.
+1. **Native skill writer** (`runSkillWriter` in `skill-writer.ts`) — plans every output file with `planSkillWrites` and writes exactly that plan into `homedir()` (global) or `process.cwd()` (project): skills for `codex`/`pi`/`opencode`/`antigravity-*` (frontmatter filtered to the target's keys and re-serialised with `yaml`, sidecars copied byte-for-byte) and OpenCode commands. Dry-run writes nothing. Byte parity with `rulesync@8.29.0` is pinned by `packages/core/tests/fixtures/skill-writer-golden.json`; binary files are copied verbatim and executable bits preserved as intended differences. MCP entries are written by `packages/core/src/mcp/`; hooks by the native emitters (`hooks.ts`, `pi-hooks.ts`, `omp-hooks.ts`, `opencode-hooks.ts`).
 
 2. **Native plugin paths** — `claude`, `omp`, and `grok` each install via their own plugin CLIs (`claude plugin install`, `omp plugin install`, `grok plugin install`), receiving the full Claude-format plugin tree. These three targets all receive plugin-level `scripts/` natively.
 
 ### Stage 5 — Dispatch surrogate targets + emit hooks
 
-For targets rulesync does not cover, superskill either installs natively (omp, grok) or copies the surrogate's generated output and emits hooks:
+For targets the skill writer does not cover directly, superskill either installs natively (omp, grok) or copies the surrogate's generated output and emits hooks:
 
-- **`hermes`** — copies `opencode` rulesync skills to `~/.hermes/skills/`, then `emitHermesHooks()` copies the canonical `hooks.json` to `~/.hermes/hooks.json`.
+- **`hermes`** — copies `opencode` skill output to `~/.hermes/skills/`, then `emitHermesHooks()` merges the canonical `hooks.json`.
 - **`omp`** — installs natively via `omp plugin install` (full plugin tree at `~/.omp/plugins/cache/`); `generateOmpHookModules()` reconciles plugin-owned native modules under `hooks/pre/` and `hooks/post/`. The separate `hook emit` operation uses Pi-style `@vahor/pi-hooks` config at `~/.omp/agent/hooks.json`.
-- **`pi`** — rulesync emits skills (to `~/.agents/skills/`) but not hooks; `emitPiNativeHooks()` (`pi-hooks.ts`) generates one native Pi extension module per hook in `~/.pi/agent/extensions/` (project: `.pi/extensions/`). It replaces the installing plugin's previous modules and prunes its legacy `@vahor/pi-hooks` entries, preserving user and foreign-plugin files. Verified on `@earendil-works/pi-coding-agent@1.2.0` (also `@earendil-works/pi-coding-agent@0.85.1`). A plugin with `plugin.json` `extensions.pi` installs its own extensions instead.
+- **`pi`** — the skill writer emits skills to `~/.agents/skills/`; `emitPiNativeHooks()` (`pi-hooks.ts`) generates one native Pi extension module per hook in `~/.pi/agent/extensions/` (project: `.pi/extensions/`). It replaces the installing plugin's previous modules and prunes its legacy `@vahor/pi-hooks` entries, preserving user and foreign-plugin files. Verified on `@earendil-works/pi-coding-agent@1.2.0` (also `@earendil-works/pi-coding-agent@0.85.1`). A plugin with `plugin.json` `extensions.pi` installs its own extensions instead.
 - **`grok`** — installs natively via `grok plugin install <path> --trust` (full plugin tree at `~/.grok/installed-plugins/<plugin>-<hash>/`); no hook shim, direct Claude-format plugin.
 
 Hook emission results are always surfaced (no silent drop) — each `EmitHooksResult.message` is printed to stdout.
@@ -275,7 +252,7 @@ sequenceDiagram
     participant MP as marketplace.ts
     participant Map as mapper.ts
     participant Pipe as pipeline/
-    participant RS as rulesync.ts
+    participant RS as skill-writer.ts
     participant H as hooks.ts
     participant FS as Filesystem
 
@@ -292,12 +269,12 @@ sequenceDiagram
         Pipe->>Pipe: apply frontmatter + slash + colon + pi-subagent
     end
 
-    CLI->>RS: runRulesync([codex,pi], features, input, opts)
-    RS->>RS: map to ToolTarget via TARGET_TO_RULESYNC
-    RS->>FS: write skills/commands/subagents to ~/.agents, Pi dirs
-    RS-->>CLI: GenerateResult counts
+    CLI->>RS: runSkillWriter([codex,pi], features, input, opts)
+    RS->>RS: planSkillWrites (frontmatter filter, copies)
+    RS->>FS: write skills/commands to ~/.agents, Pi dirs
+    RS-->>CLI: SkillWriterResult counts
 
-    CLI->>H: emitPiNativeHooks(pi rulesync dir, ~, options, plugin)
+    CLI->>H: emitPiNativeHooks(pi writer dir, ~, options, plugin)
     H->>FS: write ~/.pi/agent/extensions/superskill-<plugin>-<hook>.ts
     H-->>CLI: EmitHooksResult
 
@@ -309,12 +286,12 @@ sequenceDiagram
 | File | Role |
 | ------ | ------ |
 | `apps/cli/src/commands/install.ts` | Command registration, `executeInstall()` orchestration, target dispatch |
-| `apps/cli/src/hooks.ts` | Canonical → Pi-hooks conversion (omp `hook emit`); `emitPiStyleHooks` / `emitHermesHooks` |
+| `apps/cli/src/hooks.ts` | Codex/Antigravity ownership merge + tool matcher table; `emitPiStyleHooks` / `emitHermesHooks` |
 | `apps/cli/src/pi-hooks.ts` | Native Pi hook extension modules; `emitPiNativeHooks` |
 | `packages/core/src/marketplace.ts` | Plugin resolution from marketplace manifest (Zod-validated) |
 | `packages/core/src/mapper.ts` | Plugin → `.rulesync/` canonical layout mapping |
-| `packages/core/src/rulesync.ts` | Thin programmatic wrapper over `rulesync.generate()` |
-| `packages/core/src/targets.ts` | Target enum + `TARGET_TO_RULESYNC` (skills) / `TARGET_TO_RULESYNC_HOOKS` (hooks) / `TARGET_TO_AGENT_NAME` maps |
+| `packages/core/src/skill-writer.ts` | Native skill/command writer: `planSkillWrites`, `runSkillWriter`, frontmatter filtering (task 0193, ADR-048) |
+| `packages/core/src/targets.ts` | Target enum + `TARGET_SKILLS_RELDIR` / `TARGET_GLOBAL_SKILLS_RELDIR` / `TARGET_TO_AGENT_NAME` maps |
 | `packages/core/src/pipeline/adapt-command.ts` | Adapt Claude Code command `.md` → Skills 2.0 skill entry |
 | `packages/core/src/pipeline/adapt-subagent.ts` | Adapt Claude Code subagent `.md` → Skills 2.0 skill entry |
 | `packages/core/src/pipeline/slash-command.ts` | Slash-dialect translation per target |
@@ -325,11 +302,11 @@ sequenceDiagram
 
 ### Design notes
 
-- **ADR-010 (surrogate targets)** — `hermes` has no rulesync engine of its own; it reuses `opencode` rulesync output, then superskill copies the generated files and emits `hooks.json` verbatim. `omp` and `grok` install natively via their own plugin CLIs (no rulesync pass), so they receive the full Claude-format plugin tree. `pi` uses the `codexcli` rulesync output for skills (`~/.agents/skills/`) but needs `emitPiNativeHooks()` to turn hooks into native Pi extension modules.
-- **`outputRoots` is mandatory** — `runRulesync()` always passes `outputRoots: [homedir() | cwd()]`. Relying on rulesync's default (`process.cwd()`) would write to the wrong place.
+- **ADR-010 (surrogate targets)** — `hermes` has no skill writer of its own; it copies `opencode`'s skill output, then superskill emits `hooks.json` verbatim. `omp` and `grok` install natively via their own plugin CLIs, so they receive the full Claude-format plugin tree. `pi` shares the `.agents/skills/` skill output and uses `emitPiNativeHooks()` to turn hooks into native Pi extension modules.
+- **One output root** — `runSkillWriter()` writes under `homedir()` (global) or `process.cwd()` (project); an explicit `outputRoot` switches to the project layout.
 - **Hooks are never silently dropped** — every `EmitHooksResult.message` is echoed, even in non-verbose mode, so the user knows what hook shims were installed.
-- **`--dry-run`** propagates through rulesync (`dryRun: true`) and skips all filesystem copies and the `claude plugin install` spawn.
-- **Two-pass hook routing (task 0151)** — Hooks ride in a separate rulesync pass through `TARGET_TO_RULESYNC_HOOKS`. The skills map collapses Antigravity onto `codexcli` (so all `~/.agents/skills/` readers share one copy), but reusing that routing for hooks would make rulesync emit codex-style hook files at the wrong path instead of the native `.agents/hooks.json` (Antigravity CLI, project) / `.gemini/config/hooks.json` (Antigravity IDE, global). The hooks-only pass runs only when the plugin produced a canonical `hooks.json`; a hookless plugin makes a single skills-only pass.
+- **`--dry-run`** plans through the skill writer without writing (`dryRun: true`), skips filesystem copies and the `claude plugin install` spawn.
+- **Hooks merge by owner (tasks 0191, 0192)** — the skills map collapses Antigravity onto `codexcli`, so hooks never route through rulesync: Codex `.codex/hooks.json` entries are owned by the `superskill hook run <plugin> …` command, Antigravity hooks live in the named group `superskill-<plugin>` of `.agents/hooks.json` / `.gemini/config/hooks.json`, OpenCode gets per-plugin generated modules, and Pi/OMP/Hermes keep their own emitters. Unreadable or unexpected hook files are left byte-identical and the install fails naming the target and path.
 
 ## Migration runbook: directory → github marketplace
 

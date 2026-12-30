@@ -92,6 +92,5 @@ bun run build      # compile to standalone binary
 |---------|-----|
 | `command not found: superskill` after `bun link` | Ensure `~/.bun/bin` is on your `$PATH` |
 | `superskill --version` stays old after a global Bun upgrade | Check `ls -ld ~/.bun/install/global/node_modules/@gobing-ai/superskill`. For a development link, run `bun unlink` from the linked `apps/cli` directory, then `bun add -g @gobing-ai/superskill@latest` and verify the version. |
-| `Cannot find module 'rulesync'` | Run `bun install` from the repo root |
-| `bun: command not found` | Install Bun ≥ 1.4.3 from [bun.sh](https://bun.sh/) |
 | TypeScript errors on `bun run dev` | Run `bun run autofix` (format + typecheck) |
+| `bun: command not found` | Install Bun ≥ 1.4.3 from [bun.sh](https://bun.sh/) |

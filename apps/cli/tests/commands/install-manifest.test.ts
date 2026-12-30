@@ -12,7 +12,7 @@ import {
 import * as os from 'node:os';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Target } from '@gobing-ai/superskill-core';
+import type { SkillWriterResult, Target } from '@gobing-ai/superskill-core';
 import {
     computeContentHash,
     getEnvVar,
@@ -22,7 +22,6 @@ import {
     setEnvVar,
 } from '@gobing-ai/superskill-core';
 import type { ProcessExecutor, ProcessOptions } from '@gobing-ai/ts-runtime';
-import type { GenerateResult } from 'rulesync';
 import { countSkillsInDir, executeInstall, isPluginOwnedPath } from '../../src/commands/install';
 import { cliVersion } from '../../src/version';
 
@@ -62,7 +61,7 @@ function writeMarketplace(root: string, pluginName: string, version = '9.9.9'): 
     return marketplacePath;
 }
 
-function emptyRulesync(): GenerateResult {
+function emptySkillWriterResult(): SkillWriterResult {
     return {
         rulesCount: 0,
         rulesPaths: [] as string[],
@@ -138,7 +137,7 @@ describe('executeInstall provenance manifest', () => {
                 verbose: false,
                 outputRoot: workspace,
             },
-            { runRulesync: async () => emptyRulesync(), nowIso: '2026-08-31T18:00:00.000Z' },
+            { runSkillWriter: async () => emptySkillWriterResult(), nowIso: '2026-08-31T18:00:00.000Z' },
         );
 
         const codex = readInstallManifest(installManifestPath(workspace, 'codex', 'demo'));
@@ -177,7 +176,7 @@ describe('executeInstall provenance manifest', () => {
             'demo',
             ['codex'],
             { marketplacePath, global: false, dryRun: false, verbose: false, outputRoot: workspace },
-            { runRulesync: async () => emptyRulesync(), nowIso: '2026-08-31T18:00:00.000Z' },
+            { runSkillWriter: async () => emptySkillWriterResult(), nowIso: '2026-08-31T18:00:00.000Z' },
         );
 
         const stampRel = '.agents/scripts/demo/.superskill-stamp.json';
@@ -218,14 +217,14 @@ describe('executeInstall provenance manifest', () => {
             'alpha',
             ['codex'],
             { marketplacePath: betaMarket, global: false, dryRun: false, verbose: false, outputRoot: workspace },
-            { runRulesync: async () => emptyRulesync() },
+            { runSkillWriter: async () => emptySkillWriterResult() },
         );
         seedInstalledSkill(workspace, 'beta');
         await executeInstall(
             'beta',
             ['codex'],
             { marketplacePath: betaMarket, global: false, dryRun: false, verbose: false, outputRoot: workspace },
-            { runRulesync: async () => emptyRulesync() },
+            { runSkillWriter: async () => emptySkillWriterResult() },
         );
 
         expect(readInstallManifest(installManifestPath(workspace, 'codex', 'alpha')).plugin).toBe('alpha');
@@ -243,7 +242,7 @@ describe('executeInstall provenance manifest', () => {
             'demo',
             ['codex'],
             { marketplacePath, global: false, dryRun: true, verbose: false, outputRoot: workspace },
-            { runRulesync: async () => emptyRulesync() },
+            { runSkillWriter: async () => emptySkillWriterResult() },
         );
 
         expect(existsSync(installManifestPath(workspace, 'codex', 'demo'))).toBe(false);
@@ -262,7 +261,7 @@ describe('executeInstall provenance manifest', () => {
                 ['codex'] as Target[],
                 { marketplacePath, global: false, dryRun: false, verbose: false, outputRoot: workspace },
                 {
-                    runRulesync: async () => emptyRulesync(),
+                    runSkillWriter: async () => emptySkillWriterResult(),
                     writeInstallManifest: () => {
                         throw new Error('atomic write failed');
                     },
@@ -290,7 +289,7 @@ describe('executeInstall provenance manifest', () => {
                 verbose: false,
                 outputRoot: workspace,
             },
-            { runRulesync: async () => emptyRulesync() },
+            { runSkillWriter: async () => emptySkillWriterResult() },
         );
 
         const manifest = readInstallManifest(installManifestPath(workspace, 'codex', 'demo'));
@@ -310,7 +309,7 @@ describe('executeInstall provenance manifest', () => {
                 'demo',
                 ['codex'],
                 { marketplacePath, global: false, dryRun: false, verbose: false, outputRoot: workspace },
-                { runRulesync: async () => emptyRulesync() },
+                { runSkillWriter: async () => emptySkillWriterResult() },
             ),
         ).rejects.toThrow(/did not resolve any installed files for plugin 'demo' target 'codex'/);
 
@@ -334,7 +333,7 @@ describe('executeInstall provenance manifest', () => {
                     verbose: false,
                     outputRoot: workspace,
                 },
-                { runRulesync: async () => emptyRulesync() },
+                { runSkillWriter: async () => emptySkillWriterResult() },
             ),
         ).rejects.toThrow(/Install provenance inventory is empty/);
         expect(existsSync(installManifestPath(workspace, 'codex', 'demo'))).toBe(false);
@@ -357,7 +356,7 @@ describe('executeInstall provenance manifest', () => {
             'demo',
             ['hermes'],
             { marketplacePath, global: false, dryRun: false, verbose: false, outputRoot: workspace },
-            { runRulesync: async () => emptyRulesync() },
+            { runSkillWriter: async () => emptySkillWriterResult() },
         );
 
         const manifest = readInstallManifest(installManifestPath(workspace, 'hermes', 'demo'));
@@ -384,8 +383,8 @@ describe('executeInstall provenance manifest', () => {
             ['codex'],
             { marketplacePath, global: false, dryRun: false, verbose: false, outputRoot: workspace },
             {
-                runRulesync: async () => ({
-                    ...emptyRulesync(),
+                runSkillWriter: async () => ({
+                    ...emptySkillWriterResult(),
                     skillsPaths: [
                         skillDir,
                         join('.agents', 'skills', 'demo-a', 'SKILL.md'),
@@ -457,7 +456,7 @@ describe('executeInstall provenance manifest', () => {
                 verbose: true,
                 outputRoot: workspace,
             },
-            { runRulesync: async () => emptyRulesync() },
+            { runSkillWriter: async () => emptySkillWriterResult() },
         );
 
         const manifest = readInstallManifest(installManifestPath(workspace, 'codex', 'demo'));
@@ -496,7 +495,7 @@ describe('executeInstall provenance manifest', () => {
             'demo',
             ['claude'],
             { marketplacePath, global: false, dryRun: false, verbose: false, outputRoot: workspace },
-            { runRulesync: async () => emptyRulesync(), runClaudeInstall: async () => {} },
+            { runSkillWriter: async () => emptySkillWriterResult(), runClaudeInstall: async () => {} },
         );
 
         const manifest = readInstallManifest(installManifestPath(workspace, 'claude', 'demo'));
@@ -524,7 +523,7 @@ describe('executeInstall provenance manifest', () => {
                 ['claude'],
                 { marketplacePath, global: false, dryRun: false, verbose: false, outputRoot: workspace },
                 {
-                    runRulesync: async () => emptyRulesync(),
+                    runSkillWriter: async () => emptySkillWriterResult(),
                     runClaudeInstall: async () => {
                         const homeCache = join(
                             fakeHome,
@@ -565,7 +564,7 @@ describe('executeInstall provenance manifest', () => {
                 ['claude'],
                 { marketplacePath, global: false, dryRun: false, verbose: false, outputRoot: workspace },
                 {
-                    runRulesync: async () => emptyRulesync(),
+                    runSkillWriter: async () => emptySkillWriterResult(),
                     runClaudeInstall: async () => {
                         const homeCache = join(
                             fakeHome,
@@ -626,7 +625,7 @@ describe('executeInstall provenance manifest', () => {
                 ['grok'],
                 { marketplacePath, global: false, dryRun: false, verbose: false, outputRoot: workspace },
                 {
-                    runRulesync: async () => emptyRulesync(),
+                    runSkillWriter: async () => emptySkillWriterResult(),
                     processExecutor,
                     runGrokInstall: async () => {
                         mkdirSync(grokPluginDir, { recursive: true });
@@ -660,7 +659,7 @@ describe('executeInstall provenance manifest', () => {
                     'demo',
                     ['claude'],
                     { marketplacePath, global: false, dryRun: false, verbose: false, outputRoot: workspace },
-                    { runRulesync: async () => emptyRulesync(), runClaudeInstall: async () => {} },
+                    { runSkillWriter: async () => emptySkillWriterResult(), runClaudeInstall: async () => {} },
                 ),
             ).rejects.toThrow(/did not resolve any installed files for plugin 'demo' target 'claude'/);
             expect(existsSync(installManifestPath(workspace, 'claude', 'demo'))).toBe(false);
@@ -682,7 +681,7 @@ describe('executeInstall provenance manifest', () => {
             'demo',
             ['antigravity-cli'],
             { marketplacePath, global: false, dryRun: false, verbose: false, outputRoot: workspace },
-            { runRulesync: async () => emptyRulesync() },
+            { runSkillWriter: async () => emptySkillWriterResult() },
         );
 
         const manifest = readInstallManifest(installManifestPath(workspace, 'antigravity-cli', 'demo'));
@@ -712,7 +711,7 @@ describe('executeInstall provenance manifest', () => {
                 'demo',
                 ['codex'],
                 { marketplacePath, global: false, dryRun: false, verbose: false, outputRoot: workspace },
-                { runRulesync: async () => ({ ...emptyRulesync(), skillsPaths: [scopedSkill] }) },
+                { runSkillWriter: async () => ({ ...emptySkillWriterResult(), skillsPaths: [scopedSkill] }) },
             );
 
             const manifest = readInstallManifest(installManifestPath(workspace, 'codex', 'demo'));
@@ -748,7 +747,7 @@ describe('executeInstall provenance manifest', () => {
                     'demo',
                     ['codex'],
                     { marketplacePath, global: false, dryRun: false, verbose: false, outputRoot: workspace },
-                    { runRulesync: async () => ({ ...emptyRulesync(), skillsPaths: [homeSkill] }) },
+                    { runSkillWriter: async () => ({ ...emptySkillWriterResult(), skillsPaths: [homeSkill] }) },
                 ),
             ).rejects.toThrow(/did not resolve any installed files for plugin 'demo' target 'codex'/);
             expect(existsSync(installManifestPath(workspace, 'codex', 'demo'))).toBe(false);
@@ -777,7 +776,7 @@ describe('executeInstall provenance manifest', () => {
                     'demo',
                     ['claude'],
                     { marketplacePath, global: false, dryRun: false, verbose: false, outputRoot: missingRoot },
-                    { runRulesync: async () => emptyRulesync(), runClaudeInstall: async () => {} },
+                    { runSkillWriter: async () => emptySkillWriterResult(), runClaudeInstall: async () => {} },
                 ),
             ).rejects.toThrow(/did not resolve any installed files for plugin 'demo' target 'claude'/);
 
@@ -808,7 +807,7 @@ describe('executeInstall provenance manifest', () => {
                 ['omp'],
                 { marketplacePath, global: false, dryRun: false, verbose: false, outputRoot: workspace },
                 {
-                    runRulesync: async () => emptyRulesync(),
+                    runSkillWriter: async () => emptySkillWriterResult(),
                     runOmpInstall: async () => {},
                 },
             );
@@ -853,7 +852,7 @@ describe('executeInstall provenance manifest', () => {
                 ['omp'],
                 { marketplacePath, global: false, dryRun: false, verbose: false, outputRoot: workspace },
                 {
-                    runRulesync: async () => emptyRulesync(),
+                    runSkillWriter: async () => emptySkillWriterResult(),
                     runOmpInstall: async () => {},
                 },
             );
@@ -884,7 +883,7 @@ describe('executeInstall provenance manifest', () => {
                     ['omp'],
                     { marketplacePath, global: false, dryRun: false, verbose: false, outputRoot: workspace },
                     {
-                        runRulesync: async () => emptyRulesync(),
+                        runSkillWriter: async () => emptySkillWriterResult(),
                         runOmpInstall: async () => {},
                     },
                 ),
@@ -934,7 +933,7 @@ describe('executeInstall provenance manifest', () => {
                     ['omp'],
                     { marketplacePath, global: false, dryRun: false, verbose: false, outputRoot: workspace },
                     {
-                        runRulesync: async () => emptyRulesync(),
+                        runSkillWriter: async () => emptySkillWriterResult(),
                         runOmpInstall: async () => {},
                     },
                 ),
@@ -1010,7 +1009,7 @@ describe('executeInstall recoverable commit and provenance (0174)', () => {
         spyOn(process.stdout, 'write').mockImplementation(() => true);
         spyOn(process.stderr, 'write').mockImplementation(() => true);
 
-        // Initial clean install with real local emitter (real runRulesync + emitPluginRules).
+        // Initial clean install with real local emitter (real runSkillWriter + emitPluginRules).
         await executeInstall('demo', ['antigravity-cli'], {
             marketplacePath,
             global: false,
@@ -1554,17 +1553,17 @@ describe('executeInstall recoverable commit and provenance (0174)', () => {
         spyOn(process.stdout, 'write').mockImplementation(() => true);
 
         const events: string[] = [];
-        const realRulesync = (await import('@gobing-ai/superskill-core')).runRulesync;
+        const realSkillWriter = (await import('@gobing-ai/superskill-core')).runSkillWriter;
 
         const first = executeInstall(
             'alpha',
             ['codex'],
             { marketplacePath, global: false, dryRun: false, verbose: false, outputRoot: workspace },
             {
-                runRulesync: async (...args) => {
+                runSkillWriter: async (...args) => {
                     events.push('alpha:start');
                     await new Promise((r) => setTimeout(r, 80));
-                    const res = await realRulesync(...args);
+                    const res = await realSkillWriter(...args);
                     events.push('alpha:end');
                     return res;
                 },
@@ -1576,9 +1575,9 @@ describe('executeInstall recoverable commit and provenance (0174)', () => {
             ['codex'],
             { marketplacePath, global: false, dryRun: false, verbose: false, outputRoot: workspace },
             {
-                runRulesync: async (...args) => {
+                runSkillWriter: async (...args) => {
                     events.push('beta:start');
-                    const res = await realRulesync(...args);
+                    const res = await realSkillWriter(...args);
                     events.push('beta:end');
                     return res;
                 },

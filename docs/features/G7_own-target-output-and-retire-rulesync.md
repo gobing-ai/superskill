@@ -2,11 +2,11 @@
 schema_version: 1
 id: "G7"
 name: "Own target output and retire rulesync"
-status: backlog
+status: active
 priority: P2
 tags: []
 created_at: "2026-12-29T23:13:22.625Z"
-updated_at: "2026-12-30T00:09:55.079Z"
+updated_at: "2026-12-30T04:36:24.141Z"
 ---
 
 # G7: Own target output and retire rulesync
@@ -80,10 +80,13 @@ Feature: Own target output and retire rulesync
 | --- | ---- | ------ |
 | 0193 | Write skills and commands natively and drop rulesync | todo |
 | 0192 | Merge Codex and Antigravity hooks by owner | todo |
-| 0190 | Pin rulesync to 8.29.0 until it is removed | todo |
+| 0190 | Pin rulesync to 8.29.0 until it is removed | testing |
 | 0191 | Generate native OpenCode 2 hook modules per plugin | todo |
 <!-- END AUTO-GENERATED -->
 
 ## Notes
 
 ## History
+
+- 2026-12-30T04:36:24.141Z backlog → active (system)
+

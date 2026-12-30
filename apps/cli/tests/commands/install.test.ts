@@ -220,7 +220,7 @@ describe('registerInstall', () => {
         expect(output).toContain('Plugin root: ');
         expect(output).toContain('/configured-plugin');
         expect(output).toContain('Skills: 0, Commands: 1, Subagents: 0');
-        expect(output).toContain('Running rulesync for codex');
+        expect(output).toContain('Running skill writer for codex');
         stdout.mockRestore();
     });
 
@@ -248,8 +248,8 @@ describe('registerInstall', () => {
             '--verbose',
         ]);
         const output = stdout.mock.calls.map((call) => String(call[0])).join('');
-        expect(output).toContain('Running rulesync for pi');
-        expect(output).not.toContain('Running rulesync for codex');
+        expect(output).toContain('Running skill writer for pi');
+        expect(output).not.toContain('Running skill writer for codex');
         stdout.mockRestore();
     });
 });
@@ -305,7 +305,7 @@ describe('executeInstall', () => {
         stdout.mockRestore();
     });
 
-    it('removes staging when rulesync fails mid-install', async () => {
+    it('removes staging when the skill writer fails mid-install', async () => {
         const workspace = createTempWorkspace();
         createPlugin(workspace);
         const stdout = spyOn(process.stdout, 'write').mockImplementation(() => true);
@@ -317,13 +317,13 @@ describe('executeInstall', () => {
                 ['codex'],
                 { global: false, dryRun: false, verbose: false },
                 {
-                    runRulesync: async (_targets, _features, inputRoot) => {
+                    runSkillWriter: async (_targets, _features, inputRoot) => {
                         stagedInputRoot = inputRoot;
-                        throw new Error('rulesync exploded');
+                        throw new Error('skill writer exploded');
                     },
                 },
             ),
-        ).rejects.toThrow('rulesync exploded');
+        ).rejects.toThrow('skill writer exploded');
 
         // Staging lived outside the workspace and is gone after the failure.
         expect(stagedInputRoot.startsWith(workspace)).toBe(false);
@@ -350,7 +350,7 @@ describe('executeInstall', () => {
                 waiters.push(resolve);
             });
         };
-        const emptyRulesync = {
+        const emptySkillWriterResult = {
             rulesCount: 0,
             rulesPaths: [] as string[],
             ignoreCount: 0,
@@ -378,7 +378,7 @@ describe('executeInstall', () => {
                 captured.push({ plugin, root: inputRoot, skills });
             }
             await hold(plugin);
-            return emptyRulesync;
+            return emptySkillWriterResult;
         };
 
         await Promise.all([
@@ -386,13 +386,13 @@ describe('executeInstall', () => {
                 'alpha',
                 ['codex'],
                 { global: false, dryRun: true, verbose: false },
-                { runRulesync: inspect('alpha') },
+                { runSkillWriter: inspect('alpha') },
             ),
             executeInstall(
                 'beta',
                 ['codex'],
                 { global: false, dryRun: true, verbose: false },
-                { runRulesync: inspect('beta') },
+                { runSkillWriter: inspect('beta') },
             ),
         ]);
 
@@ -434,7 +434,7 @@ describe('executeInstall', () => {
                 verbose: true,
             },
             {
-                runRulesync: async () => ({
+                runSkillWriter: async () => ({
                     rulesCount: 0,
                     rulesPaths: [],
                     ignoreCount: 0,
@@ -459,7 +459,7 @@ describe('executeInstall', () => {
 
         const output = stdout.mock.calls.map((call) => String(call[0])).join('');
         expect(output).toContain('Plugin root:');
-        expect(output).toContain('Running rulesync for codex');
+        expect(output).toContain('Running skill writer for codex');
         expect(output).toContain('Skills written: 1, Commands: 1, Subagents: 1, Hooks: 0');
         expect(output).toContain('[DRY-RUN] No files were written to install targets');
         stdout.mockRestore();
@@ -471,7 +471,7 @@ describe('executeInstall', () => {
         seedFile(workspace, '.omp', 'plugins', 'm2', 'plugin.json');
         const stdout = spyOn(process.stdout, 'write').mockImplementation(() => true);
 
-        let rulesyncTargets: string[] = [];
+        let skillWriterTargets: string[] = [];
         let ompInstallArgs: string[] = [];
         await executeInstall(
             'm2',
@@ -482,8 +482,8 @@ describe('executeInstall', () => {
                 verbose: true,
             },
             {
-                runRulesync: async (targets) => {
-                    rulesyncTargets = [...targets];
+                runSkillWriter: async (targets) => {
+                    skillWriterTargets = [...targets];
                     return {
                         rulesCount: 0,
                         rulesPaths: [],
@@ -512,9 +512,9 @@ describe('executeInstall', () => {
         );
 
         // omp is NOT passed to rulesync — it's installed natively now
-        expect(rulesyncTargets).not.toContain('omp');
+        expect(skillWriterTargets).not.toContain('omp');
         // pi is NOT auto-added as a surrogate anymore
-        expect(rulesyncTargets).not.toContain('pi');
+        expect(skillWriterTargets).not.toContain('pi');
         // runOmpInstall was called with the right marketplace + plugin args
         expect(ompInstallArgs[1]).toBe('superskill');
         expect(ompInstallArgs[2]).toBe('m2');
@@ -529,7 +529,7 @@ describe('executeInstall', () => {
         createPlugin(workspace, 'm2b');
         const stdout = spyOn(process.stdout, 'write').mockImplementation(() => true);
 
-        let rulesyncTargets: string[] = [];
+        let skillWriterTargets: string[] = [];
         await executeInstall(
             'm2b',
             ['hermes'],
@@ -539,8 +539,8 @@ describe('executeInstall', () => {
                 verbose: true,
             },
             {
-                runRulesync: async (targets) => {
-                    rulesyncTargets = [...targets];
+                runSkillWriter: async (targets) => {
+                    skillWriterTargets = [...targets];
                     return {
                         rulesCount: 0,
                         rulesPaths: [],
@@ -566,9 +566,9 @@ describe('executeInstall', () => {
         );
 
         // opencode should be included in rulesync targets because hermes was requested
-        expect(rulesyncTargets).toContain('opencode');
+        expect(skillWriterTargets).toContain('opencode');
         // hermes itself should NOT be passed to rulesync
-        expect(rulesyncTargets).not.toContain('hermes');
+        expect(skillWriterTargets).not.toContain('hermes');
         stdout.mockRestore();
     });
 
@@ -761,7 +761,7 @@ describe('executeInstall', () => {
         seedFile(workspace, '.grok', 'm-grok', 'plugin.json');
         const stdout = spyOn(process.stdout, 'write').mockImplementation(() => true);
 
-        let rulesyncTargets: string[] = [];
+        let skillWriterTargets: string[] = [];
         let grokInstallArgs: string[] = [];
         await executeInstall(
             'm-grok',
@@ -772,8 +772,8 @@ describe('executeInstall', () => {
                 verbose: true,
             },
             {
-                runRulesync: async (targets) => {
-                    rulesyncTargets = [...targets];
+                runSkillWriter: async (targets) => {
+                    skillWriterTargets = [...targets];
                     return {
                         rulesCount: 0,
                         rulesPaths: [],
@@ -802,7 +802,7 @@ describe('executeInstall', () => {
         );
 
         // grok is NOT passed to rulesync — native Claude-format plugin install only
-        expect(rulesyncTargets).not.toContain('grok');
+        expect(skillWriterTargets).not.toContain('grok');
         expect(grokInstallArgs[1]).toBe('superskill');
         expect(grokInstallArgs[2]).toBe('m-grok');
         expect(grokInstallArgs[3]).toContain('plugins/m-grok');
@@ -845,7 +845,7 @@ describe('executeInstall', () => {
             ['grok', 'codex'],
             { global: false, dryRun: true, verbose: true },
             {
-                runRulesync: async () => ({
+                runSkillWriter: async () => ({
                     rulesCount: 0,
                     rulesPaths: [],
                     ignoreCount: 0,
@@ -1828,7 +1828,7 @@ describe('executeInstall - codex native agent dispatch (task 0111)', () => {
         spyOn(process.stdout, 'write').mockImplementation(() => true);
         spyOn(process.stderr, 'write').mockImplementation(() => true);
     });
-    function mockRulesyncResult() {
+    function mockSkillWriterResult() {
         return async () => ({
             rulesCount: 0,
             rulesPaths: [],
@@ -1866,7 +1866,7 @@ describe('executeInstall - codex native agent dispatch (task 0111)', () => {
             'demo',
             ['codex'],
             { global: false, dryRun: false, verbose: true, outputRoot: outRoot },
-            { runRulesync: mockRulesyncResult() },
+            { runSkillWriter: mockSkillWriterResult() },
         );
 
         const tomlPath = join(outRoot, '.codex', 'agents', 'demo-coder.toml');
@@ -1891,7 +1891,7 @@ describe('executeInstall - codex native agent dispatch (task 0111)', () => {
             'demo',
             ['codex'],
             { global: false, dryRun: true, verbose: true, outputRoot: outRoot },
-            { runRulesync: mockRulesyncResult() },
+            { runSkillWriter: mockSkillWriterResult() },
         );
 
         expect(existsSync(join(outRoot, '.codex', 'agents', 'demo-coder.toml'))).toBe(false);
@@ -1909,7 +1909,7 @@ describe('executeInstall - codex native agent dispatch (task 0111)', () => {
             'demo',
             ['codex'],
             { global: false, dryRun: false, verbose: true, outputRoot: outRoot, features: ['skills'] },
-            { runRulesync: mockRulesyncResult() },
+            { runSkillWriter: mockSkillWriterResult() },
         );
 
         expect(existsSync(join(outRoot, '.codex', 'agents', 'demo-coder.toml'))).toBe(false);
@@ -1928,7 +1928,7 @@ describe('executeInstall - codex native agent dispatch (task 0111)', () => {
             'demo',
             ['codex'],
             { global: false, dryRun: false, verbose: true, outputRoot: outRoot },
-            { runRulesync: mockRulesyncResult() },
+            { runSkillWriter: mockSkillWriterResult() },
         );
 
         expect(existsSync(join(outRoot, '.codex', 'agents'))).toBe(false);
@@ -1947,7 +1947,7 @@ describe('executeInstall - codex native agent dispatch (task 0111)', () => {
                 'demo',
                 ['codex'],
                 { global: false, dryRun: false, verbose: false, outputRoot: outRoot },
-                { runRulesync: mockRulesyncResult() },
+                { runSkillWriter: mockSkillWriterResult() },
             );
         await install();
         writeFileSync(agentPath, '---\nname: coder\ndescription: v2\n---\n\nSecond body.');
@@ -1976,7 +1976,7 @@ describe('executeInstall - codex native agent dispatch (task 0111)', () => {
                 'demo',
                 ['codex'],
                 { global: false, dryRun: false, verbose: true, outputRoot: outRoot },
-                { runRulesync: mockRulesyncResult() },
+                { runSkillWriter: mockSkillWriterResult() },
             );
         } finally {
             spy.mockRestore();
@@ -1992,21 +1992,21 @@ describe('executeInstall - codex native agent dispatch (task 0111)', () => {
         const outRoot = join(workspace, 'out');
         mkdirSync(outRoot, { recursive: true });
 
-        const rulesyncTargetsSeen: string[][] = [];
-        const recordingRulesync = async (targets: string[]) => {
-            rulesyncTargetsSeen.push(targets);
-            return mockRulesyncResult()();
+        const skillWriterTargetsSeen: string[][] = [];
+        const recordingSkillWriter = async (targets: string[]) => {
+            skillWriterTargetsSeen.push(targets);
+            return mockSkillWriterResult()();
         };
         await executeInstall(
             'demo',
             ['codex'],
             { global: false, dryRun: false, verbose: false, outputRoot: outRoot },
-            { runRulesync: recordingRulesync as never },
+            { runSkillWriter: recordingSkillWriter as never },
         );
 
         // Native TOML written AND the rulesync skill pipeline still invoked for codex.
         expect(existsSync(join(outRoot, '.codex', 'agents', 'demo-coder.toml'))).toBe(true);
-        expect(rulesyncTargetsSeen.flat()).toContain('codex');
+        expect(skillWriterTargetsSeen.flat()).toContain('codex');
     });
 
     it('project mode without outputRoot resolves codex agents under cwd', async () => {
@@ -2021,7 +2021,7 @@ describe('executeInstall - codex native agent dispatch (task 0111)', () => {
             'demo',
             ['codex'],
             { global: false, dryRun: false, verbose: false },
-            { runRulesync: mockRulesyncResult() },
+            { runSkillWriter: mockSkillWriterResult() },
         );
 
         expect(existsSync(join(workspace, '.codex', 'agents', 'demo-coder.toml'))).toBe(true);

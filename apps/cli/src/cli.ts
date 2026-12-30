@@ -5,6 +5,7 @@ import { registerDoctor } from './commands/doctor';
 import { registerHook } from './commands/hook';
 import { registerInstall } from './commands/install';
 import { registerMagent } from './commands/magent';
+import { registerMcp } from './commands/mcp';
 import { registerScriptConvert } from './commands/script-convert';
 import { registerScriptPath } from './commands/script-path';
 import { registerScriptRun } from './commands/script-run';
@@ -33,6 +34,7 @@ export function createProgram(): Command {
     registerScriptPath(program);
     registerScriptVerify(program);
     registerScriptConvert(program);
+    registerMcp(program);
 
     return program;
 }

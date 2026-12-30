@@ -214,6 +214,128 @@ describe('translateHookResult', () => {
     });
 });
 
+describe('antigravity host (task 0192)', () => {
+    it('detects the host from an agy payload shape, winning over inherited CLAUDE_PROJECT_DIR', () => {
+        const payload = JSON.stringify({
+            hookEventName: 'PreToolUse',
+            conversationId: 'c1',
+            toolCall: { name: 'run_command', args: {} },
+        });
+        expect(detectHookHost({ CLAUDE_PROJECT_DIR: '/p' }, payload)).toBe('antigravity');
+        expect(detectHookHost({ SUPERSKILL_HOOK_HOST: 'claude' }, payload)).toBe('claude');
+        expect(detectHookHost({ CLAUDE_PROJECT_DIR: '/p' }, '{"hook_event_name":"Stop"}')).toBe('claude');
+        expect(detectHookHost({}, payload.replace('"conversationId":"c1",', ''))).toBe('antigravity');
+    });
+
+    it('normalizes an agy tool payload to the canonical name and input, keeping the payload cwd', () => {
+        const bash = JSON.parse(
+            normalizeHookPayload(
+                JSON.stringify({
+                    hookEventName: 'PreToolUse',
+                    conversationId: 'conv-7',
+                    transcriptPath: '/t.jsonl',
+                    cwd: '/work/proj',
+                    continuationActive: false,
+                    toolCall: { name: 'run_command', args: { CommandLine: 'rm -rf /tmp/x' } },
+                }),
+                {},
+                '/elsewhere',
+            ),
+        );
+        expect(bash.hook_event_name).toBe('PreToolUse');
+        expect(bash.tool_name).toBe('Bash');
+        expect(bash.tool_input).toEqual({ command: 'rm -rf /tmp/x' });
+        expect(bash.session_id).toBe('conv-7');
+        expect(bash.transcript_path).toBe('/t.jsonl');
+        expect(bash.cwd).toBe('/work/proj');
+        expect(bash.stop_hook_active).toBe(false);
+
+        const write = JSON.parse(
+            normalizeHookPayload(
+                JSON.stringify({
+                    hookEventName: 'PreToolUse',
+                    conversationId: 'c',
+                    toolCall: { name: 'write_to_file', args: { TargetFile: '/w.ts', CodeContent: 'code' } },
+                }),
+                {},
+                '/c',
+            ),
+        );
+        expect(write.tool_name).toBe('Write');
+        expect(write.tool_input).toEqual({ file_path: '/w.ts', content: 'code' });
+        const edit = JSON.parse(
+            normalizeHookPayload(
+                JSON.stringify({
+                    hookEventName: 'PreToolUse',
+                    conversationId: 'c',
+                    toolCall: {
+                        name: 'replace_file_content',
+                        args: { TargetFile: '/e.ts', TargetContent: 'old', ReplacementContent: 'new' },
+                    },
+                }),
+                {},
+                '/c',
+            ),
+        );
+        expect(edit.tool_name).toBe('Edit');
+        expect(edit.tool_input).toEqual({ file_path: '/e.ts', old_string: 'old', new_string: 'new' });
+        const read = JSON.parse(
+            normalizeHookPayload(
+                JSON.stringify({
+                    hookEventName: 'PreToolUse',
+                    conversationId: 'c',
+                    toolCall: { name: 'view_file', args: { AbsolutePath: '/r.ts' } },
+                }),
+                {},
+                '/c',
+            ),
+        );
+        expect(read.tool_name).toBe('Read');
+        expect(read.tool_input).toEqual({ file_path: '/r.ts' });
+    });
+
+    it('PreToolUse: deny/ask JSON at exit 0; Stop: continue with reason; PostToolUse cannot block', () => {
+        const deny = { decision: 'deny' as const, reason: 'r' };
+        expect(translateHookResult(deny, 'antigravity', 'PreToolUse')).toEqual({
+            output: '{"decision":"deny","reason":"r"}',
+            exitCode: 0,
+        });
+        expect(
+            JSON.parse(translateHookResult({ decision: 'ask', reason: 'q' }, 'antigravity', 'PreToolUse').output),
+        ).toEqual({ decision: 'ask', reason: 'q' });
+        expect(translateHookResult({ decision: 'allow' }, 'antigravity', 'PreToolUse')).toEqual({
+            output: '',
+            exitCode: 0,
+        });
+        expect(translateHookResult(deny, 'antigravity', 'Stop')).toEqual({
+            output: '{"decision":"continue","reason":"r"}',
+            exitCode: 0,
+        });
+        expect(translateHookResult({ decision: 'allow' }, 'antigravity', 'Stop')).toEqual({ output: '', exitCode: 0 });
+        expect(translateHookResult(deny, 'antigravity', 'PostToolUse')).toEqual({ output: '', exitCode: 0 });
+    });
+
+    it('preToolUseByExitCode takes the agy decision-JSON path for Claude-native PreToolUse output', () => {
+        const pre = (decision: string) =>
+            JSON.stringify({
+                hookSpecificOutput: {
+                    hookEventName: 'PreToolUse',
+                    permissionDecision: decision,
+                    permissionDecisionReason: 'legacy',
+                },
+            });
+        expect(preToolUseByExitCode(pre('deny'), 'antigravity')).toEqual({
+            output: '{"decision":"deny","reason":"legacy"}',
+            exitCode: 0,
+        });
+        expect(JSON.parse(preToolUseByExitCode(pre('ask'), 'antigravity')?.output ?? '')).toEqual({
+            decision: 'ask',
+            reason: 'legacy',
+        });
+        expect(preToolUseByExitCode(pre('allow'), 'antigravity')).toEqual({ output: '', exitCode: 0 });
+    });
+});
+
 describe('preToolUseByExitCode (legacy Claude-native output off Claude Code)', () => {
     const pre = (decision: string, extra: Record<string, unknown> = {}) =>
         JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: decision, ...extra } });

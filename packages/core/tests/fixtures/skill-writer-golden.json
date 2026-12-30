@@ -1,0 +1,362 @@
+{
+    "generatedWith": "rulesync@8.29.0",
+    "fixture": {
+        "skills": {
+            "demo-skill": ["SKILL.md", "references/notes.md", "assets/logo.bin", "scripts/run.sh"],
+            "demo-plain": ["SKILL.md"]
+        },
+        "commands": ["demo-cmd.md"]
+    },
+    "scenarios": {
+        "project:codex": {
+            "targets": ["codex"],
+            "features": ["skills"],
+            "global": false,
+            "files": [
+                {
+                    "relPath": ".agents/skills/demo-plain/SKILL.md",
+                    "mode": "644",
+                    "base64": "LS0tCm5hbWU6IGRlbW8tcGxhaW4KZGVzY3JpcHRpb246IHBsYWluIGRlc2NyaXB0aW9uIHdpdGhvdXQgcXVvdGVzCi0tLQojIHBsYWluCg=="
+                },
+                {
+                    "relPath": ".agents/skills/demo-skill/SKILL.md",
+                    "mode": "644",
+                    "base64": "LS0tCm5hbWU6IGRlbW8tc2tpbGwKZGVzY3JpcHRpb246ICdEZW1vOiBxdW90ZWQgImRlc2NyaXB0aW9uIiB3aXRoOiBjb2xvbicKZGlzYWJsZS1tb2RlbC1pbnZvY2F0aW9uOiB0cnVlCi0tLQojIERlbW8gc2tpbGwKCkJvZHkgdGV4dC4K"
+                },
+                {
+                    "relPath": ".agents/skills/demo-skill/agents/openai.yaml",
+                    "mode": "644",
+                    "base64": "cG9saWN5OgogIGFsbG93X2ltcGxpY2l0X2ludm9jYXRpb246IGZhbHNlCg=="
+                },
+                {
+                    "relPath": ".agents/skills/demo-skill/assets/logo.bin",
+                    "mode": "644",
+                    "base64": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn/vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv70AAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4/QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl9gYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1+f++/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/vQo="
+                },
+                {
+                    "relPath": ".agents/skills/demo-skill/references/notes.md",
+                    "mode": "644",
+                    "base64": "IyBub3RlcwoKTmVzdGVkIHJlZmVyZW5jZS4K"
+                },
+                {
+                    "relPath": ".agents/skills/demo-skill/scripts/run.sh",
+                    "mode": "644",
+                    "base64": "IyEvYmluL3NoCmVjaG8gaGkK"
+                }
+            ]
+        },
+        "project:pi": {
+            "targets": ["pi"],
+            "features": ["skills"],
+            "global": false,
+            "files": [
+                {
+                    "relPath": ".agents/skills/demo-plain/SKILL.md",
+                    "mode": "644",
+                    "base64": "LS0tCm5hbWU6IGRlbW8tcGxhaW4KZGVzY3JpcHRpb246IHBsYWluIGRlc2NyaXB0aW9uIHdpdGhvdXQgcXVvdGVzCi0tLQojIHBsYWluCg=="
+                },
+                {
+                    "relPath": ".agents/skills/demo-skill/SKILL.md",
+                    "mode": "644",
+                    "base64": "LS0tCm5hbWU6IGRlbW8tc2tpbGwKZGVzY3JpcHRpb246ICdEZW1vOiBxdW90ZWQgImRlc2NyaXB0aW9uIiB3aXRoOiBjb2xvbicKZGlzYWJsZS1tb2RlbC1pbnZvY2F0aW9uOiB0cnVlCi0tLQojIERlbW8gc2tpbGwKCkJvZHkgdGV4dC4K"
+                },
+                {
+                    "relPath": ".agents/skills/demo-skill/agents/openai.yaml",
+                    "mode": "644",
+                    "base64": "cG9saWN5OgogIGFsbG93X2ltcGxpY2l0X2ludm9jYXRpb246IGZhbHNlCg=="
+                },
+                {
+                    "relPath": ".agents/skills/demo-skill/assets/logo.bin",
+                    "mode": "644",
+                    "base64": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn/vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv70AAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4/QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl9gYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1+f++/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/vQo="
+                },
+                {
+                    "relPath": ".agents/skills/demo-skill/references/notes.md",
+                    "mode": "644",
+                    "base64": "IyBub3RlcwoKTmVzdGVkIHJlZmVyZW5jZS4K"
+                },
+                {
+                    "relPath": ".agents/skills/demo-skill/scripts/run.sh",
+                    "mode": "644",
+                    "base64": "IyEvYmluL3NoCmVjaG8gaGkK"
+                }
+            ]
+        },
+        "project:opencode": {
+            "targets": ["opencode"],
+            "features": ["skills", "commands"],
+            "global": false,
+            "files": [
+                {
+                    "relPath": ".opencode/commands/demo-cmd.md",
+                    "mode": "644",
+                    "base64": "LS0tCmRlc2NyaXB0aW9uOiBSdW4gdGhlIGRlbW8gY29tbWFuZAotLS0KIyBjbWQgYm9keQo="
+                },
+                {
+                    "relPath": ".opencode/skills/demo-plain/SKILL.md",
+                    "mode": "644",
+                    "base64": "LS0tCm5hbWU6IGRlbW8tcGxhaW4KZGVzY3JpcHRpb246IHBsYWluIGRlc2NyaXB0aW9uIHdpdGhvdXQgcXVvdGVzCi0tLQojIHBsYWluCg=="
+                },
+                {
+                    "relPath": ".opencode/skills/demo-skill/SKILL.md",
+                    "mode": "644",
+                    "base64": "LS0tCm5hbWU6IGRlbW8tc2tpbGwKZGVzY3JpcHRpb246ICdEZW1vOiBxdW90ZWQgImRlc2NyaXB0aW9uIiB3aXRoOiBjb2xvbicKbGljZW5zZTogTUlUCm1ldGFkYXRhOgogIG93bmVyOiBkZW1vCiAgdGFnczoKICAgIC0gYQogICAgLSBiCmRpc2FibGUtbW9kZWwtaW52b2NhdGlvbjogdHJ1ZQotLS0KIyBEZW1vIHNraWxsCgpCb2R5IHRleHQuCg=="
+                },
+                {
+                    "relPath": ".opencode/skills/demo-skill/assets/logo.bin",
+                    "mode": "644",
+                    "base64": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn/vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv70AAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4/QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl9gYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1+f++/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/vQo="
+                },
+                {
+                    "relPath": ".opencode/skills/demo-skill/references/notes.md",
+                    "mode": "644",
+                    "base64": "IyBub3RlcwoKTmVzdGVkIHJlZmVyZW5jZS4K"
+                },
+                {
+                    "relPath": ".opencode/skills/demo-skill/scripts/run.sh",
+                    "mode": "644",
+                    "base64": "IyEvYmluL3NoCmVjaG8gaGkK"
+                }
+            ]
+        },
+        "project:antigravity-cli": {
+            "targets": ["antigravity-cli"],
+            "features": ["skills"],
+            "global": false,
+            "files": [
+                {
+                    "relPath": ".agents/skills/demo-plain/SKILL.md",
+                    "mode": "644",
+                    "base64": "LS0tCm5hbWU6IGRlbW8tcGxhaW4KZGVzY3JpcHRpb246IHBsYWluIGRlc2NyaXB0aW9uIHdpdGhvdXQgcXVvdGVzCi0tLQojIHBsYWluCg=="
+                },
+                {
+                    "relPath": ".agents/skills/demo-skill/SKILL.md",
+                    "mode": "644",
+                    "base64": "LS0tCm5hbWU6IGRlbW8tc2tpbGwKZGVzY3JpcHRpb246ICdEZW1vOiBxdW90ZWQgImRlc2NyaXB0aW9uIiB3aXRoOiBjb2xvbicKZGlzYWJsZS1tb2RlbC1pbnZvY2F0aW9uOiB0cnVlCi0tLQojIERlbW8gc2tpbGwKCkJvZHkgdGV4dC4K"
+                },
+                {
+                    "relPath": ".agents/skills/demo-skill/assets/logo.bin",
+                    "mode": "644",
+                    "base64": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn/vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv70AAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4/QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl9gYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1+f++/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/vQo="
+                },
+                {
+                    "relPath": ".agents/skills/demo-skill/references/notes.md",
+                    "mode": "644",
+                    "base64": "IyBub3RlcwoKTmVzdGVkIHJlZmVyZW5jZS4K"
+                },
+                {
+                    "relPath": ".agents/skills/demo-skill/scripts/run.sh",
+                    "mode": "644",
+                    "base64": "IyEvYmluL3NoCmVjaG8gaGkK"
+                }
+            ]
+        },
+        "project:antigravity-ide": {
+            "targets": ["antigravity-ide"],
+            "features": ["skills"],
+            "global": false,
+            "files": [
+                {
+                    "relPath": ".agents/skills/demo-plain/SKILL.md",
+                    "mode": "644",
+                    "base64": "LS0tCm5hbWU6IGRlbW8tcGxhaW4KZGVzY3JpcHRpb246IHBsYWluIGRlc2NyaXB0aW9uIHdpdGhvdXQgcXVvdGVzCi0tLQojIHBsYWluCg=="
+                },
+                {
+                    "relPath": ".agents/skills/demo-skill/SKILL.md",
+                    "mode": "644",
+                    "base64": "LS0tCm5hbWU6IGRlbW8tc2tpbGwKZGVzY3JpcHRpb246ICdEZW1vOiBxdW90ZWQgImRlc2NyaXB0aW9uIiB3aXRoOiBjb2xvbicKZGlzYWJsZS1tb2RlbC1pbnZvY2F0aW9uOiB0cnVlCi0tLQojIERlbW8gc2tpbGwKCkJvZHkgdGV4dC4K"
+                },
+                {
+                    "relPath": ".agents/skills/demo-skill/assets/logo.bin",
+                    "mode": "644",
+                    "base64": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn/vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv70AAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4/QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl9gYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1+f++/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/vQo="
+                },
+                {
+                    "relPath": ".agents/skills/demo-skill/references/notes.md",
+                    "mode": "644",
+                    "base64": "IyBub3RlcwoKTmVzdGVkIHJlZmVyZW5jZS4K"
+                },
+                {
+                    "relPath": ".agents/skills/demo-skill/scripts/run.sh",
+                    "mode": "644",
+                    "base64": "IyEvYmluL3NoCmVjaG8gaGkK"
+                }
+            ]
+        },
+        "global:codex": {
+            "targets": ["codex"],
+            "features": ["skills"],
+            "global": true,
+            "files": [
+                {
+                    "relPath": ".agents/skills/demo-plain/SKILL.md",
+                    "mode": "644",
+                    "base64": "LS0tCm5hbWU6IGRlbW8tcGxhaW4KZGVzY3JpcHRpb246IHBsYWluIGRlc2NyaXB0aW9uIHdpdGhvdXQgcXVvdGVzCi0tLQojIHBsYWluCg=="
+                },
+                {
+                    "relPath": ".agents/skills/demo-skill/SKILL.md",
+                    "mode": "644",
+                    "base64": "LS0tCm5hbWU6IGRlbW8tc2tpbGwKZGVzY3JpcHRpb246ICdEZW1vOiBxdW90ZWQgImRlc2NyaXB0aW9uIiB3aXRoOiBjb2xvbicKZGlzYWJsZS1tb2RlbC1pbnZvY2F0aW9uOiB0cnVlCi0tLQojIERlbW8gc2tpbGwKCkJvZHkgdGV4dC4K"
+                },
+                {
+                    "relPath": ".agents/skills/demo-skill/agents/openai.yaml",
+                    "mode": "644",
+                    "base64": "cG9saWN5OgogIGFsbG93X2ltcGxpY2l0X2ludm9jYXRpb246IGZhbHNlCg=="
+                },
+                {
+                    "relPath": ".agents/skills/demo-skill/assets/logo.bin",
+                    "mode": "644",
+                    "base64": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn/vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv70AAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4/QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl9gYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1+f++/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/vQo="
+                },
+                {
+                    "relPath": ".agents/skills/demo-skill/references/notes.md",
+                    "mode": "644",
+                    "base64": "IyBub3RlcwoKTmVzdGVkIHJlZmVyZW5jZS4K"
+                },
+                {
+                    "relPath": ".agents/skills/demo-skill/scripts/run.sh",
+                    "mode": "644",
+                    "base64": "IyEvYmluL3NoCmVjaG8gaGkK"
+                }
+            ]
+        },
+        "global:pi": {
+            "targets": ["pi"],
+            "features": ["skills"],
+            "global": true,
+            "files": [
+                {
+                    "relPath": ".agents/skills/demo-plain/SKILL.md",
+                    "mode": "644",
+                    "base64": "LS0tCm5hbWU6IGRlbW8tcGxhaW4KZGVzY3JpcHRpb246IHBsYWluIGRlc2NyaXB0aW9uIHdpdGhvdXQgcXVvdGVzCi0tLQojIHBsYWluCg=="
+                },
+                {
+                    "relPath": ".agents/skills/demo-skill/SKILL.md",
+                    "mode": "644",
+                    "base64": "LS0tCm5hbWU6IGRlbW8tc2tpbGwKZGVzY3JpcHRpb246ICdEZW1vOiBxdW90ZWQgImRlc2NyaXB0aW9uIiB3aXRoOiBjb2xvbicKZGlzYWJsZS1tb2RlbC1pbnZvY2F0aW9uOiB0cnVlCi0tLQojIERlbW8gc2tpbGwKCkJvZHkgdGV4dC4K"
+                },
+                {
+                    "relPath": ".agents/skills/demo-skill/agents/openai.yaml",
+                    "mode": "644",
+                    "base64": "cG9saWN5OgogIGFsbG93X2ltcGxpY2l0X2ludm9jYXRpb246IGZhbHNlCg=="
+                },
+                {
+                    "relPath": ".agents/skills/demo-skill/assets/logo.bin",
+                    "mode": "644",
+                    "base64": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn/vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv70AAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4/QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl9gYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1+f++/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/vQo="
+                },
+                {
+                    "relPath": ".agents/skills/demo-skill/references/notes.md",
+                    "mode": "644",
+                    "base64": "IyBub3RlcwoKTmVzdGVkIHJlZmVyZW5jZS4K"
+                },
+                {
+                    "relPath": ".agents/skills/demo-skill/scripts/run.sh",
+                    "mode": "644",
+                    "base64": "IyEvYmluL3NoCmVjaG8gaGkK"
+                }
+            ]
+        },
+        "global:opencode": {
+            "targets": ["opencode"],
+            "features": ["skills", "commands"],
+            "global": true,
+            "files": [
+                {
+                    "relPath": ".config/opencode/commands/demo-cmd.md",
+                    "mode": "644",
+                    "base64": "LS0tCmRlc2NyaXB0aW9uOiBSdW4gdGhlIGRlbW8gY29tbWFuZAotLS0KIyBjbWQgYm9keQo="
+                },
+                {
+                    "relPath": ".config/opencode/skills/demo-plain/SKILL.md",
+                    "mode": "644",
+                    "base64": "LS0tCm5hbWU6IGRlbW8tcGxhaW4KZGVzY3JpcHRpb246IHBsYWluIGRlc2NyaXB0aW9uIHdpdGhvdXQgcXVvdGVzCi0tLQojIHBsYWluCg=="
+                },
+                {
+                    "relPath": ".config/opencode/skills/demo-skill/SKILL.md",
+                    "mode": "644",
+                    "base64": "LS0tCm5hbWU6IGRlbW8tc2tpbGwKZGVzY3JpcHRpb246ICdEZW1vOiBxdW90ZWQgImRlc2NyaXB0aW9uIiB3aXRoOiBjb2xvbicKbGljZW5zZTogTUlUCm1ldGFkYXRhOgogIG93bmVyOiBkZW1vCiAgdGFnczoKICAgIC0gYQogICAgLSBiCmRpc2FibGUtbW9kZWwtaW52b2NhdGlvbjogdHJ1ZQotLS0KIyBEZW1vIHNraWxsCgpCb2R5IHRleHQuCg=="
+                },
+                {
+                    "relPath": ".config/opencode/skills/demo-skill/assets/logo.bin",
+                    "mode": "644",
+                    "base64": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn/vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv70AAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4/QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl9gYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1+f++/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/vQo="
+                },
+                {
+                    "relPath": ".config/opencode/skills/demo-skill/references/notes.md",
+                    "mode": "644",
+                    "base64": "IyBub3RlcwoKTmVzdGVkIHJlZmVyZW5jZS4K"
+                },
+                {
+                    "relPath": ".config/opencode/skills/demo-skill/scripts/run.sh",
+                    "mode": "644",
+                    "base64": "IyEvYmluL3NoCmVjaG8gaGkK"
+                }
+            ]
+        },
+        "global:antigravity-cli": {
+            "targets": ["antigravity-cli"],
+            "features": ["skills"],
+            "global": true,
+            "files": [
+                {
+                    "relPath": ".gemini/antigravity-cli/skills/demo-plain/SKILL.md",
+                    "mode": "644",
+                    "base64": "LS0tCm5hbWU6IGRlbW8tcGxhaW4KZGVzY3JpcHRpb246IHBsYWluIGRlc2NyaXB0aW9uIHdpdGhvdXQgcXVvdGVzCi0tLQojIHBsYWluCg=="
+                },
+                {
+                    "relPath": ".gemini/antigravity-cli/skills/demo-skill/SKILL.md",
+                    "mode": "644",
+                    "base64": "LS0tCm5hbWU6IGRlbW8tc2tpbGwKZGVzY3JpcHRpb246ICdEZW1vOiBxdW90ZWQgImRlc2NyaXB0aW9uIiB3aXRoOiBjb2xvbicKZGlzYWJsZS1tb2RlbC1pbnZvY2F0aW9uOiB0cnVlCi0tLQojIERlbW8gc2tpbGwKCkJvZHkgdGV4dC4K"
+                },
+                {
+                    "relPath": ".gemini/antigravity-cli/skills/demo-skill/assets/logo.bin",
+                    "mode": "644",
+                    "base64": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn/vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv70AAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4/QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl9gYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1+f++/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/vQo="
+                },
+                {
+                    "relPath": ".gemini/antigravity-cli/skills/demo-skill/references/notes.md",
+                    "mode": "644",
+                    "base64": "IyBub3RlcwoKTmVzdGVkIHJlZmVyZW5jZS4K"
+                },
+                {
+                    "relPath": ".gemini/antigravity-cli/skills/demo-skill/scripts/run.sh",
+                    "mode": "644",
+                    "base64": "IyEvYmluL3NoCmVjaG8gaGkK"
+                }
+            ]
+        },
+        "global:antigravity-ide": {
+            "targets": ["antigravity-ide"],
+            "features": ["skills"],
+            "global": true,
+            "files": [
+                {
+                    "relPath": ".gemini/config/skills/demo-plain/SKILL.md",
+                    "mode": "644",
+                    "base64": "LS0tCm5hbWU6IGRlbW8tcGxhaW4KZGVzY3JpcHRpb246IHBsYWluIGRlc2NyaXB0aW9uIHdpdGhvdXQgcXVvdGVzCi0tLQojIHBsYWluCg=="
+                },
+                {
+                    "relPath": ".gemini/config/skills/demo-skill/SKILL.md",
+                    "mode": "644",
+                    "base64": "LS0tCm5hbWU6IGRlbW8tc2tpbGwKZGVzY3JpcHRpb246ICdEZW1vOiBxdW90ZWQgImRlc2NyaXB0aW9uIiB3aXRoOiBjb2xvbicKZGlzYWJsZS1tb2RlbC1pbnZvY2F0aW9uOiB0cnVlCi0tLQojIERlbW8gc2tpbGwKCkJvZHkgdGV4dC4K"
+                },
+                {
+                    "relPath": ".gemini/config/skills/demo-skill/assets/logo.bin",
+                    "mode": "644",
+                    "base64": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn/vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv73vv70AAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4/QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl9gYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1+f++/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/ve+/vQo="
+                },
+                {
+                    "relPath": ".gemini/config/skills/demo-skill/references/notes.md",
+                    "mode": "644",
+                    "base64": "IyBub3RlcwoKTmVzdGVkIHJlZmVyZW5jZS4K"
+                },
+                {
+                    "relPath": ".gemini/config/skills/demo-skill/scripts/run.sh",
+                    "mode": "644",
+                    "base64": "IyEvYmluL3NoCmVjaG8gaGkK"
+                }
+            ]
+        }
+    }
+}

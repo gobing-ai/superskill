@@ -1,18 +1,20 @@
 ---
 kind: design
 title: Portable MCP configuration and verified connector lifecycle
-status: accepted
+status: implemented
 created_at: 2026-12-29
 updated_at: 2026-12-29
 related: [G6, docs/00_ADR.md]
 tags: [system, G6, plugin]
 ---
 
+Confidence: MEDIUM — in-repo claims carry line anchors; the Muse and Grok Bot provider pages and the sibling bot-workspace Rakazo docs were checked 2026-12-29 for the hosted classification (task 0188); other upstream routes were not re-verified.
+
 # Portable MCP configuration and verified connector lifecycle
 
 ## 1. Issue and scope
 
-Accepted design for [feature G6](../features/G6_portable-mcp-configuration-and-verified-connector-lifecycle.md) under ADR-047. Implementation is pending.
+Implemented design for [feature G6](../features/G6_portable-mcp-configuration-and-verified-connector-lifecycle.md) under ADR-047 (tasks 0185–0189). Exact CLI signatures and schemas live in [04_DESIGN.md](../04_DESIGN.md).
 
 Maintainers can plan, apply, verify and safely remove a named MCP server across coding clients and managed platforms while preserving existing configuration and distinguishing a bundle from authenticated access.
 
@@ -71,28 +73,30 @@ Import legacy definitions without rewriting source. Preserve documented plugin-r
 
 | Target | Starting mode | Evidence needed before reporting installed |
 | --- | --- | --- |
-| Codex, OpenCode, Antigravity | Existing rulesync path where supported | Read back the intended scope and matching managed server using target-specific format fixtures |
-| Claude Code, Pi, omp, Hermes and Grok coding agent | Audit existing native and shared adapter paths individually | Prove each target and transport combination. Sharing a skill directory does not establish shared MCP configuration |
+| Codex, OpenCode, Antigravity | Entry-level writer in the target's own file (task 0186; rulesync no longer writes MCP) | Read back the intended scope and matching managed server using target-specific format fixtures |
+| Claude Code, Pi, omp, Hermes and Grok coding agent | Audited in `MCP_TARGET_MATRIX` (tasks 0185–0186): Pi (`~/.pi/agent/mcp.json`, `.pi/mcp.json`), Claude (client-managed `.claude.json` via `claude mcp` / `.mcp.json`), Grok (`~/.grok/config.toml`, `.grok/config.toml`); `omp` and `hermes` report `unsupported: no-verified-adapter` | Sharing a skill directory does not establish shared MCP configuration; Claude, omp and Grok plugin sources return `guided: host-plugin-owned` |
 | DSH | Native profile patch | Loader identity and server name match. Other inserts survive update and removal |
 | Grok Bot | Bundle or guided HTTPS connector | [Provider setup](https://docs.grok.com/grok-bot/computer-and-apps) permits custom connectors subject to policy. Require independent live evidence to advance beyond bundle or handoff |
 | Meta Muse | Guided, account-dependent | [Meta connector permissions](https://www.meta.com/en-gb/help/superintelligence/1687253048996149/) and [third-party demonstration](https://www.arcade.dev/blog/connect-meta-muse-mcp-gateway/) justify a probe. No assumed file access or unattended authorization |
 | Rakazo | Guided outbound connector until a supported management interface is verified | Distinguish adding an MCP server to Rakazo from configuring another client to call Rakazo's inbound `/api/mcp`. See sibling `bot-workspace/vendors/rakazo/README.md:181` and `docs/mcp-server.md:5` |
 
+Muse and Rakazo are planning-only hosted platforms (`mcp plan --targets muse,rakazo`): `muse` is `guided: account-dependent` for HTTPS (connectors added in Settings or by asking Muse; no registration API documented), `rakazo` is `guided` through Integrations (stdio requires `MCP_STDIO_ENABLED=true` and `MCP_STDIO_ALLOWED_COMMANDS`), and Rakazo's inbound `https://app.rakazo.com/api/mcp` is `unsupported: inbound-endpoint`. A Grok Bot bundle reports `generated` only; sign-in and discovery come from `mcp verify --observed`. Evidence checked 2026-12-29 (task 0188).
+
 Record client version, transport, scope, authentication, evidence source, installation mechanism and verification depth separately. Enable API mode only with a documented supported registration interface, scoped permission, stable resource identity and read-back evidence. If a platform offers no proven route, emit unsupported with a reason. Do not automate private endpoints or infer success from documentation.
 
-### Proposed command lifecycle
+### Command lifecycle (implemented, G6 tasks 0185–0189)
 
-Evaluate extending existing plugin operations first. A possible standalone surface is `superskill mcp` with the verbs below. These are design candidates, not installed CLI instructions. Require equivalent machine-readable results with redaction and stable reason codes.
+Standalone surface `superskill mcp` shares the core planner and writer with plugin installs. `update` has no separate verb (re-running `install` replans and updates). Exact flags and reason codes: [04_DESIGN.md](../04_DESIGN.md).
 
 | Operation | Contract |
 | --- | --- |
-| list | Show managed servers, ownership, scope, observed state and verification age without credentials |
-| validate | Parse and type-check source, transport exclusivity, reference syntax and target compatibility offline |
-| plan | Calculate add, update, unchanged, conflict, guided, bundle or unsupported per target. No writes, network probes, process launch or sign-in |
-| install | Apply only an authorized current plan. Return native read-back, bundle path, guidance or refusal per target |
-| verify | Inspect configured state, then explicitly authorized connectivity, discovery and optional read-only check |
-| update | Replan using ownership and current state. Detect stale inputs, manual changes and removals |
-| uninstall | Remove only proven owned entries, preserve shared users and give explicit instructions for externally managed disconnects |
+| list | Show managed servers, ownership, scope, observed state and verification age without credentials (implemented, tasks 0186–0187) |
+| validate | Parse and type-check source, transport exclusivity, reference syntax and target compatibility offline (implemented, task 0185) |
+| plan | Calculate add, update, unchanged, conflict, guided, bundle or unsupported per target. No writes, network probes, process launch or sign-in (implemented, task 0185) |
+| install | Apply only an authorized current plan (`--plan`, `--rollback`). Return native read-back, bundle path, guidance or refusal per target (implemented, tasks 0186, 0189) |
+| verify | Inspect configured state, then explicitly authorized connectivity, discovery and optional read-only check (`--probe`, `--observed`) with redacted `McpReceiptV1` (implemented, task 0187) |
+| update | No separate verb: re-running `install` replans from ownership and current state (detects stale inputs, manual changes and removals) |
+| uninstall | Remove only proven owned entries, preserve shared users and give explicit instructions for externally managed disconnects (implemented, tasks 0186, 0189) |
 
 ### Safe changes and recovery
 

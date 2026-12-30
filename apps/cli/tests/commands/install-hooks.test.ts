@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, spyOn } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { GenerateResult } from 'rulesync';
+import type { SkillWriterResult } from '@gobing-ai/superskill-core';
+import { hookEmit } from '../../src/commands/hook';
 import { executeInstall } from '../../src/commands/install';
 
 const originalCwd = process.cwd();
@@ -24,7 +25,7 @@ function createPlugin(root: string, pluginName = 'demo'): string {
     return pluginRoot;
 }
 
-function makeResult(overrides: Partial<GenerateResult> = {}): GenerateResult {
+function makeResult(overrides: Partial<SkillWriterResult> = {}): SkillWriterResult {
     return {
         rulesCount: 0,
         rulesPaths: [],
@@ -72,7 +73,7 @@ describe('executeInstall — hook counts', () => {
             ['codex'],
             { global: false, dryRun: true, verbose: false },
             {
-                runRulesync: async () => makeResult(),
+                runSkillWriter: async () => makeResult(),
             },
         );
 
@@ -95,7 +96,7 @@ describe('executeInstall — hook counts', () => {
                 verbose: true,
             },
             {
-                runRulesync: async () =>
+                runSkillWriter: async () =>
                     makeResult({
                         skillsCount: 1,
                         commandsCount: 1,
@@ -127,7 +128,7 @@ describe('executeInstall — hook counts', () => {
                 verbose: true,
             },
             {
-                runRulesync: async () => {
+                runSkillWriter: async () => {
                     callCount++;
                     return makeResult({
                         skillsCount: 1,
@@ -161,7 +162,7 @@ describe('executeInstall — hook counts', () => {
                 verbose: true,
             },
             {
-                runRulesync: async () =>
+                runSkillWriter: async () =>
                     makeResult({
                         skillsCount: 1,
                         hooksCount: 0,
@@ -189,7 +190,7 @@ describe('executeInstall — hook counts', () => {
                 verbose: true,
             },
             {
-                runRulesync: async () => makeResult(),
+                runSkillWriter: async () => makeResult(),
             },
         );
 
@@ -234,7 +235,7 @@ describe('executeInstall — Pi/omp/hermes hook enablement (F028)', () => {
             'pihooks',
             ['pi'],
             { global: false, dryRun: false, verbose: true },
-            { runRulesync: async () => makeResult({ skillsCount: 1 }) },
+            { runSkillWriter: async () => makeResult({ skillsCount: 1 }) },
         );
 
         const output = stdout.mock.calls.map((call) => String(call[0])).join('');
@@ -272,7 +273,7 @@ describe('executeInstall — Pi/omp/hermes hook enablement (F028)', () => {
             ['omp'],
             { global: false, dryRun: false, verbose: true },
             {
-                runRulesync: async () => makeResult({ skillsCount: 1 }),
+                runSkillWriter: async () => makeResult({ skillsCount: 1 }),
                 runOmpInstall: async (...args: unknown[]) => {
                     ompInstallArgs = args;
                 },
@@ -301,7 +302,7 @@ describe('executeInstall — Pi/omp/hermes hook enablement (F028)', () => {
             'hermeshooks',
             ['hermes'],
             { global: false, dryRun: false, verbose: false },
-            { runRulesync: async () => makeResult({ skillsCount: 1 }) },
+            { runSkillWriter: async () => makeResult({ skillsCount: 1 }) },
         );
 
         const output = stdout.mock.calls.map((call) => String(call[0])).join('');
@@ -331,7 +332,7 @@ describe('executeInstall — Pi/omp/hermes hook enablement (F028)', () => {
             'nohooks',
             ['pi', 'omp', 'hermes'],
             { global: false, dryRun: true, verbose: false },
-            { runRulesync: async () => makeResult({ skillsCount: 1 }) },
+            { runSkillWriter: async () => makeResult({ skillsCount: 1 }) },
         );
 
         const output = stdout.mock.calls.map((call) => String(call[0])).join('');
@@ -375,7 +376,7 @@ describe('executeInstall — Pi/omp/hermes hook enablement (F028)', () => {
             'untrusted',
             ['pi'],
             { global: false, dryRun: false, verbose: false },
-            { runRulesync: async () => makeResult({ skillsCount: 1 }) },
+            { runSkillWriter: async () => makeResult({ skillsCount: 1 }) },
         );
 
         const extDir = join(workspace, '.pi', 'extensions');
@@ -396,75 +397,261 @@ describe('executeInstall — Pi/omp/hermes hook enablement (F028)', () => {
     });
 });
 
-describe('executeInstall — Antigravity native hook routing (task 0151)', () => {
-    function createPluginWithHooks(root: string, pluginName: string): string {
+describe('executeInstall — Codex/Antigravity hook ownership (task 0192)', () => {
+    function createPluginWithHooks(root: string, pluginName: string, hooks: unknown): string {
         const pluginRoot = createPlugin(root, pluginName);
-        writeFileSync(
-            join(pluginRoot, 'hooks.json'),
-            JSON.stringify({
-                version: 1,
-                hooks: {
-                    preToolUse: [{ type: 'command', command: 'superskill hook run x guard', matcher: 'Write|Edit' }],
-                },
-            }),
-        );
+        writeFileSync(join(pluginRoot, 'hooks.json'), JSON.stringify({ version: 1, hooks }));
         return pluginRoot;
     }
 
-    it('routes the hooks pass through TARGET_TO_RULESYNC_HOOKS so antigravity-cli is NOT mapped to codexcli', async () => {
-        const workspace = createTempWorkspace();
-        createPluginWithHooks(workspace, 'aghooks');
-        const stdout = spyOn(process.stdout, 'write').mockImplementation(() => true);
+    function hookFile(workspace: string, target: 'codex' | 'antigravity-cli', global = false): string {
+        if (target === 'codex') return join(workspace, '.codex', 'hooks.json');
+        return global ? join(workspace, '.gemini', 'config', 'hooks.json') : join(workspace, '.agents', 'hooks.json');
+    }
 
-        // Capture each runRulesync invocation: its features + the targetMap override (if any).
-        const calls: { features: string[]; antigravityHookTarget?: string }[] = [];
-        await executeInstall(
-            'aghooks',
-            ['antigravity-cli'],
-            { global: false, dryRun: true, verbose: false },
-            {
-                runRulesync: async (_targets, features, _inputRoot, opts) => {
-                    calls.push({
-                        features: [...features],
-                        antigravityHookTarget: opts.targetMap?.['antigravity-cli'],
-                    });
-                    return makeResult({ hooksCount: features.includes('hooks') ? 1 : 0 });
+    function guardHooks(plugin: string, count = 1) {
+        const hooks: Record<string, unknown[]> = {
+            PreToolUse: [
+                {
+                    matcher: 'Write|Edit',
+                    hooks: [
+                        { type: 'command', command: `superskill hook run ${plugin} guard`, timeout: 10 },
+                        ...(count > 1
+                            ? [{ type: 'command', command: `superskill hook run ${plugin} guard2`, timeout: 10 }]
+                            : []),
+                    ],
                 },
-            },
-        );
+            ],
+        };
+        return hooks;
+    }
 
-        const hooksPass = calls.find((c) => c.features.includes('hooks'));
-        const skillsPass = calls.find((c) => c.features.includes('skills'));
-        // A dedicated hooks-only pass ran with the hooks-specific map → native antigravity target.
-        expect(hooksPass).toBeDefined();
-        expect(hooksPass?.features).toEqual(['hooks']);
-        expect(hooksPass?.antigravityHookTarget).toBe('antigravity-cli');
-        // The skills pass does NOT carry hooks and does NOT pass the hooks map.
-        expect(skillsPass?.features).not.toContain('hooks');
-        expect(skillsPass?.antigravityHookTarget).toBeUndefined();
+    it('AC1 codex: preserves user, other plugins and unknown keys; reinstall and a dropped hook stay owned', async () => {
+        const workspace = createTempWorkspace();
+        createPluginWithHooks(workspace, 'cc', guardHooks('cc'));
+        const path = hookFile(workspace, 'codex');
+        mkdirSync(join(workspace, '.codex'), { recursive: true });
+        writeFileSync(
+            path,
+            JSON.stringify({
+                hooks: {
+                    PreToolUse: [
+                        { matcher: 'Bash', hooks: [{ type: 'command', command: 'echo user-hook' }] },
+                        {
+                            matcher: 'Bash',
+                            hooks: [{ type: 'command', command: 'superskill hook run sp careful-guard' }],
+                        },
+                    ],
+                    Stop: [{ matcher: '*', hooks: [{ type: 'command', command: 'echo user-stop' }] }],
+                },
+                unknownKey: { keep: true },
+            }),
+        );
+        const stdout = spyOn(process.stdout, 'write').mockImplementation(() => true);
+        const run = () =>
+            executeInstall(
+                'cc',
+                ['codex'],
+                { global: false, dryRun: false, verbose: false },
+                { runSkillWriter: async () => makeResult({ skillsCount: 1 }) },
+            );
+        await run();
+        const first = JSON.parse(readFileSync(path, 'utf-8'));
+        expect(first.unknownKey).toEqual({ keep: true });
+        const commands = first.hooks.PreToolUse.flatMap((g: { hooks: { command: string }[] }) =>
+            g.hooks.map((h) => h.command),
+        );
+        expect(commands).toContain('echo user-hook');
+        expect(commands).toContain('superskill hook run sp careful-guard');
+        expect(commands).toContain('superskill hook run cc guard');
+        expect(first.hooks.Stop[0].hooks[0].command).toBe('echo user-stop');
+
+        const before = readFileSync(path, 'utf-8');
+        await run();
+        expect(readFileSync(path, 'utf-8')).toBe(before);
+
+        // Reinstall with one hook fewer: only cc's dropped hook disappears.
+        createPluginWithHooks(workspace, 'cc', {
+            PreToolUse: [
+                {
+                    matcher: 'Write|Edit',
+                    hooks: [{ type: 'command', command: 'superskill hook run cc guard2', timeout: 10 }],
+                },
+            ],
+        });
+        await run();
+        const after = JSON.parse(readFileSync(path, 'utf-8'));
+        const afterCommands = after.hooks.PreToolUse.flatMap((g: { hooks: { command: string }[] }) =>
+            g.hooks.map((h) => h.command),
+        );
+        expect(afterCommands).toContain('superskill hook run cc guard2');
+        expect(afterCommands).not.toContain('superskill hook run cc guard');
+        expect(afterCommands).toContain('superskill hook run sp careful-guard');
+        expect(afterCommands).toContain('echo user-hook');
         stdout.mockRestore();
     });
 
-    it('skips the hooks pass entirely when the plugin has no hooks.json', async () => {
+    it('AC1 antigravity: sequential plugin installs keep every plugin in its own group (global scope)', async () => {
         const workspace = createTempWorkspace();
-        createPlugin(workspace, 'aghnone'); // no hooks.json
+        const home = join(workspace, 'home');
+        mkdirSync(home, { recursive: true });
+        for (const plugin of ['cc', 'sp', 'kk']) createPluginWithHooks(workspace, plugin, guardHooks(plugin));
         const stdout = spyOn(process.stdout, 'write').mockImplementation(() => true);
-
-        const calls: { features: string[] }[] = [];
-        await executeInstall(
-            'aghnone',
-            ['antigravity-cli'],
-            { global: false, dryRun: true, verbose: false },
-            {
-                runRulesync: async (_t, features) => {
-                    calls.push({ features: [...features] });
-                    return makeResult({ skillsCount: 1 });
-                },
-            },
-        );
-
-        expect(calls.some((c) => c.features.includes('hooks'))).toBe(false);
+        const run = (plugin: string) =>
+            executeInstall(
+                plugin,
+                ['antigravity-cli'],
+                { global: true, outputRoot: home, dryRun: false, verbose: false },
+                { runSkillWriter: async () => makeResult({ skillsCount: 1 }) },
+            );
+        for (const plugin of ['cc', 'sp', 'kk', 'cc']) await run(plugin);
+        const path = hookFile(home, 'antigravity-cli', true);
+        const file = JSON.parse(readFileSync(path, 'utf-8')) as Record<string, Record<string, unknown[]>>;
+        for (const plugin of ['cc', 'sp', 'kk']) {
+            const group = file[`superskill-${plugin}`];
+            expect(group, `group superskill-${plugin}`).toBeDefined();
+            expect(JSON.stringify(group?.PreToolUse)).toContain(`superskill hook run ${plugin} guard`);
+        }
+        const before = readFileSync(path, 'utf-8');
+        await run('cc');
+        expect(readFileSync(path, 'utf-8')).toBe(before);
         stdout.mockRestore();
+    });
+
+    it('AC2: refuses to overwrite an unreadable hook file for Codex, Antigravity and Hermes', async () => {
+        for (const [target, rel] of [
+            ['codex', join('.codex', 'hooks.json')],
+            ['antigravity-cli', join('.agents', 'hooks.json')],
+            ['hermes', join('.hermes', 'hooks.json')],
+        ] as const) {
+            const workspace = createTempWorkspace();
+            createPluginWithHooks(workspace, 'broken', guardHooks('broken'));
+            const path = join(workspace, rel);
+            mkdirSync(join(path, '..'), { recursive: true });
+            writeFileSync(path, '{ not json');
+            const stdout = spyOn(process.stdout, 'write').mockImplementation(() => true);
+            const stderr = spyOn(process.stderr, 'write').mockImplementation(() => true);
+            let error: Error | undefined;
+            try {
+                await executeInstall(
+                    'broken',
+                    [target],
+                    { global: false, dryRun: false, verbose: false },
+                    { runSkillWriter: async () => makeResult({ skillsCount: 1 }) },
+                );
+            } catch (err) {
+                error = err as Error;
+            }
+            stdout.mockRestore();
+            stderr.mockRestore();
+            expect(error, `${target} must fail`).toBeDefined();
+            expect(error?.message).toContain(path);
+            expect(error?.message).toContain(target);
+            expect(readFileSync(path, 'utf-8')).toBe('{ not json');
+        }
+    });
+
+    it('AC4: installs hooks without a rulesync hooks call, matches plan, and never writes .codex/config.toml', async () => {
+        const workspace = createTempWorkspace();
+        createPluginWithHooks(workspace, 'hookless', guardHooks('hookless'));
+        const stdout = spyOn(process.stdout, 'write').mockImplementation(() => true);
+        const calls: string[][] = [];
+        const deps = {
+            runSkillWriter: async (_targets: unknown, features: string[]) => {
+                calls.push([...features]);
+                if (features.includes('hooks')) throw new Error('rulesync hooks pass must not run');
+                return makeResult({ skillsCount: 1 });
+            },
+        };
+        await executeInstall('hookless', ['codex'], { global: false, dryRun: true, verbose: false }, deps);
+        const plannedBeforeWrite = existsSync(hookFile(workspace, 'codex'));
+        await executeInstall('hookless', ['codex'], { global: false, dryRun: false, verbose: false }, deps);
+        stdout.mockRestore();
+        expect(calls.some((features) => features.includes('hooks'))).toBe(false);
+        expect(plannedBeforeWrite).toBe(false);
+        const installedText = readFileSync(hookFile(workspace, 'codex'), 'utf-8');
+        expect(existsSync(join(workspace, '.codex', 'config.toml'))).toBe(false);
+
+        // hook emit produces the same entries in a fresh scope.
+        const emitWorkspace = createTempWorkspace();
+        createPluginWithHooks(emitWorkspace, 'hookless', guardHooks('hookless'));
+        const emitOut = spyOn(process.stdout, 'write').mockImplementation(() => true);
+        await hookEmit({ name: 'hookless', target: 'codex', global: false, dryRun: false });
+        emitOut.mockRestore();
+        expect(readFileSync(hookFile(emitWorkspace, 'codex'), 'utf-8')).toBe(installedText);
+    });
+
+    it('AC5: reports SessionEnd and cc/anti-hallucination as skipped on Antigravity; Stop is a flat handler list', async () => {
+        const workspace = createTempWorkspace();
+        createPluginWithHooks(workspace, 'cc', {
+            Stop: [
+                {
+                    matcher: '*',
+                    hooks: [{ type: 'command', command: 'superskill hook run cc anti-hallucination', timeout: 10 }],
+                },
+            ],
+            SessionEnd: [{ type: 'command', command: 'superskill hook run cc cleanup' }],
+        });
+        const stdout = spyOn(process.stdout, 'write').mockImplementation(() => true);
+        const skillFile = join(workspace, '.agents', 'skills', 'cc-skill', 'SKILL.md');
+        mkdirSync(join(skillFile, '..'), { recursive: true });
+        writeFileSync(skillFile, '---\nname: cc-skill\n---\n');
+        await executeInstall(
+            'cc',
+            ['antigravity-cli'],
+            { global: false, dryRun: false, verbose: false },
+            { runSkillWriter: async () => makeResult({ skillsCount: 1, skillsPaths: [skillFile] }) },
+        );
+        const output = stdout.mock.calls.map((call) => String(call[0])).join('');
+        stdout.mockRestore();
+        expect(output).toContain('SessionEnd');
+        expect(output).toContain('cc/anti-hallucination');
+        expect(output).toContain('skipped');
+        expect(existsSync(hookFile(workspace, 'antigravity-cli'))).toBe(false);
+    });
+
+    it('AC5: a plugin blocking Stop hook lands as a flat Antigravity handler list', async () => {
+        const workspace = createTempWorkspace();
+        createPluginWithHooks(workspace, 'guard', {
+            Stop: [{ matcher: '*', hooks: [{ type: 'command', command: 'superskill hook run guard stop-guard' }] }],
+        });
+        const stdout = spyOn(process.stdout, 'write').mockImplementation(() => true);
+        await executeInstall(
+            'guard',
+            ['antigravity-cli'],
+            { global: false, dryRun: false, verbose: false },
+            { runSkillWriter: async () => makeResult({ skillsCount: 1 }) },
+        );
+        stdout.mockRestore();
+        const file = JSON.parse(readFileSync(hookFile(workspace, 'antigravity-cli'), 'utf-8'));
+        const stop = file['superskill-guard'].Stop;
+        expect(Array.isArray(stop)).toBe(true);
+        expect(stop[0]).toEqual({
+            type: 'command',
+            command: 'superskill hook run guard stop-guard',
+        });
+    });
+
+    it('AC6: prints the Codex trust notice on the first run only and writes no trust state', async () => {
+        const workspace = createTempWorkspace();
+        createPluginWithHooks(workspace, 'trustdemo', guardHooks('trustdemo'));
+        const outputs: string[] = [];
+        for (let i = 0; i < 2; i++) {
+            const stdout = spyOn(process.stdout, 'write').mockImplementation(() => true);
+            await executeInstall(
+                'trustdemo',
+                ['codex'],
+                { global: false, dryRun: false, verbose: false },
+                { runSkillWriter: async () => makeResult({ skillsCount: 1 }) },
+            );
+            outputs.push(stdout.mock.calls.map((call) => String(call[0])).join(''));
+            stdout.mockRestore();
+        }
+        expect(outputs[0]).toContain('runs hooks only after you trust them');
+        expect(outputs[1]).not.toContain('runs hooks only after you trust them');
+        const codexDir = readdirSync(join(workspace, '.codex')).sort();
+        expect(codexDir).toEqual(['agents', 'hooks.json']);
+        expect(readFileSync(join(workspace, '.codex', 'hooks.json'), 'utf-8')).not.toContain('trusted');
     });
 });
 
