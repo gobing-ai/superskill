@@ -377,9 +377,9 @@ Design: [04_DESIGN.md § Skills-ecosystem module surface](04_DESIGN.md#skills-ec
 
 Tasks: 0097 (scaffold), 0098 (source-parser/sanitize/frontmatter), 0099 (agents/locks), 0100 (fetch/discovery), 0101 (installer/emit), 0102 (cli verbs), 0103 (round-trip interop verification & docs sync).
 
-G6 — [Portable MCP configuration](features/G6_portable-mcp-configuration-and-verified-connector-lifecycle.md) — 🔶 active under ADR-047, tasks 0185–0189 done and landed (batch `cd361c45`).
+G6 — [Portable MCP configuration](features/G6_portable-mcp-configuration-and-verified-connector-lifecycle.md) — ✅ done under ADR-047, tasks 0185–0189 done and landed (batch `cd361c45`).
 
-G7 — [Own target output and retire rulesync](features/G7_own-target-output-and-retire-rulesync.md) — 🔶 active under ADR-048, tasks 0190–0193 done and landed (batch `cd361c45`: rulesync pin, native OpenCode hooks, Codex/Antigravity ownership merge, native skill/command writer; rulesync dependency removed).
+G7 — [Own target output and retire rulesync](features/G7_own-target-output-and-retire-rulesync.md) — ✅ done under ADR-048, tasks 0190–0193 done and landed (batch `cd361c45`: rulesync pin, native OpenCode hooks, Codex/Antigravity ownership merge, native skill/command writer; rulesync dependency removed).
 
 ---
 

@@ -4,7 +4,7 @@ name: Inventory MCP target capabilities and normalize server definitions
 status: done
 template: standard
 created_at: 2026-12-29T20:18:16.028Z
-updated_at: "2026-12-30T18:31:01.077Z"
+updated_at: "2026-12-30T18:39:59.965Z"
 feature_id: G6
 priority: P0
 
@@ -123,7 +123,7 @@ For a plugin source, `claude`, `omp` and `grok` return `guided: host-plugin-owne
 - [x] 3. (R1) Add the matrix with evidence and version fields. Confirm the unmarked paths against fixtures or client docs; downgrade any that cannot be confirmed to `unsupported`.
 - [x] 4. (R2) Implement `planMcp`, then `mcp validate` and `mcp plan`, writing through `process.stdout.write`.
 - [x] 5. (R2, R3) Run the CLI end to end against temporary homes for plugin and standalone sources; keep the JSON output as the evidence artifact.
-- [ ] 6. Update `docs/04_DESIGN.md` and the design doc's verb table in the same change, then run `bun run spur-check` and `bun run build`.
+- [x] 6. Update `docs/04_DESIGN.md` and the design doc's verb table in the same change, then run `bun run spur-check` and `bun run build`.
 
 ### Solution
 

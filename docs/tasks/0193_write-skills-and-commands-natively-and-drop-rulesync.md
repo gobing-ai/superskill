@@ -4,7 +4,7 @@ name: Write skills and commands natively and drop rulesync
 status: done
 template: feature-impl
 created_at: 2026-12-29T23:13:28.446Z
-updated_at: "2026-12-30T18:04:37.452Z"
+updated_at: "2026-12-30T18:40:01.862Z"
 feature_id: G7
 priority: P2
 tags:
@@ -96,12 +96,12 @@ Once hooks and MCP are off rulesync, only skills and OpenCode commands still use
 
 ### Plan
 
-- [ ] 1. (R1) Record golden output from 8.29.0 for every target and scope, and commit it as fixtures.
-- [ ] 2. (R1, R2) Add `skill-writer.ts` with one plan function and one write function.
-- [ ] 3. (R2) Switch `install.ts`, `install-transaction.ts` and `update-plan.ts`; merge the path tables.
-- [ ] 4. (R3) Replace the type imports, delete `rulesync.ts` and its tests, and remove the package from both manifests and from the `description` in `packages/core/package.json`.
-- [ ] 5. (R4) Update the docs and invariant 4 in `docs/03_ARCHITECTURE.md`.
-- [ ] 6. Run the project gate and compare binary size before and after.
+- [x] 1. (R1) Record golden output from 8.29.0 for every target and scope, and commit it as fixtures.
+- [x] 2. (R1, R2) Add `skill-writer.ts` with one plan function and one write function.
+- [x] 3. (R2) Switch `install.ts`, `install-transaction.ts` and `update-plan.ts`; merge the path tables.
+- [x] 4. (R3) Replace the type imports, delete `rulesync.ts` and its tests, and remove the package from both manifests and from the `description` in `packages/core/package.json`.
+- [x] 5. (R4) Update the docs and invariant 4 in `docs/03_ARCHITECTURE.md`.
+- [x] 6. Run the project gate and compare binary size before and after.
 
 ### Solution
 
@@ -142,6 +142,8 @@ Verification repairs (2026-12-30, `/sp:dev-verify --force --fix all`):
 Correction: the `opencode-hook-live` failure noted above was not caused by load. An older `opencode` 1.19.6 came first on `PATH`; the test now checks the version.
 
 - `packages/core/src/skill-writer.ts` `resultFromPlan`: a skill counts once per target. Nested directories (`references/`, `scripts/`) were counted as extra skills, so `Skills written` and the dry-run total were too high. The golden tests now assert the count.
+
+**Follow-up (2026-12-30), binary size measured.** `bun build --compile` of `ed4a3722` (before G6/G7, rulesync bundled) gives 74,759,282 bytes; `adcedb2b` (rulesync removed) gives 73,223,666 bytes, 1,535,616 bytes smaller although it also contains the new MCP code. This replaces the earlier note that the before size could not be measured.
 
 ### Testing
 

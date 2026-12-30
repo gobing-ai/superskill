@@ -112,8 +112,8 @@ sync: [T5]
 
 ## Phase 6: Distribution hardening & ergonomics (PRD-deferred)
 
-- [ ] G6 — Verify target capabilities and ownership before hosted connector handoffs.
-- [ ] [G7](features/G7_own-target-output-and-retire-rulesync.md) — Own target output and retire rulesync (ADR-048, tasks 0190–0193; the last one also needs 0186).
+- [x] G6 — Verify target capabilities and ownership before hosted connector handoffs.
+- [x] [G7](features/G7_own-target-output-and-retire-rulesync.md) — Own target output and retire rulesync (ADR-048, tasks 0190–0193; the last one also needs 0186).
 
 **Goal:** Close the remaining `01_PRD.md` deferred install/CLI items now that the authoring + distribution core is stable.
 
