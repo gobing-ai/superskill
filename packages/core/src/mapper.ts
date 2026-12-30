@@ -114,15 +114,14 @@ function setSkillName(content: string, newName: string): string {
 }
 
 /**
- * Map a Claude Code plugin directory into the `.rulesync/skills/` canonical layout
- * for `rulesync.generate()`.
+ * Map a Claude Code plugin directory into the `.rulesync/skills/` staging layout
+ * that the per-target writers read.
  *
  * All entities — skills, commands, and subagents — are mapped into skill
  * directories under `.rulesync/skills/<plugin>-<name>/SKILL.md`. Commands and
  * subagents are adapted (frontmatter injection, reference rewriting) before
- * writing. This "downgrade to skills" design is required because rulesync's
- * `commands`/`subagents` features have non-uniform target coverage (empirically
- * verified against rulesync 8.29.0), while `skills` emits uniformly.
+ * writing. This "downgrade to skills" design exists because targets
+ * differ in command and subagent support, while every target reads skills.
  *
  * - Skills: `skills/<name>/SKILL.md` → `.rulesync/skills/<plugin>-<name>/SKILL.md` (+ subdirs)
  * - Commands: `commands/<name>.md` → `.rulesync/skills/<plugin>-<name>/SKILL.md` (adapted)
@@ -251,12 +250,12 @@ export function mapPluginToRulesync(
     }
 
     // Commands: adapt each .md into a skill directory → skills/<plugin>-<cmd>/SKILL.md,
-    // and publish it to rulesync's canonical commands/ tree as well. The skills
+    // and publish it to the staging commands/ tree as well. The skills
     // copy is what codex/pi/antigravity slash-expose (via ~/.agents/skills); the
     // commands/ copy is what a target with no slash form in its skills adaptation
     // needs — opencode reads ~/.config/opencode/commands/<name>.md for `/name`.
-    // rulesync decides per target whether to emit it, so writing the tree is safe
-    // for every rulesync target (the install passes `commands` to opencode only).
+    // Writing the tree is safe for every target: the install passes `commands` to
+    // the skill writer for opencode only.
     const commandsDir = join(pluginPath, 'commands');
     if (features.has('commands') && existsSync(commandsDir)) {
         const skillsOut = join(outputDir, 'skills');
@@ -270,7 +269,7 @@ export function mapPluginToRulesync(
             const source = readFileSync(join(commandsDir, entry), 'utf-8');
             const adapted = adaptCommandToSkill(source, expectedName, pluginName);
             writeFileSync(join(dir, 'SKILL.md'), adapted);
-            // rulesync strips the skill-only `name:` / `disable-model-invocation:`
+            // The skill writer strips the skill-only `name:` / `disable-model-invocation:`
             // fields and keys the emitted command off this filename.
             mkdirSync(commandsOut, { recursive: true });
             writeFileSync(join(commandsOut, `${expectedName}.md`), adapted);
@@ -298,7 +297,7 @@ export function mapPluginToRulesync(
     // Magents from the plugin tree (optional) — the only discovery root (ADR-041).
     result.magents += stageMagentsFromDir(join(pluginPath, 'magents'), pluginName, outputDir);
 
-    // hooks.json — convert from Claude Code format to rulesync canonical format.
+    // hooks.json — convert from Claude Code format to the canonical staging format.
     const hooksRootPath = join(pluginPath, 'hooks.json');
     const hooksSubdirPath = join(pluginPath, 'hooks', 'hooks.json');
     const hooksPath = existsSync(hooksRootPath) ? hooksRootPath : hooksSubdirPath;
@@ -317,8 +316,8 @@ export function mapPluginToRulesync(
         result.mcp = true;
     }
 
-    // Plugin-level scripts — staged into .rulesync/scripts/<plugin>/ for rulesync +
-    // hermes target classes. Native targets (claude/omp/grok) receive the full plugin
+    // Plugin-level scripts — staged into .rulesync/scripts/<plugin>/ for the mapped
+    // targets. Native targets (claude/omp/grok) receive the full plugin
     // tree including scripts/ through their own plugin install CLIs — no staging needed.
     // See task 0090 + Entrypoint Contract v1 (task 0089).
     //

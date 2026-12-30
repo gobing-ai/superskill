@@ -2,8 +2,8 @@
  * @gobing-ai/superskill-core — reusable domain logic extracted from the CLI.
  *
  * Public surface: content editing, quality scoring, conversion pipeline,
- * target taxonomy, marketplace resolution, plugin mapping, and the rulesync
- * wrapper. Package APIs return structured results and throw typed errors;
+ * target taxonomy, marketplace resolution, plugin mapping, and the skill
+ * writer. Package APIs return structured results and throw typed errors;
  * they do not call `process.exit` or write to stdout/stderr.
  */
 

@@ -1,5 +1,8 @@
 # Phase 5 Design — Universal Hooks & Deterministic Verb Restoration
 
+> **Historical design.** ADR-048 retired rulesync; the passages below that assign work to it no longer
+> describe the code. Current mechanism: [`03_ARCHITECTURE.md`](../03_ARCHITECTURE.md).
+
 Confidence: MEDIUM — every claim here carries an in-repo line anchor; upstream sources were not re-verified in this pass.
 
 > **One-line goal.** Deliver one canonical hook definition that installs correctly across every

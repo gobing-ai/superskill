@@ -114,7 +114,7 @@ runner's canonical hook JSON to stdout; unknown ids exit `2` (a config bug, neve
 
 - **Native targets** (`claude`, `omp`, `grok`) — host plugin installers receive the full plugin
   tree, `scripts/` included.
-- **Rulesync and surrogate targets** (`codex`, `pi`, `opencode`, `antigravity-cli`,
+- **Mapped and surrogate targets** (`codex`, `pi`, `opencode`, `antigravity-cli`,
   `antigravity-ide`, `hermes`) — install stages the tree once to the shared agents scripts root
   (`~/.agents/scripts/<plugin>/` global, or the project equivalent), regardless of how many targets
   an install touches. Sibling `lib/` dependencies are staged **inside** the plugin's own root

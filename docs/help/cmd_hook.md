@@ -29,7 +29,7 @@ The standard operations (`validate`, `evaluate`, `refine`, `evolve`) mirror the 
 
 ```bash
 # Validate and score
-superskill hook validate block-force-push --strict
+superskill hook validate block-force-push --strict   # markdown only; rejects a hooks.json file
 superskill hook evaluate block-force-push --save
 
 # Surface findings as suggestions (suggest-only — no auto-apply for hooks)
@@ -165,7 +165,7 @@ sequenceDiagram
 
 For `pi`, `emitPiNativeHooks` (`pi-hooks.ts`) writes one native Pi extension module per command hook, `superskill-<plugin>-<hook>.ts`, into `~/.pi/agent/extensions/` (global) or `.pi/extensions/` (project). Each module maps its Pi event (`tool_call`, `tool_result`, `agent_end`, `input`, `session_start`, `session_shutdown`, `session_before_compact`) to a `superskill hook run` invocation with `SUPERSKILL_HOOK_HOST=pi`. It then applies the returned decision: deny blocks, `ask` → `ctx.ui.confirm`, Stop block → follow-up continuation. Full table: [04 §Plugin hook scripts](../04_DESIGN.md). The plugin's previous modules and its legacy `@vahor/pi-hooks` entries in Pi's `hooks.json` are removed first; user hooks and other plugins are untouched. Existing Pi installs keep running through the shim until the plugin is reinstalled (or `hook emit --target pi` is run).
 
-For `omp`, `hook emit` still writes the Pi-style `@vahor/pi-hooks` config (`emitPiStyleHooks`, events via `CANONICAL_HOOK_EVENTS`); `superskill install` uses omp's native plugin CLI plus generated `hooks/pre|post` modules. For `hermes`, `emitHermesHooks` copies the canonical `hooks.json` verbatim.
+For `omp`, `hook emit` still writes the Pi-style `@vahor/pi-hooks` config (`emitPiStyleHooks`, events via `CANONICAL_HOOK_EVENTS`); `superskill install` uses omp's native plugin CLI plus generated `hooks/pre|post` modules. For `hermes`, `emitHermesHooks` merges the plugin's entries into `~/.hermes/hooks.json` and leaves other hooks alone.
 
 ### Key source files
 
@@ -174,7 +174,8 @@ For `omp`, `hook emit` still writes the Pi-style `@vahor/pi-hooks` config (`emit
 | `apps/cli/src/commands/hook.ts` | Commander registration (6 subcommands: validate/evaluate/refine/evolve/emit + `run` registered via `registerHookRun`) + `emitHook` |
 | `apps/cli/src/quality/hook.ts` | Hook-specific dimension evaluators (correctness, event-coverage, safety, pattern-match-quality) |
 | `apps/cli/src/rubrics/hook.yaml` | Rubric criteria + weights + anchors |
-| `apps/cli/src/hooks.ts` | Canonical → Pi-hooks (omp `hook emit`) conversion; `emitPiStyleHooks` / `emitHermesHooks`; per-target hook policy |
+| `apps/cli/src/hooks.ts` | Canonical → Pi-hooks (omp `hook emit`) conversion; `emitPiStyleHooks` / `emitHermesHooks` / `emitCodexHooks` / `emitAntigravityHooks`; per-target hook policy |
+| `apps/cli/src/opencode-hooks.ts` + `templates/opencode-hook-module.txt` | Native OpenCode hook modules: `emitOpenCodeNativeHooks` |
 | `apps/cli/src/pi-hooks.ts` + `templates/pi-hook-extension.txt` | Native Pi hook extensions: `emitPiNativeHooks`, ownership pruning, legacy shim pruning |
 | `apps/cli/src/commands/install.ts` | `emitHooksForSurrogateTarget` (reused by `hook emit`) |
 | `apps/cli/src/commands/hook-run.ts` | `run` subcommand: built-in registry (`cc/anti-hallucination`), plugin hook-script resolution + runner; `hookRun`, `resolveHookScript`, `runHookScript`, `registerHookRun` |

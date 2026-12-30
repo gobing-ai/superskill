@@ -1,6 +1,6 @@
 ---
 name: platform-limits
-description: "Platform-specific limitations, feature support matrix, and workarounds for multi-agent hook support across Claude Code, Codex, OpenCode, Pi, and Gemini CLI."
+description: "Platform-specific limitations, feature support matrix, and workarounds for hooks that superskill writes to Claude Code, Codex, OpenCode, Pi, omp, Antigravity, and Hermes."
 see_also:
   - cc:cc-hooks
   - cc:cc-hooks/references/cross-platform
@@ -9,179 +9,101 @@ see_also:
 
 # Platform Limitations and Feature Support
 
-Confidence: MEDIUM — every claim here carries an in-repo line anchor; upstream sources were not re-verified in this pass.
-
-What's NOT portable and why. Workarounds for limited platforms.
+Confidence: HIGH for what superskill writes (read from its emitters). Hosts may support more natively;
+that is not covered here.
 
 ## Feature Support Matrix
 
-| Feature | Claude Code | Codex | OpenCode | Pi (pi-hooks) | Gemini CLI |
-|---------|:-----------:|:-----:|:--------:|:--------------:|:----------:|
+What a hook can do after `superskill install`:
+
+| Feature | Claude Code | Codex | Antigravity | OpenCode | Pi |
+|---------|:-----------:|:-----:|:-----------:|:--------:|:--:|
 | `type: "command"` hooks | ✅ | ✅ | ✅ | ✅ | ✅ |
-| `type: "prompt"` hooks | ✅ | ❌ | ❌ | ❌ | ❌ |
-| `type: "http"` hooks | ✅ | ❌ | ❌ | ❌ | ❌ |
-| `type: "agent"` hooks | ✅ | ❌ | ❌ | ❌ | ❌ |
-| Regex matchers | ✅ | ❌ | ✅ | ✅ | ❌ |
-| `if` conditions | ❌ | ❌ | ❌ | ✅ | ❌ |
-| Tool input modification (`updatedInput`) | ✅ | ❌ | ❌ | ✅ | ❌ |
-| `additionalContext` injection | ✅ | ❌ | ❌ | ✅ | ❌ |
-| Stop continuation (block stopping) | ✅ | ✅ | ❌ | ✅ | ✅ |
-| SubagentStop | ✅ | ❌ | ❌ | ❌ | ❌ |
-| Compact hooks | ✅ | ❌ | ❌ | ✅ | ❌ |
-| Notification hooks | ✅ | ❌ | ❌ | ❌ | ❌ |
-| Synchronous blocking | N/A | N/A | N/A | N/A | ✅ |
+| `type: "prompt"` / `"http"` / `"agent"` hooks | ✅ | ❌ | ❌ | ❌ | ❌ |
+| Block a tool call (`deny`) | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Ask the user (`ask`) | ✅ | Becomes a deny | ✅ | Becomes a deny | ✅ (deny without a UI) |
+| Keep the agent going on `Stop` | ✅ | ✅ | ✅ | ❌ | ✅ |
+| Rewrite tool input (`updatedInput`) | ✅ | ❌ | ❌ | ❌ | ❌ |
+| `UserPromptSubmit` | ✅ | ✅ | ❌ | ✅ | ✅ |
+| `SessionEnd` | ✅ | ❌ | ❌ | ✅ | ✅ |
+| `PreCompact` | ✅ | ✅ | ❌ | ❌ | ✅ |
+| `SubagentStop`, `Notification` | ✅ | ❌ | ❌ | ❌ | ❌ |
+
+The `deny`, `ask` and `Stop` rows assume the script runs through `superskill hook run`, which turns one
+neutral `{"decision","reason"}` answer into what each host understands.
 
 ## Platform-Specific Details
 
 ### Claude Code
 
-**Strengths:** Most comprehensive hook system. 11 event types, 4 hook types (command, prompt, http, agent), regex matchers, full tool input/output access.
-
-**Limitations:**
-- Prompt hooks require a lightweight LLM call (adds latency, ~1-3s per hook)
-- Agent hooks can spawn sub-agents (expensive, use sparingly)
-- Hooks execute in plugin scope — `CLAUDE_PLUGIN_ROOT` must be used for file paths
-
-**Config location:** `.claude/settings.json` (project) or `~/.claude/settings.json` (global)
+Installs the plugin natively and reads `hooks/hooks.json` itself, so nothing is dropped.
 
 **Documentation:** https://docs.anthropic.com/en/docs/claude-code/hooks
 
----
-
 ### Codex
 
-**Status:** Experimental (as of 2026-04). PreToolUse/PostToolUse recently added.
+- **Written to:** `.codex/hooks.json` (project) or `~/.codex/hooks.json` (global), merged by owner.
+- **Events:** `PreToolUse`, `PostToolUse`, `SessionStart`, `UserPromptSubmit`, `Stop`, `PreCompact`.
+- Codex rejects `permissionDecision: "allow"` and `"ask"`, so `hook run` answers with exit 2 for a deny
+  or an ask, and with nothing for an allow.
 
-**Strengths:** Rust-based engine, concurrent hook execution, fast deterministic checks.
+### Antigravity (CLI and IDE)
 
-**Limitations:**
-- Only 3 events: `session_start`, `pre_tool_use`, `post_tool_use`
-- Stop hook supported (`decision:"block"` at exit 0, same shape as Claude Code); no SessionEnd hook
-- No prompt hooks (command only)
-- Exact string matching only (no regex matchers)
-- Focused on Bash tools initially; expanding to other tools
-- No `updatedInput` or `additionalContext` support yet
-
-**Config location:** `codex.json` (hooks section)
-
-**Workarounds:**
-- For Stop-like behavior: use a post_tool_use hook on the last expected tool
-- For regex matchers: use pipe-separated exact names (`bash|grep|find`)
-
----
+- **Written to:** group `superskill-<plugin>` in `.agents/hooks.json` (project) or
+  `~/.gemini/config/hooks.json` (global).
+- **Events:** `PreToolUse`, `PostToolUse`, `SessionStart`, `Stop`.
+- **Matchers:** only `Bash`, `Read`, `Write` and `Edit` have a translation.
+- It honours decision JSON at exit 0, not exit codes; `hook run` handles this.
 
 ### OpenCode
 
-**Architecture:** Plugin-based. Maps Claude Code events to OpenCode's event system via a compatibility bridge.
+- **Written to:** one generated module per hook in `.opencode/plugins/` (project) or
+  `~/.config/opencode/plugins/` (global).
+- **Events:** all in the [crosswalk](cross-platform.md#event-crosswalk) except `PreCompact`.
+- `Stop` runs after the session has finished, so it can report but not block.
 
-**Strengths:** Can read `.claude/settings.json` directly (if using the bridge plugin), TypeScript plugin API.
+### Pi
 
-**Limitations:**
-- No prompt hooks (command only)
-- Plugin reliability varies by OpenCode version
-- Native hook support is a feature request, not built-in
-- Event mapping may lag behind Claude Code updates
+- **Written to:** one native extension per hook, `superskill-<plugin>-<hook>.ts`, in `.pi/extensions/`
+  (project) or `~/.pi/agent/extensions/` (global). No hook package needs installing.
+- A deny blocks the tool call and an ask opens a confirmation. In a mode without a UI, an ask blocks.
+- A `Stop` block queues its reason as a follow-up message, so Pi takes another turn. The next `Stop`
+  payload carries `stop_hook_active: true`; check it to avoid a loop.
 
-**Config location:** `.opencode/plugins/cc-hooks.ts` (generated by our emitter)
+### omp
 
-**Workaround:** Our emitter generates a TypeScript plugin that reads `.claude/settings.json` and maps events. This means the Claude Code config must also be generated.
+- `superskill install` uses omp's plugin install plus generated `hooks/pre|post` modules. They block a
+  tool call on exit 2. omp has no `UserPromptSubmit` mapping and cannot be kept going on `Stop`.
+- `superskill hook emit --target omp` still writes the older `.omp/hooks.json` form.
 
----
+### Hermes
 
-### Pi (via @hsingjui/pi-hooks)
+- **Written to:** `.hermes/hooks.json` (project) or `~/.hermes/hooks.json` (global), merged by owner
+  with no event or matcher translation. Hermes' own hook format is a `HOOK.yaml` directory, so check
+  that your Hermes version reads this file.
 
-**Strengths:** 9 events, `if` conditions (`ToolName(pattern)` syntax), tool input modification, Stop continuation, compact hooks. Closest to Claude Code in capability.
+### Not install targets
 
-**Limitations:**
-- Only `type: "command"` hooks (no prompt/http/agent)
-- Requires explicit extension installation: `pi install npm:@hsingjui/pi-hooks`
-- Extension is at `@hsingjui/pi-hooks@0.0.1` — may change
-- Tool names are lowercase (`bash` not `Bash`)
-- `if` conditions only work for tool events (PreToolUse, PostToolUse, PostToolUseFailure)
+superskill writes no hooks for Gemini CLI, Cursor or OpenClaw.
 
-**Config location:** `.pi/settings.json` (project) or `~/.pi/agent/settings.json` (global)
+## The `cc/anti-hallucination` Stop hook
 
-**Installation:**
-```bash
-pi install npm:@hsingjui/pi-hooks
-# Then run /reload in Pi to activate
-```
+The bundled `cc` plugin's own `Stop` hook is emitted only for Claude Code, Codex and Hermes. Pi gets the
+plugin's native settlement extension instead (`plugin.json` `extensions.pi`). OpenCode, omp and Grok
+cannot prevent a stop, and Antigravity's payload carries no transcript for it to check, so it is not
+written there: a hook that looks active but cannot block would be false security.
 
-**`if` condition syntax:**
-```json
-{
-  "if": "Bash(git push*)",
-  "type": "command",
-  "command": "echo 'git push detected'"
-}
-```
+## Workarounds
 
----
-
-### OpenClaw
-
-**Status:** Based on Pi. If OpenClaw supports Pi extensions, the same `pi-hooks` extension applies.
-
-**Verification needed:** Confirm during implementation whether OpenClaw loads `.pi/settings.json` and supports the pi-hooks extension.
-
-**Limitations:** Same as Pi, plus potential OpenClaw-specific constraints.
-
----
-
-### Gemini CLI
-
-**Architecture:** Synchronous middleware. The agent loop pauses entirely while a hook executes.
-
-**Strengths:** Deterministic execution order, good for governance/compliance.
-
-**Limitations:**
-- Only 3 events: `BeforeTool`, `AfterTool`, `AfterAgent`
-- No session start/end hooks
-- No prompt hooks (command only)
-- Exact string matching (no regex)
-- Synchronous blocking — hooks must complete before the agent continues
-- Communication via stdin/stdout JSON (hook commands must handle this protocol)
-- No tool input modification or additionalContext injection
-
-**Config location:** `.gemini/settings.json`
-
-**Stdin/stdout protocol:**
-- Hook receives JSON on stdin: `{"tool_name": "bash", "tool_input": {...}}`
-- Hook must output JSON on stdout: `{"decision": "allow"}` or `{"decision": "deny", "reason": "..."}`
-- Non-JSON output causes a parsing failure
-
-**Documentation:** https://geminicli.com/docs/hooks/reference
-
----
-
-### Antigravity
-
-**Status:** No lifecycle hooks. Uses Workflows triggered by manual slash commands.
-
-**What works:** Manual `/plan`, `/review`, `/test` commands that execute predefined workflows.
-
-**What doesn't work:** Automatic hook execution on tool calls, session events, or stop events.
-
-**Recommendation:** Document workflow equivalents in your project's CONTRIBUTING.md. No config generation possible.
-
-## Workarounds Summary
-
-| Need | Claude Code | Codex/OpenCode | Pi | Gemini |
-|------|-------------|----------------|-----|--------|
-| Prompt-style validation | Native `type: "prompt"` | Command hook + LLM CLI | Command hook + LLM CLI | Command hook + stdin/stdout |
-| Regex matchers | Native | Pipe-separated exact names | Native regex | Exact match only |
-| Stop continuation | Native (`decision:"block"`) | Codex `decision:"block"` · OpenCode N/A | `@hsingjui/pi-hooks` only ¹ | `decision:"deny"` (AfterAgent) |
-| Tool input modification | Native `updatedInput` | N/A | Native (pi-hooks) | N/A |
-| Context injection | Native `additionalContext` | N/A | Native (pi-hooks) | N/A |
-
-> ¹ **Stop continuation on Pi:** superskill's Pi target generates native Pi extension modules (ADR-039). A Stop hook's `block` queues its reason as a follow-up message, so Pi takes another turn, and the next Stop payload carries `stop_hook_active: true`. The `cc/anti-hallucination` Stop hook stays gated to Claude, Codex, Antigravity (CLI/IDE), and Hermes, because the cc plugin ships its own native Pi settlement extension (`plugin.json` `extensions.pi`). OpenCode/omp/Grok cannot prevent stop, so it is not emitted there (no false-security no-op).
+| Need | On mapped targets |
+|------|-------------------|
+| Prompt-style validation | Call an LLM CLI from the command hook's script |
+| Conditions (`if`) | Test the payload inside the script |
+| Block on hook failure (`failClosed`) | Not available: hooks fail open. Catch errors in the script and answer `deny` |
+| Rewrite tool input | Deny, and give the corrected input in the reason |
 
 ## Recommendations
 
-1. **Design for the lowest common denominator:** Use `type: "command"` hooks with pipe-separated tool names. This works on all 5 platforms.
-
-2. **Layer platform-specific features:** Add prompt hooks, `if` conditions, or regex matchers as platform-specific enhancements in the abstract config. Emitters handle the filtering.
-
-3. **Test on each target platform:** Don't assume a hook that works on Claude Code works identically on Pi. The execution model differs (sync vs async, stdin/stdout protocol, etc.).
-
-4. **Pin pi-hooks version:** The `@hsingjui/pi-hooks` extension is at 0.0.1 (https://www.npmjs.com/package/@hsingjui/pi-hooks). Pin to a known-good version in your project's docs.
+1. Use `type: "command"` with `superskill hook run`. It is the only form that works on every target.
+2. Match on `Bash`, `Read`, `Write` and `Edit`, the names every target can match.
+3. Test on each target. Events, blocking and confirmation differ.

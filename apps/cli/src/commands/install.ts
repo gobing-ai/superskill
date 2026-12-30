@@ -751,7 +751,7 @@ export async function executeInstall(
 
     // Native targets need their host CLI. A missing one is skipped, never fatal: `claude`,
     // `omp` and `grok` are all in the default expansion (`TARGETS`), so a fresh box without
-    // omp would otherwise lose the whole install — including the rulesync targets that had
+    // omp would otherwise lose the whole install — including the mapped targets that had
     // already been written but never got a manifest (`update` then reports them `legacy`).
     // The probe reads *this* machine's FS, so it only applies to a launch we own and only
     // when something is actually spawned: a dry-run writes no files, and an injected
@@ -898,7 +898,7 @@ export async function executeInstall(
             );
         }
         // Compat gate: if the canonical hooks.json declares minCliVersion and the installed CLI is
-        // older, skip ALL hook emission (pi shim, hermes copy, omp modules, rulesync hooks pass) but
+        // older, skip ALL hook emission (pi shim, hermes merge, omp modules, codex/opencode/antigravity emitters) but
         // still install skills/commands/subagents. Hooks reference `superskill hook run <id>`; an old
         // CLI that doesn't know <id> would warn + fail open at runtime, so emitting them adds noise
         // without enforcement. Skills/commands carry their own logic and need no CLI version.
@@ -1142,16 +1142,16 @@ export async function executeInstall(
             for (const message of dshResult.messages) echo(message);
         }
 
-        // Step 3: Build target-specific rulesync inputs through the conversion pipeline.
+        // Step 3: Build target-specific staging inputs through the conversion pipeline.
         const targetInputRoots = new Map<Target, string>();
         for (const target of execTargets) {
             const targetInputRoot = prepareTargetRulesyncInput(outputDir, target, plugin);
             targetInputRoots.set(target, targetInputRoot);
         }
 
-        // Step 4: Prepare rulesync features and shared dispatch metadata.
+        // Step 4: Prepare skill-writer features and shared dispatch metadata.
         // omp and grok install natively (marketplace add + plugin install — see dispatch loop);
-        // hermes reuses opencode's rulesync output (see ADR-010).
+        // hermes reuses opencode's skill-writer output (see ADR-010).
         const skillFeatures: SkillWriterFeature[] = [];
         if (mapResult.skills + mapResult.commands + mapResult.subagents > 0) skillFeatures.push('skills');
         // Feature G6 (task 0186): MCP writes no longer flow through rulesync — it replaces the whole
@@ -1182,7 +1182,7 @@ export async function executeInstall(
         );
         if (options.verbose && installedTargets.includes('grok') && dualPathRulesyncTargets.length > 0) {
             echo(
-                'Warning: installing both grok (native plugin slash /plugin:cmd) and rulesync targets ' +
+                'Warning: installing both grok (native plugin slash /plugin:cmd) and mapped targets ' +
                     'that adapt commands into ~/.agents/skills (slash /plugin-cmd). Grok scans both; prefer ' +
                     'colon form for plugin commands.',
             );
@@ -1262,7 +1262,7 @@ export async function executeInstall(
             }
 
             // R4/R5 (task 0114): plugin-scoped --prune on flattened skills dests — runs BEFORE
-            // rulesync writes so it is true clean-before-write.
+            // the skill writer so it is true clean-before-write.
             if (options.prune) {
                 const outputRootPre = options.outputRoot ?? (options.global ? resolveHomeDir() : process.cwd());
                 prunePluginDestSkills(outputDir, plugin, unitTargets, outputRootPre, options);
@@ -3318,7 +3318,7 @@ const FLATTENED_PRUNE_TARGETS: readonly Target[] = [
  *
  * 1. **Replace** dest dirs whose name is in the mapped set (clean-before-write) so
  *    intra-dir leftovers from a prior install disappear. The current install then
- *    rewrites them; callers run this before rulesync would re-write, so we only
+ *    rewrites them; callers run this before the skill writer runs, so we only
  *    delete — the mapped content is already on disk in `.rulesync/`.
  * 2. **Remove** dest dirs matching `^<plugin>-` that are NOT in the mapped set
  *    (orphans: renamed/deleted source entities).
@@ -4270,13 +4270,12 @@ function writeInstallProvenance(args: {
 }
 
 /**
- * Mirror rulesync's `getHomeDirectory()` resolution: prefer the `HOME_DIR`
+ * Home directory for global installs: prefer the `HOME_DIR`
  * environment variable, fall back to `os.homedir()`. Both `countSkillsInDir`
- * and rulesync use this so the per-target count reflects what rulesync
- * actually wrote, even when the test process sets `HOME_DIR` to a sandbox.
+ * and the writers use this so the per-target count reflects what was
+ * actually written, even when the test process sets `HOME_DIR` to a sandbox.
  * (Node's `os.homedir()` honors `HOME`, not `HOME_DIR` — using it directly
- * would cause the verbose echo to inspect a different directory than
- * rulesync wrote to.)
+ * would make the verbose echo inspect a different directory.)
  */
 export function resolveHomeDir(): string {
     return getEnvVar('HOME_DIR') ?? homedir();

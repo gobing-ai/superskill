@@ -4,7 +4,7 @@ name: Write skills and commands natively and drop rulesync
 status: done
 template: feature-impl
 created_at: 2026-12-29T23:13:28.446Z
-updated_at: "2026-12-30T18:40:01.862Z"
+updated_at: "2026-12-30T19:28:04.373Z"
 feature_id: G7
 priority: P2
 tags:
@@ -144,6 +144,8 @@ Correction: the `opencode-hook-live` failure noted above was not caused by load.
 - `packages/core/src/skill-writer.ts` `resultFromPlan`: a skill counts once per target. Nested directories (`references/`, `scripts/`) were counted as extra skills, so `Skills written` and the dry-run total were too high. The golden tests now assert the count.
 
 **Follow-up (2026-12-30), binary size measured.** `bun build --compile` of `ed4a3722` (before G6/G7, rulesync bundled) gives 74,759,282 bytes; `adcedb2b` (rulesync removed) gives 73,223,666 bytes, 1,535,616 bytes smaller although it also contains the new MCP code. This replaces the earlier note that the before size could not be measured.
+
+**Follow-up (2026-12-30).** The earlier claim that no doc still describes rulesync as the current mechanism covered only part of `docs/`. A whole-repo search found more, now corrected: `README.md`, `docs/help`, `docs/help2`, the `cc` plugin's hook and main-agent docs, and source comments in `apps/cli/src` and `packages/core/src`. The two dated phase designs that assign work to rulesync carry a "Historical design" banner. What remains is decision history, dated analyses, provenance notes ("verified against rulesync 8.29.0"), and the `.rulesync/` staging directory with its helper names.
 
 ### Testing
 

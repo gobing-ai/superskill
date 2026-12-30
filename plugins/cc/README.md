@@ -73,7 +73,7 @@ Install: `superskill install cc --magent team-stark-children`; list what ships w
 | `anti-hallucination` | 3.0.0 | claude-code, codex, antigravity, opencode, openclaw | Zero-trust verification protocol — enforces source citations, confidence scoring, and tool-usage evidence before factual claims |
 | `cc-agents` | 3.0.0 | claude-code, gemini-cli, opencode, codex, openclaw, antigravity | Subagent lifecycle — scaffold / validate / evaluate / refine / evolve subagent definitions across 6 platforms |
 | `cc-commands` | 3.0.0 | claude-code, codex, gemini, openclaw, opencode, antigravity | Slash command lifecycle — scaffold / validate / evaluate / refine / evolve slash commands across platforms |
-| `cc-hooks` | 3.0.0 | claude-code, codex, opencode, pi, openclaw, gemini | Multi-agent hook system — author hooks once in rulesync-canonical `hooks.json` (`HookDefinitionSchema`), deploy to 5+ agents |
+| `cc-hooks` | 3.0.0 | claude-code, codex, opencode, pi, omp, antigravity, hermes, grok | Multi-agent hook system — author hooks once in the plugin's `hooks/hooks.json`, deploy to every install target |
 | `cc-magents` | 5.0.0 | 15 platforms (agents-md, codex, claude-code, gemini-cli, opencode, cursor, copilot, windsurf, cline, zed, amp, aider, openclaw, antigravity, pi) | Main-agent config — manage `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursor/rules`, etc. (not subagents) |
 | `cc-skills` | 3.2.0 | claude-code, codex, antigravity, opencode, openclaw | Skill lifecycle — scaffold / validate / evaluate / refine / evolve agent skills across platforms |
 | `grok-bot-probe` | — | grok-bot | Read-only host capability probe — writes one receipt for `doctor --targets grok-bot` |
@@ -299,18 +299,18 @@ Tier 3 — Execution Layer (superskill CLI + Scripts)
 
 The `cc` plugin ships as the Claude Code native format. Install targets split into two classes:
 
-- **Native plugin install** (claude, omp, grok): the host CLI owns the plugin tree (`claude plugin install`, `omp plugin install`, `grok plugin install … --trust`). `scripts/` travels inside the native plugin tree; hook configs invoke `superskill hook run …` on PATH. No rulesync mapping for these targets.
-- **Rulesync mapping** (codex, gemini, pi, opencode, antigravity, hermes, openclaw): `superskill install` maps plugin entities to platform-native locations via the rulesync mapper, writing Skills 2.0 skill directories + adapted hooks/agents/commands.
+- **Native plugin install** (claude, omp, grok): the host CLI owns the plugin tree (`claude plugin install`, `omp plugin install`, `grok plugin install … --trust`). `scripts/` travels inside the native plugin tree; hook configs invoke `superskill hook run …` on PATH. superskill does not map entities for these targets.
+- **Mapped install** (codex, pi, opencode, antigravity-cli, antigravity-ide, hermes): superskill's own writers put Skills 2.0 skill directories and adapted hooks/agents/commands in platform-native locations.
 
 OpenClaw is implicitly supported — it reads skills from `~/.agents/skills/`, the same root codex/opencode use in global mode.
 
-| Plugin Entity | Claude Code | Native (omp, grok) | Rulesync targets (codex, gemini, pi, opencode, antigravity, hermes, openclaw) |
+| Plugin Entity | Claude Code | Native (omp, grok) | Mapped targets (codex, pi, opencode, antigravity, hermes) |
 |--------------|-------------|--------------------|------------------------------------------------------------------------------------------------------------------|
 | `skills/*.md` | `~/.claude/skills/` | In the native plugin tree | Adapted as Skills 2.0 skill directories — all platforms receive skills uniformly |
 | `commands/*.md` | `~/.claude/commands/` | In the native plugin tree | Adapted as Skills 2.0 skill entries (`disable-model-invocation: true`) via `pipeline/adapt-command.ts` |
 | `agents/*.md` | `~/.claude/agents/` | In the native plugin tree | Adapted as Skills 2.0 skill entries (model-invocable) via `pipeline/adapt-subagent.ts`; Pi additionally gets native agent format via `pipeline/pi-subagent.ts` |
-| `hooks/hooks.json` | `~/.claude/hooks/` | In the native plugin tree | Routed in a separate `hooks`-only pass through `TARGET_TO_RULESYNC_HOOKS` so Antigravity reaches its native generator (`.agents/hooks.json` project / `.gemini/config/hooks.json` global). Pi gets generated native extension modules, omp generated `hooks/pre|post` modules; Hermes gets `hooks.json` copied verbatim. Hook commands resolve to `superskill hook run …` (PATH), not plugin-root scripts |
-| `scripts/` | `${CLAUDE_PLUGIN_ROOT}/scripts/` (in the native plugin tree) | In the native plugin tree | Staged to `.agents/scripts/cc/` (project) or `~/.agents/scripts/cc/` (global) for rulesync+hermes via `stagePluginScripts`; resolved at runtime via `$(superskill script path cc <rel>)` (fail-closed, exit 2 if missing) or invoked directly via `superskill script run cc <id>` (fail-open on version skew). See ADR-023 |
+| `hooks/hooks.json` | `~/.claude/hooks/` | In the native plugin tree | Codex, Antigravity and Hermes: merged by owner into the target's hook file. OpenCode and Pi: one generated native module per hook. Hook commands resolve to `superskill hook run …` (PATH), not plugin-root scripts |
+| `scripts/` | `${CLAUDE_PLUGIN_ROOT}/scripts/` (in the native plugin tree) | In the native plugin tree | Staged to `.agents/scripts/cc/` (project) or `~/.agents/scripts/cc/` (global) for mapped targets via `stagePluginScripts`; resolved at runtime via `$(superskill script path cc <rel>)` (fail-closed, exit 2 if missing) or invoked directly via `superskill script run cc <id>` (fail-open on version skew). See ADR-023 |
 
 Each skill declares its own platform support in `metadata.platforms` frontmatter — not all skills support all platforms. See the per-skill table above.
 

@@ -18,7 +18,7 @@ export type Target = (typeof TARGETS)[number];
 
 /**
  * Install-only targets (task 0128 / ADR-036): accepted by plugin install/update
- * and diagnostics, but excluded from the execution dialect map, rulesync
+ * and diagnostics, but excluded from the execution dialect map, skill-writer
  * transforms, and the default/`all` target expansion. `grok-bot` publishes a
  * flat skill catalog into Grok Bot's Sand data root and joins no other path.
  * `dsh` publishes one MCP loader entry into dsh's headless profile patch (task 1470, B811) and
@@ -58,11 +58,8 @@ export const TARGET_SKILLS_RELDIR: Partial<Record<Target, string>> = {
  *
  * Verified against rulesync 8.29.0 by reading the per-target `getGlobalSubdir()` /
  * `getSettablePaths({ global: true })` source and confirming with a real install
- * against an isolated `$HOME` (task 0072 R3 live smoke, 2026-07-07). The
- * Codex/pi/omp/omitted reldirs are intentionally absent — those targets route
- * through the codexcli target's reldir (`.agents/skills`) which is a project-mode
- * invariant; their global landing is owned by rulesync and follows the codex
- * row.
+ * against an isolated `$HOME` (task 0072 R3 live smoke, 2026-07-07). A target
+ * without a row here (pi) uses its `TARGET_SKILLS_RELDIR` path in both scopes.
  */
 export const TARGET_GLOBAL_SKILLS_RELDIR: Partial<Record<Target, string>> = {
     codex: '.agents/skills',

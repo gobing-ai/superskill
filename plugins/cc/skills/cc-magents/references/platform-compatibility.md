@@ -30,9 +30,9 @@ against the current source and target validation before using it:
 | `codex` | `AGENTS.md` | `~/.codex/` | Source emission; configured-root behavior is not represented by the installer |
 | `pi` | `AGENTS.md` | `~/.pi/agent/` | Source emission; current host configuration and enabled extensions remain runtime concerns |
 | `omp` | `AGENTS.md` | No pinned global magent directory; global emission falls back to the install root | Source/native plugin paths are separate; effective main-agent discovery is not certified here |
-| `opencode` | `AGENTS.md` | `~/.config/opencode/` | Source emission through the rulesync target; configured-root behavior is not represented |
-| `antigravity-cli` | `AGENTS.md` | `~/.gemini/antigravity-cli/` | Source emission through its rulesync target; native main-agent loading requires a host check |
-| `antigravity-ide` | `AGENTS.md` | `~/.gemini/config/` | Source emission through its rulesync target; native main-agent loading requires a host check |
+| `opencode` | `AGENTS.md` | `~/.config/opencode/` | Source emission; configured-root behavior is not represented |
+| `antigravity-cli` | `AGENTS.md` | `~/.gemini/antigravity-cli/` | Source emission; native main-agent loading requires a host check |
+| `antigravity-ide` | `AGENTS.md` | `~/.gemini/config/` | Source emission; native main-agent loading requires a host check |
 | `hermes` | `AGENTS.md` | `~/.hermes/` | Source emission; Hermes context and identity loading are separate host concerns |
 | `grok` | `AGENTS.md` | No pinned global magent directory; global emission falls back to the install root | Native plugin installation is source-audited; main-agent discovery requires a host check |
 
@@ -40,7 +40,7 @@ against the current source and target validation before using it:
 
 `openclaw`, `claude-code`, `agents-md`, `antigravity`, `codexcli`, `cursor`,
 `aider`, and similar names may appear in registry entries, examples, or
-rulesync adapters. They are source or host-family labels unless the current
+internal mappings. They are source or host-family labels unless the current
 CLI target list accepts them. In particular, `openclaw` is a reference format
 in this skill, not one of the nine current superskill install IDs.
 
@@ -69,7 +69,7 @@ The source registry and the runtime target are therefore different axes:
 | `agents-md` | A portable Markdown manifest shape | A particular host's precedence, scope, or tool set |
 | `openclaw` | OpenClaw reference material or a host-native adapter | That superskill currently installs it as a target |
 | `antigravity` | A family label in source material | Whether to choose CLI or IDE; use the exact `antigravity-cli` or `antigravity-ide` ID |
-| `codexcli` | A rulesync generator name used by some target mappings | That it is a magent target ID |
+| `codexcli` | An internal name used by some target mappings | That it is a magent target ID |
 
 Do not add platform names to a manifest merely to improve the heuristic
 `platform-coverage` score. Declare a target only when the file is intended for
@@ -106,7 +106,7 @@ vendor behavior:
 | Global rules use each target's native directory | Claude `~/.claude/rules/`; Antigravity `~/.gemini/config/rules/`. A file landing there is not proof the host loaded it |
 | Grok also loads Claude's global file | `~/.grok/AGENTS.md` is written only when Claude's file is absent; OMP uses `~/.omp/agent/AGENTS.md` and Hermes `~/.hermes/SOUL.md` |
 | Codex, Pi, and OpenCode custom roots are not modeled | `CODEX_HOME`, a custom Pi agent directory, or a custom OpenCode config root may cause the emitted file to be missed |
-| Antigravity and Hermes adapters have distinct native conventions | A rulesync or copied filename can be syntactically valid while remaining undiscovered by the host |
+| Antigravity and Hermes adapters have distinct native conventions | A generated or copied filename can be syntactically valid while remaining undiscovered by the host |
 | Bundled package assets are refreshed by `build:bundle` / `prepack`, not every ordinary build | Source files, bundled assets, and installed output are separate verification boundaries |
 
 Preview an installation when checking its plan:
@@ -144,7 +144,7 @@ the main workflow owns the review checklist and evidence report.
 
 ## Source map
 
-- [`packages/core/src/targets.ts`](../../../../../packages/core/src/targets.ts) — canonical runtime IDs and rulesync mappings.
+- [`packages/core/src/targets.ts`](../../../../../packages/core/src/targets.ts) — canonical runtime IDs and target mappings.
 - [`packages/core/src/pipeline/select-magent.ts`](../../../../../packages/core/src/pipeline/select-magent.ts) — candidate selection, layer assembly, imports, output names, and installer destinations.
 - [`apps/cli/src/commands/magent.ts`](../../../../../apps/cli/src/commands/magent.ts) — live magent command group and option wiring.
 - [`apps/cli/src/commands/install.ts`](../../../../../apps/cli/src/commands/install.ts) — target emission, native dispatch, receipts, and dry-run behavior.

@@ -319,105 +319,48 @@ This provides multi-layered protection and automation.
 
 ## Cross-Platform Pattern Examples
 
-The patterns above are shown in Claude Code format. Below are the same patterns in **abstract format** that can be deployed to all platforms.
-
-### Cross-Platform: Security Validation (Abstract)
-
-```yaml
-# hooks.yaml — Abstract format
-version: "1.0"
-hooks:
-  PreToolUse:
-    - matcher: "Write|Edit"
-      hooks:
-        - type: command
-          command: "bash $PLUGIN_ROOT/hooks/validate-write.sh"
-          timeout: 5
-```
-
-**Result:**
-- Claude Code: `$CLAUDE_PLUGIN_ROOT/hooks/validate-write.sh`
-- Pi: `./hooks/validate-write.sh`
-- Codex: `$CODEX_PLUGIN_ROOT/hooks/validate-write.sh`
-- Gemini: `./hooks/validate-write.sh`
-
-### Cross-Platform: Test Enforcement (Abstract)
-
-```yaml
-version: "1.0"
-hooks:
-  Stop:
-    - matcher: "*"
-      hooks:
-        - type: command
-          command: "bash $PLUGIN_ROOT/hooks/check-tests.sh"
-          timeout: 30
-```
-
-**Platform notes:**
-- Claude Code, Pi: Stop hook prevents agent from stopping if tests haven't run
-- Codex: Skipped (no Stop event)
-- Gemini: Mapped to `AfterAgent`
-
-### Cross-Platform: Context Loading (Abstract)
-
-```yaml
-version: "1.0"
-hooks:
-  SessionStart:
-    - matcher: "*"
-      hooks:
-        - type: command
-          command: "bash $PLUGIN_ROOT/hooks/load-context.sh"
-          timeout: 10
-```
-
-**Platform notes:**
-- Claude Code, Pi: Runs on session start
-- Codex: Mapped to `session_start`
-- Gemini: Skipped (no SessionStart event)
-
-### Cross-Platform: Bash Safety with Pi `if` Condition
-
-```yaml
-version: "1.0"
-hooks:
-  PreToolUse:
-    - matcher: "Bash"
-      hooks:
-        - type: command
-          command: "bash $PLUGIN_ROOT/hooks/validate-bash.sh"
-          timeout: 5
-        - type: command
-          command: "echo 'git push blocked' >&2 && exit 2"
-          if: "Bash(git push*)"
-          timeout: 5
-```
-
-**Platform notes:**
-- Pi: `if` condition activates the git-push-specific block
-- Other platforms: `if` field is ignored; both hooks run for all Bash commands
-- The `matcher: "Bash"` is translated to lowercase for Pi, PascalCase for Claude Code
-
-## Pattern 11: failClosed on Destructive Events
+The patterns above use Claude Code script paths, which work on Claude Code only. To deploy a pattern
+everywhere, move its script to `scripts/hooks/<hook-id>.ts` and call it on PATH:
 
 ```json
 {
   "hooks": {
-    "preToolUse": [
+    "PreToolUse": [
       {
-        "type": "command",
-        "matcher": "Bash",
-        "command": "superskill hook run myplugin bash-guard",
-        "timeout": 3000,
-        "failClosed": true
+        "matcher": "Write|Edit",
+        "hooks": [{ "type": "command", "command": "superskill hook run myplugin validate-write", "timeout": 5 }]
       }
+    ],
+    "SessionStart": [
+      { "hooks": [{ "type": "command", "command": "superskill hook run myplugin load-context", "timeout": 10 }] }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "superskill hook run myplugin check-tests", "timeout": 30 }] }
     ]
   }
 }
 ```
 
-With `failClosed: true`, a crash or timeout of the guard **blocks** the Bash call rather than
-allowing it through. Default to `failClosed: true` on `preToolUse` for destructive tools; default
-to `failOpen` on read-only events (`postToolUse`, `sessionEnd`). Prefer the portable PATH command
-form (`superskill hook run`) over `${CLAUDE_PLUGIN_ROOT}` script paths (see Pattern 3's warning).
+**Platform notes:**
+- `PreToolUse`, `SessionStart` and `Stop` are written to every mapped target.
+- A `Stop` block keeps the agent going on Claude Code, Codex, Antigravity and Pi, but not on OpenCode or omp.
+- `if` conditions are not carried to mapped targets. To block only `git push`, test the command inside the script.
+
+## Pattern 11: Block When the Guard Itself Fails
+
+Hooks fail open: a crash or timeout lets the tool call through, and `failClosed` is not carried to any
+mapped target. For a guard on a destructive tool, catch the failure in the script and answer `deny`:
+
+```ts
+// scripts/hooks/bash-guard.ts
+try {
+    const { tool_input } = JSON.parse(await Bun.stdin.text());
+    if (/\brm\s+-rf\b/.test(tool_input.command)) {
+        console.log(JSON.stringify({ decision: 'deny', reason: 'rm -rf is blocked' }));
+    }
+} catch (error) {
+    console.log(JSON.stringify({ decision: 'deny', reason: `bash-guard failed: ${error}` }));
+}
+```
+
+This covers errors inside the script. A timeout or a missing script still fails open.

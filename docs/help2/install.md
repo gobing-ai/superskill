@@ -77,14 +77,14 @@ package.
 | Target | Engine | Output location (global) |
 |--------|--------|--------------------------|
 | `claude` | host CLI (`claude plugin install`) | Claude Code plugin marketplace |
-| `codex` | rulesync | `~/.agents/skills/` |
-| `pi` | rulesync + superskill hook shim | `~/.agents/skills/`, agents in `~/.pi/agent/agents/`, hooks via Pi-style config |
-| `omp` | host CLI (`omp plugin install`) + hook shim | omp plugin cache; hooks via Pi-style config |
+| `codex` | skill writer + hook merge | `~/.agents/skills/`, hooks in `~/.codex/hooks.json` |
+| `pi` | skill writer + generated hook modules | `~/.agents/skills/`, agents in `~/.pi/agent/agents/`, hooks in `~/.pi/agent/extensions/` |
+| `omp` | host CLI (`omp plugin install`) + generated hook modules | omp plugin cache, hooks included |
 | `grok` | host CLI (`grok plugin install`) | grok installed-plugins directory (full plugin tree) |
-| `opencode` | rulesync | `~/.config/opencode/skills/` |
-| `antigravity-cli` | rulesync (two-pass) | `~/.gemini/antigravity-cli/skills/` |
-| `antigravity-ide` | rulesync (two-pass) | `~/.gemini/config/skills/` |
-| `hermes` | rulesync via opencode surrogate | `~/.hermes/skills/`, hooks copied to the Hermes hooks config |
+| `opencode` | skill writer + generated hook modules | `~/.config/opencode/skills/` |
+| `antigravity-cli` | skill writer + hook merge | `~/.gemini/antigravity-cli/skills/`, hooks in `~/.gemini/config/hooks.json` |
+| `antigravity-ide` | skill writer + hook merge | `~/.gemini/config/skills/`, hooks in `~/.gemini/config/hooks.json` |
+| `hermes` | copy of the `opencode` output + hook merge | `~/.hermes/skills/`, hooks in `~/.hermes/hooks.json` |
 | `openclaw` | implicit — not selectable via `--targets` | reads the shared `~/.agents/skills/` root — no dedicated dispatch |
 | `grok-bot` | native workflow writer (opt-in) | Sand data root `workflows/<plugin>-<name>/` |
 
@@ -95,9 +95,9 @@ Notes:
   per-bot enablement stay host responsibilities (see
   [native marketplace install](./native-marketplace-pilot.md)). Inspect the layout with
   `superskill doctor --targets grok-bot`.
-- Antigravity skills and hooks route differently on purpose: skills share one copy in
-  `~/.agents/skills/`, while hooks ride a separate pass to each Antigravity target's native hook
-  config.
+- In project scope, `codex`, `pi` and both Antigravity targets share one skill copy in
+  `.agents/skills/`.
+- Hooks merge by owner: reinstalling a plugin replaces only that plugin's hooks.
 - Non-native targets receive commands and subagents adapted into skill directories, so every agent
   gets a uniform skill-based distribution.
 
@@ -132,7 +132,7 @@ Install is a five-stage pipeline: **resolve → map → transform → generate �
 3. **Transform** per target: commands and subagents are adapted into skill entries for flattened
    destinations, slash-command dialects are translated, and companion links are rewritten so they
    resolve from the destination layout. Native targets skip the rewrite and keep the source tree.
-4. **Generate** per target class: rulesync drives the flattened destinations; `claude`, `omp`, and
+4. **Generate** per target class: superskill's skill writer produces the flattened destinations; `claude`, `omp`, and
    `grok` install through their own host plugin CLIs.
 5. **Dispatch** the stragglers: surrogate targets copy generated output, and hooks reach their
    native format through dedicated emitters. Hook results are always printed — never silently

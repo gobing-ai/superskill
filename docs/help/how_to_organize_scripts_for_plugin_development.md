@@ -37,10 +37,10 @@ Canonical shipped example: `plugins/cc/scripts/anti-hallucination/` (`validate_r
 
 ## How install delivers scripts
 
-`superskill install` runs the mapper (`packages/core/src/mapper.ts:236-245`), which copies `plugins/<plugin>/scripts/` into `.rulesync/scripts/<plugin>/` preserving tree shape. The install command then dispatches per target class:
+`superskill install` runs the mapper (`packages/core/src/mapper.ts:328-333`), which copies `plugins/<plugin>/scripts/` into `.rulesync/scripts/<plugin>/` preserving tree shape. The install command then dispatches per target class:
 
-- **Native targets** (`claude`, `omp`, `grok`) — each installs via its own plugin CLI (`claude plugin install`, `omp plugin install`, `grok plugin install`) and receives the full plugin tree **including `scripts/`**. No shared-root staging is performed for native-only installs (`apps/cli/src/commands/install.ts:450-455`).
-- **Rulesync + hermes targets** (`codex`, `pi`, `opencode`, `antigravity-cli`, `antigravity-ide`, `hermes`) — `stagePluginScripts` writes the staged tree to `~/.agents/scripts/<plugin>/` (global) or `<project>/.agents/scripts/<plugin>/` (project mode) once per install, regardless of how many targets are present (`apps/cli/src/commands/install.ts:921-960`). Re-install replaces only the `<plugin>/` subdir — sibling plugins are never touched.
+- **Native targets** (`claude`, `omp`, `grok`) — each installs via its own plugin CLI (`claude plugin install`, `omp plugin install`, `grok plugin install`) and receives the full plugin tree **including `scripts/`**. No shared-root staging is performed for native-only installs.
+- **Mapped targets** (`codex`, `pi`, `opencode`, `antigravity-cli`, `antigravity-ide`, `hermes`) — `stagePluginScripts` writes the staged tree to `~/.agents/scripts/<plugin>/` (global) or `<project>/.agents/scripts/<plugin>/` (project mode) once per install, regardless of how many targets are present (`apps/cli/src/commands/install.ts`). Re-install replaces only the `<plugin>/` subdir — sibling plugins are never touched.
 
 Only **portable runtimes** are useful on targets: Node `.js`/`.mjs` and POSIX `.sh` (see Entrypoint Contract). A TypeScript-only entrypoint under `scripts/` is fine in-repo but MUST have a runnable twin (or be compiled) to be useful after staging — staged files are run as-is.
 

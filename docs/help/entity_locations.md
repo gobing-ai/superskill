@@ -86,7 +86,7 @@ Since `@gobing-ai/ts-ai-runner@0.3.21`, `omp`, `hermes`, and `antigravity-cli` a
 
 | Gap | Status |
 | ----- | -------- |
-| **antigravity-cli** commands/subagents | Rulesync doesn't support `antigravity-cli` for commands/subagents (only `antigravity` project-level). |
+| **antigravity-cli** commands/subagents | No native command or subagent files are written; superskill installs both as skills. |
 | **Hermes hooks format** | Superskill writes `hooks.json`; Hermes expects `~/.hermes/hooks/<name>/HOOK.yaml` + `handler.py`. |
 | **Hermes commands** | No `commands/` directory. Install commands as skills for slash-command auto-discovery. |
 | **omp hooks (`hook emit`)** | `hook emit --target omp` still writes the legacy pi-hooks shim config; `install` uses native omp modules. Pi hooks are native extensions (ADR-039). |

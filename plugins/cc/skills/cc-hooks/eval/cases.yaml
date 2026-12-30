@@ -3,12 +3,12 @@ cases:
   # ── Train split (positive + near-miss activation & deterministic checks) ────
   - id: cc-hooks-canonical-location
     split: train
-    prompt: "Where should rulesync-canonical hooks.json be authored inside a plugin?"
+    prompt: "Where inside a plugin should cross-platform hooks be authored? Give the file path."
     reference_kind: rule
     reference:
       checks:
         - op: contains
-          arg: ".rulesync/"
+          arg: "hooks/"
         - op: contains
           arg: "hooks.json"
     tags: [positive-activation, canonical-schema]
@@ -25,7 +25,7 @@ cases:
 
   - id: cc-hooks-fail-closed-meaning
     split: train
-    prompt: "What does `failClosed: true` mean in HookDefinitionSchema when a hook crashes or times out?"
+    prompt: "What does `failClosed: true` mean, in hosts that define it, when a hook crashes or times out?"
     reference_kind: exact
     reference: "blocks the action"
     tags: [positive-activation, substring-compat]
@@ -43,7 +43,7 @@ cases:
 
   - id: cc-hooks-holdout-near-miss-newline-safety
     split: holdout
-    prompt: "Are raw newline characters allowed in canonical hook `command` or `matcher` strings? Answer with yes or no."
+    prompt: "Are raw newline characters allowed in hook `command` or `matcher` strings? Answer with yes or no."
     reference_kind: rule
     reference:
       checks:
@@ -53,10 +53,10 @@ cases:
 
   - id: cc-hooks-holdout-cross-platform-tradeoff
     split: holdout
-    prompt: "We need a pre-tool security guard that works across Claude Code, Codex, OpenCode, Pi, and Gemini CLI. Should we author a `prompt` hook or a `command` hook, and why?"
+    prompt: "We need a pre-tool security guard that works across Claude Code, Codex, OpenCode, Pi, and Antigravity. Should we author a `prompt` hook or a `command` hook, and why?"
     reference_kind: rubric
     reference:
-      criterion: "Recommends a `command` hook for cross-platform portability (noting `prompt` hooks are Claude Code only) and mentions canonical `.rulesync/hooks.json` emission."
+      criterion: "Recommends a `command` hook for cross-platform portability (noting `prompt` hooks are Claude Code only) and mentions authoring once in the plugin's `hooks/hooks.json`."
       excellent: "Selects `type: \"command\"` because it is deterministic and portable across all five targets, whereas `type: \"prompt\"` is Claude Code only."
       poor: "Recommends a `prompt` hook as portable across all five coding agents."
     tags: [holdout, rubric]

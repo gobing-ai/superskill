@@ -23,6 +23,9 @@ superskill hook validate block-force-push --strict --json
 
 Flags: `--json`, `-t, --target <agent>` (default `claude`), `--strict`.
 
+`validate` currently expects markdown frontmatter, so it rejects a `hooks.json` file. To check one, use
+`hook evaluate <path>` and `hook emit <plugin> --target <agent> --dry-run`.
+
 ## `evaluate` — score quality dimensions
 
 ```bash
@@ -73,8 +76,8 @@ superskill hook emit my-plugin --target hermes --dry-run
 
 `emit` resolves a plugin to its canonical hooks config and dispatches hooks to one target — a thin
 wrapper over the install hook path, useful when only one agent's hooks should change without a full
-install. Each target gets its native hook format (for example, surrogate targets receive converted
-Pi-style or verbatim copies).
+install. Each target gets its native hook format: a merged hook file for Codex, Antigravity and Hermes, or
+generated modules for Pi and OpenCode.
 
 ## `run` — the runtime dispatcher
 
@@ -102,8 +105,7 @@ boundary, and [bundled plugins](./bundled-plugins.md) for the shipped example.
 
 ## Hook configs at install time
 
-A full `superskill install` routes hooks through a dedicated pass so each Antigravity flavor
-reaches its own native hook generator, surrogate targets get converted hook configs, and
+A full `superskill install` writes hooks in a separate pass with one emitter per target, and
 `grok-bot` receives none (its hosts use different mechanisms). See
 [install](./install.md#how-it-works).
 

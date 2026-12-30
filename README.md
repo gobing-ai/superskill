@@ -97,12 +97,10 @@ Full walkthrough: [Quick start guide](docs/help/quick_start.md).
 | Hermes              |   ✓    |    ✓     |     —     |   ✓   |
 | Grok Bot (opt-in) ⁶ |   ✓    |    —     |     —     |   —   |
 
-Both Antigravity targets get skills, commands, and hooks from rulesync
-(`codexcli`/`antigravity-cli`/`antigravity-ide` adapters); subagents are not part of the
-rulesync→antigravity map, so they don't ship there. `omp`, Grok, and Claude Code
-install plugins natively (no rulesync pass); the remaining targets route through
-rulesync's per-target generators. Hermes copies skills/commands from OpenCode's
-rulesync output and adds a canonical `hooks.json` copy at `~/.hermes/hooks.json`.
+superskill's own writers produce the skills, commands, and hooks for Codex, Pi, OpenCode, and both
+Antigravity targets. Commands and subagents install as skills there; Pi also gets native subagents.
+`omp`, Grok, and Claude Code install plugins natively. Hermes gets a copy of OpenCode's skill output,
+and the plugin's hooks are merged into `~/.hermes/hooks.json`.
 
 Pi loads extensions natively from a plugin's `plugin.json` `extensions.pi` array (v0.3.12+),
 installing them to `.pi/agent/plugins/<plugin>/` with generated `package.json` and
@@ -148,6 +146,7 @@ See [entity locations](docs/help/entity_locations.md) for the exact install dire
 | `command` | Manage slash command definitions                                                                   | [cmd_command.md](docs/help/cmd_command.md)                                     |
 | `hook`    | Manage hook definitions (+ `emit`, `run`)                                                          | [cmd_hook.md](docs/help/cmd_hook.md)                                           |
 | `magent`  | Manage main-agent configurations                                                                   | [cmd_magent.md](docs/help/cmd_magent.md)                                       |
+| `mcp`     | Validate, plan, install, verify, and uninstall MCP servers across target agents                    | [cmd_mcp.md](docs/help/cmd_mcp.md)                                             |
 | `script`  | Run / resolve / build portable twins for plugin scripts (`run`, `path`, `convert`)                 | [how to organize](docs/help/how_to_organize_scripts_for_plugin_development.md) |
 | `doctor`  | Read-only health check for the `grok-bot` Sand target (`--targets grok-bot [--json]`)              | [entity locations](docs/help/entity_locations.md)                              |
 

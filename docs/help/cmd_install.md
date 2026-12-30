@@ -302,11 +302,11 @@ sequenceDiagram
 
 ### Design notes
 
-- **ADR-010 (surrogate targets)** — `hermes` has no skill writer of its own; it copies `opencode`'s skill output, then superskill emits `hooks.json` verbatim. `omp` and `grok` install natively via their own plugin CLIs, so they receive the full Claude-format plugin tree. `pi` shares the `.agents/skills/` skill output and uses `emitPiNativeHooks()` to turn hooks into native Pi extension modules.
+- **ADR-010 (surrogate targets)** — `hermes` has no skill writer of its own; it copies `opencode`'s skill output, then superskill merges the plugin's hooks into Hermes' `hooks.json`. `omp` and `grok` install natively via their own plugin CLIs, so they receive the full Claude-format plugin tree. `pi` shares the `.agents/skills/` skill output and uses `emitPiNativeHooks()` to turn hooks into native Pi extension modules.
 - **One output root** — `runSkillWriter()` writes under `homedir()` (global) or `process.cwd()` (project); an explicit `outputRoot` switches to the project layout.
 - **Hooks are never silently dropped** — every `EmitHooksResult.message` is echoed, even in non-verbose mode, so the user knows what hook shims were installed.
 - **`--dry-run`** plans through the skill writer without writing (`dryRun: true`), skips filesystem copies and the `claude plugin install` spawn.
-- **Hooks merge by owner (tasks 0191, 0192)** — the skills map collapses Antigravity onto `codexcli`, so hooks never route through rulesync: Codex `.codex/hooks.json` entries are owned by the `superskill hook run <plugin> …` command, Antigravity hooks live in the named group `superskill-<plugin>` of `.agents/hooks.json` / `.gemini/config/hooks.json`, OpenCode gets per-plugin generated modules, and Pi/OMP/Hermes keep their own emitters. Unreadable or unexpected hook files are left byte-identical and the install fails naming the target and path.
+- **Hooks merge by owner (tasks 0191, 0192)** — each target has its own hook emitter, separate from the skill writer: Codex `.codex/hooks.json` entries are owned by the `superskill hook run <plugin> …` command, Antigravity hooks live in the named group `superskill-<plugin>` of `.agents/hooks.json` / `.gemini/config/hooks.json`, OpenCode gets per-plugin generated modules, and Pi/OMP/Hermes keep their own emitters. Unreadable or unexpected hook files are left byte-identical and the install fails naming the target and path.
 
 ## Migration runbook: directory → github marketplace
 

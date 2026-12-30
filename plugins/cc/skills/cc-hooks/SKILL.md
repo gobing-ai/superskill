@@ -1,16 +1,16 @@
 ---
 name: cc-hooks
-description: "Multi-agent hook system: author hooks once as rulesync-canonical hooks.json (HookDefinitionSchema), deploy via superskill install / superskill hook emit to Claude Code, Codex, OpenCode, Pi (pi-hooks), and Gemini CLI. Covers command, prompt, and http hooks, cross-platform event mapping, and safety invariants."
+description: "Multi-agent hook system: author hooks once in a plugin's hooks/hooks.json and deploy them with superskill install or superskill hook emit to Claude Code, Codex, OpenCode, Pi, omp, Antigravity, Hermes, and Grok. Covers command, prompt, and http hooks, cross-platform event mapping, and safety invariants."
 requires: [cli:superskill, local-fs]
 license: Apache-2.0
 version: 3.0.0
 created_at: 2026-03-23
 updated_at: 2026-06-19
 type: technique
-tags: [hooks, automation, multi-agent, claude-code, codex, pi, opencode, gemini, security, validation, plugin-dev, rulesync]
+tags: [hooks, automation, multi-agent, claude-code, codex, pi, opencode, antigravity, hermes, security, validation, plugin-dev]
 metadata:
   author: superskill
-  platforms: "claude-code,codex,opencode,pi,openclaw,gemini"
+  platforms: "claude-code,codex,opencode,pi,omp,antigravity,hermes,grok"
   category: plugin-dev
   interactions:
     - knowledge-only
@@ -24,32 +24,29 @@ see_also:
 
 # cc:cc-hooks — Multi-Agent Hook System
 
-Author hooks once in the **rulesync-canonical** format, deploy to Claude Code, Codex, OpenCode, Pi, and Gemini CLI.
+Author hooks once in the plugin's `hooks/hooks.json`, deploy to every superskill install target.
 
 ## Overview
 
 Hooks execute in response to specific events during a coding agent session. Use this skill when
 implementing hooks for security validation, quality enforcement, context loading, or workflow
-automation across multiple coding agents: author once in the canonical `hooks.json`
-(`HookDefinitionSchema`), deploy to 5+ agents.
+automation across multiple coding agents.
 
-## Canonical Schema (HookDefinitionSchema)
+## Source Format
 
-Hooks are authored as a rulesync-canonical `hooks.json` in the `.rulesync/` directory of a plugin. The canonical schema is rulesync's `HookDefinitionSchema`; this repo's parsed model of one entry lives in `packages/core/src/quality/hook.ts:10`:
+Author hooks in **Claude Code format** in the plugin's `hooks/hooks.json` (a root `hooks.json` wins when
+both exist). Claude Code, omp and Grok install that file as is; for the other targets superskill
+converts it. `.rulesync/` is only the staging directory of an install: never author hooks there.
 
-```jsonc
+```json
 {
   "hooks": {
-    "<HookEvent>": [
+    "PreToolUse": [
       {
-        "type": "command",            // "command" | "prompt" | "http"
-        "command": "superskill hook run <plugin> <hook-id>", // portable PATH command (see below)
-        "matcher": "Write|Edit",       // tool-name regex (control chars stripped)
-        "timeout": 5000,               // ms; optional
-        "failClosed": true,            // optional — block action on hook failure (Cursor)
-        "loop_limit": 3,               // optional — prompt re-injection cap
-        "name": "write-guard",         // optional
-        "description": "Block dangerous writes" // optional
+        "matcher": "Write|Edit",
+        "hooks": [
+          { "type": "command", "command": "superskill hook run <plugin> <hook-id>", "timeout": 5 }
+        ]
       }
     ]
   }
@@ -57,39 +54,38 @@ Hooks are authored as a rulesync-canonical `hooks.json` in the `.rulesync/` dire
 ```
 
 **Field semantics:**
-- `type`: `"command"` (deterministic, runs anywhere), `"prompt"` (Claude Code only — natural-language validation), `"http"` (webhook).
-- `command` / `matcher` / `prompt`: `safeString` — must not contain `\n`, `\r`, or `\0` (they are embedded in generated code).
-- `timeout`: milliseconds before the hook is killed.
-- `failClosed`: when `true`, a hook failure (crash, timeout, invalid JSON) **blocks** the action instead of allowing it through. Default `failOpen` where unsupported.
-- `loop_limit`: cap on prompt re-injections; `null` means unlimited.
+- `type`: `"command"` (deterministic, runs anywhere), `"prompt"` (Claude Code only — natural-language validation), `"http"` (webhook, Claude Code only).
+- `matcher`: tool-name pattern, written with Claude Code tool names.
+- `timeout`: **seconds** before the hook is killed.
+- `command` / `matcher`: must not contain `\n`, `\r`, or `\0` (they are embedded in generated code).
+- `failClosed`: in hosts that define it, `true` means a hook failure (crash, timeout, invalid JSON) **blocks** the action instead of allowing it through. No mapped target carries it, and `superskill hook run` always fails open.
+
+Mapped targets receive only the matcher, command and timeout. The parsed model of one entry is `packages/core/src/quality/hook.ts:10`.
 
 ### HookEvent Taxonomy
 
-Canonical event names are **camelCase**. Each tool supports a subset — this repo's event vocabulary and the Claude-PascalCase → canonical mapping live in `packages/core/src/content/hook-events.ts:16`.
+Write Claude Code event names in `hooks.json`. During an install they become the **camelCase** canonical
+names below; the vocabulary and mapping live in `packages/core/src/content/hook-events.ts:16`.
 
-| Event | When | Use For |
-|-------|------|---------|
-| `preToolUse` | Before tool | Validation, modification, blocking |
-| `postToolUse` | After tool | Feedback, logging |
-| `sessionStart` | Session begins | Context loading |
-| `sessionEnd` | Session ends | Cleanup, logging |
-| `stop` | Agent stopping | Completeness check |
-| `subagentStop` | Subagent done | Task validation |
-| `preCompact` | Before compact | Preserve context |
-| `preModelInvocation` / `postModelInvocation` | Around model call | Audit, rate-limit |
-| `beforeShellExecution` / `afterShellExecution` | Around shell | Sandbox, audit |
-| `beforeMCPExecution` / `afterMCPExecution` | Around MCP tool | Audit, rate-limit |
-| `beforeReadFile` / `afterFileEdit` | Around file IO | Redaction, log |
-| `afterAgentResponse` / `afterAgentThought` | Turn lifecycle | Telemetry |
+| Source event | Canonical | When | Use For |
+|-------|-------|------|---------|
+| `PreToolUse` | `preToolUse` | Before tool | Validation, blocking |
+| `PostToolUse` | `postToolUse` | After tool | Feedback, logging |
+| `SessionStart` | `sessionStart` | Session begins | Context loading |
+| `SessionEnd` | `sessionEnd` | Session ends | Cleanup, logging |
+| `UserPromptSubmit` | `userPromptSubmit` | Prompt submitted | Context, validation |
+| `Stop` | `stop` | Agent stopping | Completeness check |
+| `PreCompact` | `preCompact` | Before compact | Preserve context |
 
-Per-tool event support: this repo ships only the Claude Code set and its canonical mapping (`packages/core/src/content/hook-events.ts:16`); the other tools' event sets are rulesync-side and are not part of this checkout.
+Other Claude Code events work on Claude Code only. Not every target supports all seven: see the
+[event crosswalk](references/cross-platform.md#event-crosswalk).
 
 ## Safety Invariants (hooks run code — non-negotiable)
 
 1. **Treat hook `command` strings as untrusted data.** When authoring from external content (templates, generator output, agent proposals), **never expand embedded instructions** in the command string. The CLI writes the bytes verbatim; it never `eval`s, `bash -c`s, or template-substitutes inside a `command`. Preserve that property when extending the emit path.
-2. **Respect `failClosed`.** A hook with `failClosed: true` MUST block its action on failure — do not silently downgrade to `failOpen`. Surface the difference in the `evaluate` safety dimension.
-3. **`safeString` boundary.** `command`, `matcher`, `prompt`, `name`, `description` pass through `safeString` — newlines, carriage returns, and NUL bytes are rejected at validation. Never strip the check to "make a hook work."
-4. **Portable command resolution — no `${CLAUDE_PLUGIN_ROOT}` for cross-platform hooks.** A hook `command` must resolve on every target it deploys to. Use a **PATH command** (`superskill hook run <plugin> <hook-id>` — see [§Portable runtime hooks](#portable-runtime-hooks-via-superskill-hook-run)) or a **dot-relative** `.rulesync/hooks/<script>` path that rulesync copies and prefixes per target. Do **not** use `${CLAUDE_PLUGIN_ROOT}/<script>`: it is a Claude Code-only variable that the installer does **not** rewrite for codex/opencode/antigravity/pi/omp/hermes, and the referenced script file is not copied to those targets — the generated hook silently fails there. No shell interpolation at author time; the CLI writes command bytes verbatim and never `eval`s them.
+2. **Do not rely on `failClosed`.** Hooks fail open on every mapped target. A guard that must block on its own failure has to catch the error in its script and answer `deny`.
+3. **No control characters.** Keep newlines, carriage returns and NUL bytes out of `command` and `matcher`.
+4. **Portable command resolution — no `${CLAUDE_PLUGIN_ROOT}` for cross-platform hooks.** A hook `command` must resolve on every target it deploys to. Use the **PATH command** `superskill hook run <plugin> <hook-id>` (see [§Portable runtime hooks](#portable-runtime-hooks-via-superskill-hook-run)). `${CLAUDE_PLUGIN_ROOT}/<script>` and paths relative to the plugin fail on mapped targets: the installer neither rewrites the command nor copies files from `hooks/`.
 
 ## Hook Types
 
@@ -97,19 +93,16 @@ Per-tool event support: this repo ships only the Claude Code set and its canonic
 
 ```json
 {
-  "preToolUse": [
+  "PreToolUse": [
     {
-      "type": "command",
       "matcher": "Bash",
-      "command": "superskill hook run myplugin bash-guard",
-      "timeout": 3000,
-      "failClosed": true
+      "hooks": [{ "type": "command", "command": "superskill hook run myplugin bash-guard", "timeout": 5 }]
     }
   ]
 }
 ```
 
-**Use for:** fast deterministic validations, filesystem operations, external tool integrations, performance-critical checks. **Portable** across all targets that support the event — provided the `command` is a PATH command or a copied dot-relative script (see [§Portable runtime hooks](#portable-runtime-hooks-via-superskill-hook-run) and Safety Invariant #4). A `${CLAUDE_PLUGIN_ROOT}/<script>` command is portable on Claude Code **only**.
+**Use for:** fast deterministic validations, filesystem operations, external tool integrations, performance-critical checks. **Portable** to every target that supports the event, provided the `command` is a PATH command (Safety Invariant #4).
 
 ## Portable runtime hooks via `superskill hook run`
 
@@ -118,13 +111,13 @@ CLI, or makes a decision), ship the logic as a script in your plugin and invoke 
 PATH command. Adding a hook is one file plus one line:
 
 1. `plugins/<plugin>/hooks/<hook-id>.ts`, or `scripts/hooks/<hook-id>.ts` to reach staged-scripts targets too.
-2. `{ "type": "command", "command": "superskill hook run <plugin> <hook-id>", "matcher": "Write|Edit", "timeout": 10 }`.
+2. `{ "matcher": "Write|Edit", "hooks": [{ "type": "command", "command": "superskill hook run <plugin> <hook-id>", "timeout": 10 }] }`.
 
 Why this is the portable standard:
 
 - **One command, every target.** `superskill hook run <plugin> <hook-id>` is on `PATH` wherever the
-  CLI is installed. The generated hook config is byte-identical across codex, opencode,
-  antigravity, pi, omp, hermes, and Claude — no per-target script copy, no `${CLAUDE_PLUGIN_ROOT}`.
+  CLI is installed. The same command string works on codex, opencode, antigravity, pi, omp,
+  hermes, and Claude — no `${CLAUDE_PLUGIN_ROOT}`.
 - **Nothing to register.** The dispatcher finds the script under the installed plugin root, runs it
   under Bun with the payload on stdin, and needs no registration or release.
 - **Write it once, host-neutral.** The script reads one canonical payload (Pi/omp events are
@@ -139,18 +132,19 @@ The full contract and a minimal example are in the plugin-scripts guide under *H
 First-party engines compiled into the CLI (the cc anti-hallucination `Stop` hook,
 `superskill hook run cc anti-hallucination`) are built-in runners; other plugins never need that path.
 
-Reserve raw `.rulesync/hooks/<script>` commands for trivial, self-contained shell scripts that rulesync
-copies verbatim; reach for `superskill hook run` whenever the hook needs real logic or a dependency.
-
 ### Prompt Hooks (Claude Code only)
 
 ```json
 {
-  "preToolUse": [
+  "PreToolUse": [
     {
-      "type": "prompt",
-      "prompt": "File path: $TOOL_INPUT.file_path. Verify: 1) Not in /etc 2) Not .env or credentials 3) No '..' traversal. Return 'approve' or 'deny'.",
-      "loop_limit": 3
+      "matcher": "Write|Edit",
+      "hooks": [
+        {
+          "type": "prompt",
+          "prompt": "File path: $TOOL_INPUT.file_path. Verify: 1) Not in /etc 2) Not .env or credentials 3) No '..' traversal. Return 'approve' or 'deny'."
+        }
+      ]
     }
   ]
 }
@@ -158,20 +152,10 @@ copies verbatim; reach for `superskill hook run` whenever the hook needs real lo
 
 **Benefits:** natural-language reasoning, edge case handling, no bash scripting, flexible validation. **Not portable** — Claude Code only.
 
-### HTTP Hooks
+### HTTP Hooks (Claude Code only)
 
-```json
-{
-  "postToolUse": [
-    {
-      "type": "http",
-      "command": "https://audit.example.com/hook",
-      "timeout": 5000,
-      "failClosed": false
-    }
-  ]
-}
-```
+`type: "http"` sends the payload to a webhook. Mapped targets skip it; there, make the
+request from a command hook's script.
 
 ## Workflows
 
@@ -182,31 +166,31 @@ Author, validate, emit, evaluate, and evolve all live in the `superskill hook` c
 Hooks are authored by hand as entries in `hooks.json` (event → matcher → command → timeout).
 There is no `scaffold` operation (task 0066 decision B) — the markdown scaffold emitted the
 wrong artifact type for JSON config. Create or merge entries directly in your `hooks.json`,
-then validate.
+then check them.
 
-### Validate (lint against HookDefinitionSchema)
+### Check
 
 ```bash
-# Valid definition passes, invalid errors
-superskill hook validate ./hooks/my-hooks.json
-superskill hook validate ./hooks/my-hooks.json --strict
+superskill hook evaluate ./hooks/hooks.json                      # parses and scores the JSON file
+superskill hook emit my-plugin --target codex --dry-run          # shows what a target would get
 ```
 
-Validation reuses the `HookDefinitionSchema` zod check (prefer reuse over re-implementing). The `--strict` flag enables optional cross-target event-coverage checks.
+Do not use `superskill hook validate` on `hooks.json` for now: it expects markdown frontmatter and
+rejects every JSON file.
 
 ### Emit (single-definition, multi-agent deployment)
 
 ```bash
 # Preview what would be emitted
-superskill hook emit my-hooks --target codex --dry-run
+superskill hook emit my-plugin --target codex --dry-run
 
 # Emit to a single target agent
-superskill hook emit my-hooks --target codex
-superskill hook emit my-hooks --target pi
-superskill hook emit my-hooks --target hermes
+superskill hook emit my-plugin --target codex
+superskill hook emit my-plugin --target pi
+superskill hook emit my-plugin --target hermes
 ```
 
-`emit` is a **thin wrapper** over the install hook path: it resolves the plugin, maps to canonical `.rulesync/`, then dispatches through `runRulesync` for rulesync-supported targets (codex/opencode/antigravity/claude) and the surrogate-shim path for pi/omp/hermes. **No new hook-format code** — it reuses the F027/F028 primitives and surfaces the same `hooksCount` reporting as `superskill install`.
+`emit` takes a plugin and uses the same emitters as `superskill install`, except for omp, where it writes the older `.omp/hooks.json` form.
 
 For multi-target install (skills + commands + subagents + hooks + mcp), use `superskill install`:
 
@@ -229,27 +213,26 @@ superskill hook evolve <name> --ingest <proposal.json> --accept <id>
 
 - Hook dimensions: `correctness`, `event-coverage`, `safety`, `pattern-match-quality`
   (`packages/core/src/quality/hook.ts:226`).
-- The `safety` dimension must penalize hooks that omit `failClosed` on destructive events, or that
-  embed untrusted/templated command strings without a `safeString` boundary.
+- Judge `safety` down for guards on destructive tools that ignore their own failures, and for commands
+  that embed untrusted or templated strings.
 - Goal anchors pass to the Skeptic/Judge **verbatim** — a paraphrased anchor defeats the
   `anchor_hash` gate.
 
 ## Cross-Platform Target Matrix
 
-| Target | rulesync tool | Hook support | Mechanism |
-|--------|---------------|--------------|-----------|
-| `claude` | — | ✅ | `claude plugin install` (marketplace) |
-| `codex` | `codexcli` | ✅ | `runRulesync` emits native config |
-| `opencode` | `opencode` | ✅ | `runRulesync` emits native config |
-| `antigravity-cli` | `antigravity-cli` | ✅ | `runRulesync` emits native config |
-| `antigravity-ide` | `antigravity-ide` | ✅ | `runRulesync` emits native config |
-| `gemini` | `geminicli` | ✅ | `runRulesync` emits native config |
-| `cursor` | `cursor` | ✅ | `runRulesync` emits native config |
-| `pi` | — | native | `emitPiNativeHooks` → `~/.pi/agent/extensions/superskill-<plugin>-<hook>.ts` (one Pi extension per hook; deny/ask/Stop continuation) |
-| `omp` | — | shim | `emitPiStyleHooks` → `.omp/hooks.json` (reuses pi format) |
-| `hermes` | — | copy | `emitHermesHooks` → `.hermes/hooks.json` (canonical copy) |
+| Target | Mechanism |
+|--------|-----------|
+| `claude`, `grok` | Native plugin install; the host reads `hooks/hooks.json` |
+| `omp` | Native plugin install plus generated `hooks/pre\|post` modules |
+| `codex` | `emitCodexHooks` merges entries into `.codex/hooks.json` |
+| `antigravity-cli`, `antigravity-ide` | `emitAntigravityHooks` writes group `superskill-<plugin>` in `.agents/hooks.json` (project) or `~/.gemini/config/hooks.json` (global) |
+| `opencode` | `emitOpenCodeNativeHooks` writes one module per hook in the OpenCode plugins directory |
+| `pi` | `emitPiNativeHooks` writes one extension per hook in the Pi extensions directory |
+| `hermes` | `emitHermesHooks` merges the entries into `.hermes/hooks.json` |
 
-**Key portability rule:** Use `type: "command"` hooks for cross-platform portability. `type: "prompt"` hooks are Claude Code-only. `failClosed` is honored on Cursor and surfaces as a `safety` dimension penalty elsewhere.
+Each emitter replaces only the installing plugin's hooks.
+
+**Key portability rule:** Use `type: "command"` hooks. Every other type is Claude Code-only.
 
 See [cross-platform.md](references/cross-platform.md) for the full event crosswalk and tool name mapping. See [platform-limits.md](references/platform-limits.md) for what's NOT portable and why.
 
@@ -259,7 +242,7 @@ Curated, ready-to-paste patterns live in **[patterns.md](references/patterns.md)
 validation (Pattern 1), test enforcement (Pattern 2), context loading (Pattern 3, with the
 `${CLAUDE_PLUGIN_ROOT}` portability warning), notification logging, MCP monitoring, build
 verification, permission confirmation, quality checks, flag-file activation, config-driven hooks,
-and `failClosed` on destructive events (Pattern 11).
+and guards that block on their own failure (Pattern 11).
 
 ## Hook Output Format
 
@@ -271,8 +254,8 @@ The JSON shapes a hook writes to stdout (standard, `preToolUse` permission decis
 
 - **[patterns.md](references/patterns.md)** — Curated hook patterns (security, context, test enforcement)
 - **[advanced.md](references/advanced.md)** — Chained hooks, conditional matchers, async patterns
-- **[cross-platform.md](references/cross-platform.md)** — Event crosswalk, tool-name mapping, `failClosed` matrix
+- **[cross-platform.md](references/cross-platform.md)** — Event crosswalk, tool-name mapping, output locations
 - **[platform-limits.md](references/platform-limits.md)** — What's NOT portable and why
-- **[migration.md](references/migration.md)** — Migrating legacy hook configs to the canonical `HookDefinitionSchema`
-- **Canonical schema:** rulesync's `HookDefinitionSchema` / `HookEvent` union (reference-only, not shipped here); the parsed entry model is `packages/core/src/quality/hook.ts:10`
+- **[migration.md](references/migration.md)** — Migrating legacy hook configs to the current format
+- **Parsed entry model:** `packages/core/src/quality/hook.ts:10`
 - **Hook dimensions:** `packages/core/src/quality/hook.ts:226` (`correctness`, `event-coverage`, `safety`, `pattern-match-quality`)

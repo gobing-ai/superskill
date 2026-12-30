@@ -6,6 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Added
+
+- `superskill mcp` validates, plans, installs, verifies, lists, and uninstalls MCP servers per target, and `superskill install` uses the same ownership records (021a6ecd)
+  <!-- src: apps/cli/src/commands/mcp.ts · confidence: HIGH -->
+
+### Changed
+
+- **BREAKING:** superskill writes skills, commands, and hooks itself; the `rulesync` dependency is gone, and `rulesync` is no longer an install target or hook emitter (a1e0c16a)
+  <!-- src: apps/cli/src/hooks.ts · confidence: HIGH -->
+
+### Fixed
+
+- Remove a plugin's installed hooks when the plugin drops its `hooks.json` (7912ca1d)
+  <!-- src: packages/core/src/mapper.ts · confidence: HIGH -->
+- Report an MCP server as `ready` only when every target that owns it is (4174b307)
+  <!-- src: apps/cli/src/commands/mcp.ts · confidence: HIGH -->
+- Keep an edited Pi hook module when the plugin drops that hook (51cf1666)
+  <!-- src: apps/cli/src/update-plan.ts · confidence: MEDIUM -->
+
 ## [0.4.10] - 2026-12-22
 
 ### Fixed

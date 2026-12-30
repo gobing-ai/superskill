@@ -1,6 +1,6 @@
 ---
 name: cross-platform-hooks
-description: "Cross-platform hook usage guide: event crosswalk, tool name mapping, write-once-deploy-everywhere workflow, and common pitfalls across Claude Code, Codex, OpenCode, Pi, and Gemini CLI."
+description: "Cross-platform hook usage guide: event crosswalk, tool name mapping, write-once-deploy-everywhere workflow, and common pitfalls across Claude Code, Codex, OpenCode, Pi, omp, Antigravity, Hermes, and Grok."
 see_also:
   - cc:cc-hooks
   - cc:cc-hooks/references/patterns
@@ -9,190 +9,115 @@ see_also:
 
 # Cross-Platform Hooks Guide
 
-Write hooks once in the abstract format, deploy to multiple coding agents.
+Write hooks once in the plugin's `hooks/hooks.json` (Claude Code format); `superskill install` writes
+each target's own form.
 
 ## Quick Start
 
-1. Define hooks in `hooks.yaml` (abstract format)
-2. Use `superskill hook validate` to check structure
-3. Platform-specific config generation is handled at install time
+1. Write `hooks/hooks.json` in the plugin (a root `hooks.json` wins when both exist).
+2. Put any logic in `scripts/hooks/<hook-id>.ts` and call it with `superskill hook run <plugin> <hook-id>`.
+3. Preview, then install:
 
 ```bash
-# Validate hook config
-superskill hook validate hooks.yaml
+superskill hook emit my-plugin --target codex --dry-run
+superskill install my-plugin --targets codex,opencode,pi
 ```
 
 ## Event Crosswalk
 
-| Abstract Event | Claude Code | Codex | OpenCode | Pi (pi-hooks) | Gemini CLI |
-|---------------|-------------|-------|----------|---------------|------------|
-| `SessionStart` | `SessionStart` | `session_start` | `session.start` | `SessionStart` | N/A |
-| `SessionEnd` | `SessionEnd` | N/A | `session.end` | `SessionEnd` | N/A |
-| `PreToolUse` | `PreToolUse` | `pre_tool_use` | `tool.execute.before` | `PreToolUse` | `BeforeTool` |
-| `PostToolUse` | `PostToolUse` | `post_tool_use` | `tool.execute.after` | `PostToolUse` | `AfterTool` |
-| `PostToolUseFailure` | N/A | N/A | N/A | `PostToolUseFailure` | N/A |
-| `UserPromptSubmit` | `UserPromptSubmit` | N/A | N/A | `UserPromptSubmit` | N/A |
-| `Stop` | `Stop` | N/A | `session.idle` | `Stop` | `AfterAgent` |
-| `SubagentStop` | `SubagentStop` | N/A | N/A | N/A | N/A |
-| `PreCompact` | `PreCompact` | N/A | N/A | `PreCompact` | N/A |
-| `PostCompact` | N/A | N/A | N/A | `PostCompact` | N/A |
-| `Notification` | `Notification` | N/A | N/A | N/A | N/A |
+What superskill writes for each source event. Claude Code and Grok install the plugin natively and
+read `hooks.json` themselves, so every event their host knows is available there.
 
-**Rules:**
-- Events not supported by a platform are silently skipped with a warning on stderr.
-- `N/A` means the platform has no equivalent event.
+| Source event | Codex | Antigravity (CLI, IDE) | OpenCode | Pi | omp |
+|---|---|---|---|---|---|
+| `PreToolUse` | `PreToolUse` | `PreToolUse` | `execute.before` | `tool_call` | `tool_call` |
+| `PostToolUse` | `PostToolUse` | `PostToolUse` | `execute.after` | `tool_result` | `tool_result` |
+| `SessionStart` | `SessionStart` | `SessionStart` | `session.created` | `session_start` | `session_start` |
+| `UserPromptSubmit` | `UserPromptSubmit` | — | `session.inbox.enqueued` | `input` | — |
+| `Stop` | `Stop` | `Stop` | `session.execution.succeeded` | `agent_end` | `agent_end` |
+| `SessionEnd` | — | — | `location.shutdown` | `session_shutdown` | `session_shutdown` |
+| `PreCompact` | `PreCompact` | — | — | `session_before_compact` | `session_before_compact` |
+
+- `—` means the hook is skipped on that target.
+- Events not listed (`SubagentStop`, `Notification`, …) are skipped on all five.
+- Hermes gets the staged `hooks.json` entries merged into its own file, with no event translation.
 
 ## Tool Name Mapping
 
-| Abstract | Claude Code | Codex | OpenCode | Pi | Gemini |
-|----------|-------------|-------|----------|----|--------|
-| `bash` | `Bash` | `bash` | `bash` | `bash` | `bash` |
-| `read` | `Read` | `read` | `read` | `read` | `read` |
-| `write` | `Write` | `write` | `write` | `write` | `write` |
-| `edit` | `Edit` | `edit` | `edit` | `edit` | `edit` |
-| `grep` | `Grep` | `grep` | `grep` | `grep` | `grep` |
+Write matchers with Claude Code tool names (`Bash`, `Read`, `Write`, `Edit`).
 
-**MCP tools:** Use `mcp__<server>__<tool>` universally. No case conversion needed.
+| Target | What happens to the matcher |
+|---|---|
+| Codex | Written unchanged |
+| OpenCode, Pi | The generated module matches it, ignoring case, against the canonical tool name |
+| Antigravity | Translated: `Bash` → `run_command`, `Read` → `view_file\|read_file`, `Write` → `write_to_file\|write_file`, `Edit` → `replace_file_content\|edit_file` |
 
-## Environment Variables
+Antigravity has no translation for other tool names: those alternatives are dropped, and a hook with
+none left is not written.
 
-> ⚠️ **Plugin-root placeholders are not portable for command hooks.** superskill does **not** rewrite
-> `${CLAUDE_PLUGIN_ROOT}` (or rulesync `$PLUGIN_ROOT`) to a per-target installed plugin root, and it
-> does not copy the referenced script file to non-Claude targets — so a `${CLAUDE_PLUGIN_ROOT}/<script>`
-> command silently fails everywhere except Claude Code. For any non-trivial command hook, register a
-> runner and invoke the PATH command `superskill hook run <plugin> <hook-id>` instead (see
-> `cc:cc-hooks` → "Portable runtime hooks via `superskill hook run`" and Safety Invariant #4). The
-> table below documents the per-target *project-dir* variables (which agents do expose) and is retained
-> for reference only; do not read it as a portability guarantee for `$PLUGIN_ROOT`.
+## Script Paths and Environment Variables
 
-| Abstract | Claude Code | Codex | Pi | Gemini |
-|----------|-------------|-------|----|--------|
-| `$PROJECT_DIR` | `$CLAUDE_PROJECT_DIR` | `$CODEX_PROJECT_DIR` | `$CWD` | `$GEMINI_PROJECT_DIR` |
-| `$PLUGIN_ROOT` | `$CLAUDE_PLUGIN_ROOT` | `$CODEX_PLUGIN_ROOT` | `.` (relative) | `.` (relative) |
+> ⚠️ **`${CLAUDE_PLUGIN_ROOT}` is not portable.** superskill never rewrites it, `$PLUGIN_ROOT` or
+> `$PROJECT_DIR`, and does not copy files from `hooks/` to mapped targets. A
+> `${CLAUDE_PLUGIN_ROOT}/<script>` command therefore fails on every mapped target. Use the PATH command
+> `superskill hook run <plugin> <hook-id>`: it finds the script itself and needs no registration.
+
+The payload's `cwd` field is the portable way to find the project directory.
 
 ## Example: Write Once, Deploy Everywhere
 
-### Abstract hook config (hooks.yaml)
-
-```yaml
-version: "1.0"
-hooks:
-  SessionStart:
-    - matcher: "*"
-      hooks:
-        - type: command
-          command: "bash $PLUGIN_ROOT/hooks/load-context.sh"
-          timeout: 10
-
-  PreToolUse:
-    - matcher: "Bash"
-      hooks:
-        - type: command
-          command: "bash $PLUGIN_ROOT/hooks/validate-bash.sh"
-          timeout: 5
-
-    - matcher: "Write|Edit"
-      hooks:
-        - type: command
-          command: "bash $PLUGIN_ROOT/hooks/validate-write.sh"
-          timeout: 5
-        - type: prompt
-          prompt: "File: $TOOL_INPUT.file_path. Check safety. Return approve/deny."
-          timeout: 15
-
-  Stop:
-    - matcher: "*"
-      hooks:
-        - type: command
-          command: "bash $PLUGIN_ROOT/hooks/check-tests.sh"
-          timeout: 30
-```
-
-### Generated: Claude Code (.claude/settings.json)
+### Source: `hooks/hooks.json`
 
 ```json
 {
   "hooks": {
-    "SessionStart": [{ "matcher": "*", "hooks": [{ "type": "command", "command": "bash $CLAUDE_PLUGIN_ROOT/hooks/load-context.sh", "timeout": 10 }] }],
     "PreToolUse": [
-      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "bash $CLAUDE_PLUGIN_ROOT/hooks/validate-bash.sh", "timeout": 5 }] },
-      { "matcher": "Write|Edit", "hooks": [
-        { "type": "command", "command": "bash $CLAUDE_PLUGIN_ROOT/hooks/validate-write.sh", "timeout": 5 },
-        { "type": "prompt", "prompt": "File: $TOOL_INPUT.file_path. Check safety. Return approve/deny.", "timeout": 15 }
-      ]}
+      {
+        "matcher": "Bash",
+        "hooks": [{ "type": "command", "command": "superskill hook run my-plugin bash-guard", "timeout": 5 }]
+      }
     ],
-    "Stop": [{ "matcher": "*", "hooks": [{ "type": "command", "command": "bash $CLAUDE_PLUGIN_ROOT/hooks/check-tests.sh", "timeout": 30 }] }]
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "superskill hook run my-plugin check-tests", "timeout": 30 }] }
+    ]
   }
 }
 ```
 
-### Generated: Pi (.pi/settings.json)
+### What each target gets
 
-```json
-{
-  "hooks": {
-    "SessionStart": [{ "matcher": "*", "hooks": [{ "type": "command", "command": "bash ./hooks/load-context.sh", "timeout": 10 }] }],
-    "PreToolUse": [
-      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "bash ./hooks/validate-bash.sh", "timeout": 5 }] },
-      { "matcher": "Write|Edit", "hooks": [{ "type": "command", "command": "bash ./hooks/validate-write.sh", "timeout": 5 }] }
-    ],
-    "Stop": [{ "matcher": "*", "hooks": [{ "type": "command", "command": "bash ./hooks/check-tests.sh", "timeout": 30 }] }]
-  }
-}
-```
+| Target | Project install | Global install |
+|---|---|---|
+| Codex | Entries merged into `.codex/hooks.json` | `~/.codex/hooks.json` |
+| Antigravity | Group `superskill-my-plugin` in `.agents/hooks.json` | `~/.gemini/config/hooks.json` |
+| OpenCode | One module per hook in `.opencode/plugins/` | `~/.config/opencode/plugins/` |
+| Pi | One module per hook in `.pi/extensions/` | `~/.pi/agent/extensions/` |
+| Hermes | Entries merged into `.hermes/hooks.json` | `~/.hermes/hooks.json` |
+| Claude Code, omp, Grok | Native plugin install; omp also gets generated `hooks/pre\|post` modules | same |
 
-**Note:** The `type: "prompt"` hook is skipped on Pi with a warning. Only `type: "command"` hooks are portable.
-
-### Generated: Gemini CLI (.gemini/settings.json)
-
-```json
-{
-  "hooks": {
-    "BeforeTool": [
-      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "bash ./hooks/validate-bash.sh", "timeout": 5 }] },
-      { "matcher": "Write|Edit", "hooks": [{ "type": "command", "command": "bash ./hooks/validate-write.sh", "timeout": 5 }] }
-    ],
-    "AfterAgent": [{ "matcher": "*", "hooks": [{ "type": "command", "command": "bash ./hooks/check-tests.sh", "timeout": 30 }] }]
-  }
-}
-```
-
-**Note:** `SessionStart` is not supported on Gemini and is silently skipped.
+Reinstalling replaces only this plugin's hooks. Your own hooks and other plugins' hooks stay.
 
 ## Common Pitfalls
 
 ### 1. Using `type: "prompt"` hooks everywhere
 
-Prompt hooks are Claude Code-only. If you need cross-platform portability, use `type: "command"` hooks that invoke an LLM CLI:
+Only `type: "command"` hooks are written to mapped targets; `prompt`, `http` and `agent` hooks are
+skipped. For the same effect, call an LLM CLI from a command hook's script.
 
-```yaml
-# Not portable:
-- type: prompt
-  prompt: "Validate this command"
+### 2. Relying on fields that are not carried
 
-# Portable alternative:
-- type: command
-  command: "claude -p 'Validate this command: $TOOL_INPUT' --max-tokens 100"
-  timeout: 30
-```
+Mapped targets get the matcher, command and timeout. `if`, `failClosed` and `loop_limit` are dropped,
+so put any such condition inside the script.
 
-### 2. Hardcoding platform-specific env vars
+### 3. Giving `timeout` in milliseconds
 
-Never use `$CLAUDE_PROJECT_DIR` in abstract hooks. Use `$PROJECT_DIR` — the emitter replaces it.
+It is in seconds. `5000` means 83 minutes, not 5 seconds.
 
-### 3. Expecting all events on all platforms
+### 4. Expecting all events on all platforms
 
-Check the event crosswalk before designing hooks. `PostToolUseFailure` only exists on Pi. `Notification` only exists on Claude Code.
+Check the crosswalk before relying on `UserPromptSubmit`, `SessionEnd` or `PreCompact`.
 
-### 4. Case-sensitive matchers
+### 5. Expecting `Stop` to block everywhere
 
-Claude Code matchers use PascalCase (`Bash`, `Write`). Pi uses lowercase (`bash`, `write`). The abstract format accepts either — emitters translate automatically.
-
-### 5. Forgetting to install pi-hooks
-
-Pi requires the `@hsingjui/pi-hooks` extension:
-```bash
-pi install npm:@hsingjui/pi-hooks
-```
-
-Without it, `.pi/settings.json` hooks are ignored.
+OpenCode runs the hook but cannot keep the session going. See
+[platform-limits.md](platform-limits.md).

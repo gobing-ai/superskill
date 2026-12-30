@@ -73,8 +73,8 @@ async function evolveHook(
  * native emitters for codex/opencode/antigravity and
  * {@link emitHooksForSurrogateTarget} for pi/omp/hermes.
  *
- * Surrogate-source selection: `omp` reuses the pi rulesync output, `hermes`
- * reuses the opencode output (see ADR-010).
+ * Surrogate-source selection: `omp` reuses the pi staged input, `hermes`
+ * reuses the opencode staged input (see ADR-010).
  */
 async function emitHook(
     name: string,
