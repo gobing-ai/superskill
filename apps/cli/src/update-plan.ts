@@ -52,7 +52,7 @@ import {
     resolveRootKindForDir,
     selectStagedMagents,
 } from './install-transaction';
-import { emitPiNativeHooks, piExtensionsDir, prunePiShimHooks } from './pi-hooks';
+import { emitPiNativeHooks, piExtensionsDir, piHookModulePrefix, prunePiShimHooks } from './pi-hooks';
 import { readScriptStamp, SCRIPT_STAMP_FILENAME, type ScriptStampV1, snapshotScriptRootFiles } from './script-stamp';
 
 /** Rulesync-backed targets that emit via `runRulesync`. */
@@ -504,8 +504,8 @@ function installedHasClass(
                     key === '.gemini/config/hooks.json' ||
                     key === '.hermes/hooks.json' ||
                     key.startsWith(`.pi/agent/plugins/${manifest.plugin}/`) ||
-                    key.startsWith(`.pi/agent/extensions/${manifest.plugin}-`) ||
-                    key.startsWith(`.pi/extensions/${manifest.plugin}-`),
+                    key.startsWith(`.pi/agent/extensions/${piHookModulePrefix(manifest.plugin)}`) ||
+                    key.startsWith(`.pi/extensions/${piHookModulePrefix(manifest.plugin)}`),
             );
         }
         case 'mcp': {
@@ -1199,8 +1199,8 @@ function ownedPathWouldBeRemoved(
     if (target === 'pi') {
         if (relPath.startsWith(`.pi/agent/plugins/${manifest.plugin}/`)) return true;
         if (
-            relPath.startsWith(`.pi/agent/extensions/${manifest.plugin}-`) ||
-            relPath.startsWith(`.pi/extensions/${manifest.plugin}-`)
+            relPath.startsWith(`.pi/agent/extensions/${piHookModulePrefix(manifest.plugin)}`) ||
+            relPath.startsWith(`.pi/extensions/${piHookModulePrefix(manifest.plugin)}`)
         ) {
             return true;
         }

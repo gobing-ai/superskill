@@ -190,6 +190,11 @@ export function prunePiShimHooks(outputRoot: string, global: boolean, plugin: st
     return true;
 }
 
+/** File-name prefix of the hook modules generated for `plugin`. */
+export function piHookModulePrefix(plugin: string): string {
+    return `superskill-${plugin.replace(/[^a-zA-Z0-9_-]/g, '')}-`;
+}
+
 /**
  * Emit `plugin`'s hooks as native Pi extension modules (see the module doc). Reads
  * `<rulesyncDir>/hooks.json`, applies the per-target policy for `pi`, removes the plugin's previous
@@ -215,7 +220,7 @@ export function emitPiNativeHooks(
     const files: string[] = [];
     const used = new Set<string>();
     for (const hook of hooks) {
-        const base = `superskill-${plugin.replace(/[^a-zA-Z0-9_-]/g, '')}-${hook.name}`;
+        const base = `${piHookModulePrefix(plugin)}${hook.name}`;
         let stem = base;
         for (let ordinal = 2; used.has(stem); ordinal++) stem = `${base}-${ordinal}`;
         used.add(stem);

@@ -714,6 +714,45 @@ describe('update-plan (task 0175)', () => {
         expect(readFileSync(join(scope, '.pi', 'agent', 'settings.json'), 'utf-8')).not.toContain('plugins/piext');
     });
 
+    it('keeps a locally edited Pi hook module when upstream drops that hook', async () => {
+        const root = makeTemp('update-plan-pi-hook-drop-');
+        const { pluginRoot, market } = createRichPlugin(root);
+        const hook = (command: string) => [{ matcher: 'Bash', hooks: [{ type: 'command', command }] }];
+        const writeHooks = (hooks: Record<string, unknown>) =>
+            writeFileSync(join(pluginRoot, 'hooks.json'), JSON.stringify({ hooks }));
+        writeHooks({ PreToolUse: hook('echo pre'), PostToolUse: hook('echo post') });
+        const scope = makeTemp('update-plan-pi-hook-drop-scope-');
+        const stdout = spyOn(process.stdout, 'write').mockImplementation(() => true);
+        await executeInstall('rich', ['pi'], {
+            marketplacePath: market,
+            global: false,
+            dryRun: false,
+            verbose: false,
+            outputRoot: scope,
+        });
+        const hookModules = () =>
+            Object.keys(readInstallManifest(installManifestPath(scope, 'pi', 'rich')).installed.files).filter((f) =>
+                f.includes('extensions/superskill-rich-'),
+            );
+        const before = hookModules();
+        expect(before).toHaveLength(2);
+
+        writeHooks({ PostToolUse: hook('echo post') });
+        const dropped = join(scope, before.find((f) => f.endsWith('superskill-rich-pre.ts')) ?? 'missing');
+        const edited = `${readFileSync(dropped, 'utf-8')}// local edit\n`;
+        writeFileSync(dropped, edited);
+        const code = await executeUpdate(
+            'rich',
+            ['pi'],
+            { check: false, global: false, outputRoot: scope },
+            { listBundledPlugins: () => [] },
+        );
+        stdout.mockRestore();
+
+        expect(code).not.toBe(0);
+        expect(existsSync(dropped) ? readFileSync(dropped, 'utf-8') : 'deleted').toBe(edited);
+    });
+
     it('R2 remediation: applies clean v1->v2 update for standalone hermes in both project and global scopes', async () => {
         const root = makeTemp('update-plan-hermes-apply-');
         const { pluginRoot, market } = createRichPlugin(root, 'herm', '1.0.0');
