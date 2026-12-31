@@ -209,7 +209,11 @@ export function decideMcpRemove(input: McpRemoveDecisionInput): McpRemoveDecisio
         return { action: 'unchanged', owners };
     }
     if (input.record === undefined) return { action: 'conflict', reason: 'unowned-entry' };
-    if (input.liveEntryDigest === null || input.liveEntryDigest !== input.record.renderedDigest) {
+    // Detaching an external registration never mutates the live entry.
+    if (
+        !input.record.external &&
+        (input.liveEntryDigest === null || input.liveEntryDigest !== input.record.renderedDigest)
+    ) {
         return { action: 'conflict', reason: 'externally-edited' };
     }
     if (!input.record.owners.some((owner) => sameOwner(owner, input.owner))) {

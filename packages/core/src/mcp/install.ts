@@ -117,7 +117,7 @@ function liveEntryState(
     format: 'jsonc' | 'toml',
     container: string,
     name: string,
-    externalTarget?: InstallTarget,
+    policyTarget?: InstallTarget,
 ): { present: boolean; digest: string | null; revision: string | null; malformed?: true } {
     if (!existsSync(file)) return { present: false, digest: null, revision: null };
     const text = readFileSync(file, 'utf-8');
@@ -126,11 +126,11 @@ function liveEntryState(
         const table = parseMcpConfig(text, format)[container];
         if (table !== null && typeof table === 'object' && Object.hasOwn(table, name)) {
             const entry = (table as Record<string, unknown>)[name];
-            // Only external entries retain host-owned policy outside the launch definition.
+            // Ignore host policy only for adoption or reapplying an identical launch definition.
             if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
                 const fields = entry as Record<string, unknown>;
-                if (externalTarget === 'codex') delete fields.tools;
-                if (externalTarget === 'opencode' && fields.enabled === true) delete fields.enabled;
+                if (policyTarget === 'codex') delete fields.tools;
+                if (policyTarget === 'opencode' && fields.enabled === true) delete fields.enabled;
             }
             return {
                 present: true,
@@ -421,12 +421,16 @@ export function installMcpSource(options: McpOperationOptions): McpOperationResu
             const key = ownershipKey(plannedFile);
             const record = findOwnershipEntry(ownership, key, definition.name);
             const adopting = options.adopt && !record && (target === 'codex' || target === 'opencode');
+            const definitionDigest = mcpDefinitionDigest(definition);
+            const renderedDigest = mcpRenderedDigest(rendered.clientEntry);
+            const reapplying =
+                record?.definitionDigest === definitionDigest && record.renderedDigest === renderedDigest;
             const live = liveEntryState(
                 plannedFile,
                 rendered.format,
                 rendered.container,
                 definition.name,
-                adopting || record?.external ? target : undefined,
+                adopting || record?.external || reapplying ? target : undefined,
             );
             const blocked = recoveryBlocked(recovery, plannedFile);
             if (blocked !== undefined) {
@@ -450,8 +454,6 @@ export function installMcpSource(options: McpOperationOptions): McpOperationResu
                 });
                 continue;
             }
-            const definitionDigest = mcpDefinitionDigest(definition);
-            const renderedDigest = mcpRenderedDigest(rendered.clientEntry);
             const owner: McpOwnershipOwner = { target, source: options.sourceLabel };
             const binding: McpOwnershipEntry | undefined =
                 adopting && live.digest === renderedDigest
@@ -495,8 +497,7 @@ export function installMcpSource(options: McpOperationOptions): McpOperationResu
             // Task 0189: a plan revision applies only to targets this operation would write; an
             // unchanged owned entry needs no write, so plan drift on its file is harmless.
             if (
-                (binding || decision.action !== 'unchanged') &&
-                !dryRun &&
+                (binding || (!dryRun && decision.action !== 'unchanged')) &&
                 planDrift(options.plan, definition.name, target, plannedFile, live.revision)
             ) {
                 outcomes.push({
@@ -520,7 +521,7 @@ export function installMcpSource(options: McpOperationOptions): McpOperationResu
                 outcomes.push({ ...base, path: plannedFile, action: 'unchanged', revision: live.revision });
                 continue;
             }
-            if (dryRun) {
+            if (dryRun && !binding) {
                 outcomes.push({ ...base, path: plannedFile, action: decision.action, revision: live.revision });
                 continue;
             }
@@ -548,8 +549,10 @@ export function installMcpSource(options: McpOperationOptions): McpOperationResu
                 continue;
             }
             if (binding) {
-                ownership = upsertOwnershipEntry(ownership, binding);
-                writeMcpOwnership(options.scopeRoot, ownership);
+                if (!dryRun) {
+                    ownership = upsertOwnershipEntry(ownership, binding);
+                    writeMcpOwnership(options.scopeRoot, ownership);
+                }
                 outcomes.push({ ...base, path: plannedFile, action: 'unchanged', revision: live.revision });
                 continue;
             }
@@ -832,13 +835,7 @@ export function uninstallMcpSource(options: McpOperationOptions): McpOperationRe
             const rendered = renderMcpEntry(target, definition);
             const key = ownershipKey(plannedFile);
             const record = findOwnershipEntry(ownership, key, rawDefinition.name);
-            const live = liveEntryState(
-                plannedFile,
-                rendered.format,
-                rendered.container,
-                rawDefinition.name,
-                record?.external ? target : undefined,
-            );
+            const live = liveEntryState(plannedFile, rendered.format, rendered.container, rawDefinition.name);
             const blocked = recoveryBlocked(recovery, plannedFile);
             if (blocked !== undefined) {
                 outcomes.push({
