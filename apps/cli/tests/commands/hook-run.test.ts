@@ -572,6 +572,22 @@ describe('hook run — cc/anti-hallucination (Stop, canonical output contract)',
         expect(allowed.code).toBe(0);
     });
 
+    it('credits Codex line links for a version claim but rejects host and heading fragments', async () => {
+        const check = async (target: string) => {
+            const stdin = JSON.stringify({
+                last_assistant_message: `The published 0.4.89 package lacks this. [Code](${target})`,
+            });
+            const result = await capture('cc', 'anti-hallucination', {}, stdin);
+            expect(result.code).toBe(0);
+            return JSON.parse(result.out);
+        };
+        for (const target of ['example.com#L12', 'docs/api.md#usage', 'src/api.ts#L0', 'src/api.ts#L12-extra']) {
+            expect((await check(target)).decision).toBe('block');
+        }
+        expect(await check('src/caller-registry.ts#L176')).toEqual({});
+        expect(await check('/repo/src/api.ts#L12-L20')).toEqual({});
+    });
+
     it('honors SUPERSKILL_AH_MODE from the injected env: off allows, shadow blocks, invalid warns on stderr only', async () => {
         const args = JSON.stringify({
             messages: [

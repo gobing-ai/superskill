@@ -55,14 +55,14 @@ const SOURCE_PATTERNS = [
     /https?:\/\/[^\s)]+/i, // Any HTTP/HTTPS URL
     /\*\*Source\*\*:\s*[^\n]+/i, // Markdown bold Source:
     // (0079) file:line anchor — the canonical in-repo citation form, e.g. `ah_guard.ts:288`
-    // or `foo.ts:12-20`. Requires a letter extension to avoid matching decimals like 94.87.
+    // or `foo.ts:12-20`, including Codex links like `foo.ts#L12-L20`. Requires a letter extension to avoid matching decimals like 94.87.
     // The TLD denylist keeps `example.com:8080` / `foo.test:1` from passing as a citation. It is a
     // denylist rather than a code-extension allowlist on purpose: a missed extension would
     // *uncredit* a real citation and block an evidenced reply (the 0079 failure mode), whereas no
     // source file ends in `.com`/`.io`/`.dev`/`.xyz`, so excluding TLDs cannot cost a legitimate
     // anchor. Expand the denylist when a host:port form is observed clearing the gate.
     // TLD denylist only — never include real source extensions (ts/js/py/go/rs/sh/pl/…).
-    /\b[a-zA-Z][a-zA-Z0-9_-]*\.(?!(?:com|org|net|edu|gov|mil|io|dev|app|ai|co|info|biz|local|me|us|uk|cn|jp|de|fr|xyz|test|cloud|tech|site|online|store|shop|blog|tv|cc|pro|name|to|ly|gg|fm|au|ca|br|ru|kr|tw|hk|sg|nz|za|mx|es|it|nl|se|no|fi|ch|at|be|ie|pt|cz|ro|hu|tr|il|sa|ae|th|vn|ph|my|pk|bd|ng|eg|ar|cl|pe):)[a-zA-Z0-9]+:\d+(?:-\d+)?/,
+    /\b[a-zA-Z][a-zA-Z0-9_-]*\.(?!(?:com|org|net|edu|gov|mil|io|dev|app|ai|co|info|biz|local|me|us|uk|cn|jp|de|fr|xyz|test|cloud|tech|site|online|store|shop|blog|tv|cc|pro|name|to|ly|gg|fm|au|ca|br|ru|kr|tw|hk|sg|nz|za|mx|es|it|nl|se|no|fi|ch|at|be|ie|pt|cz|ro|hu|tr|il|sa|ae|th|vn|ph|my|pk|bd|ng|eg|ar|cl|pe)[:#])[a-zA-Z0-9]+(?::\d+(?:-\d+)?|#L[1-9]\d*(?:-L[1-9]\d*)?(?![\w-]))/,
     // (0079) explicit exit-code line, e.g. "exit 0", "exit code 1" — evidence a command ran.
     // Prose forms count too ("the gate exits 1", "exited with code 2"); a bare "exits" does not.
     /\bexit(?:s|ed)?\s+(?:with\s+)?(?:code:?\s*)?\d+\b/i,
