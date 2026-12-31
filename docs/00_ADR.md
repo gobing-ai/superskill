@@ -2,9 +2,9 @@
 doc: 00_ADR
 owns: WHY — which cross-cutting decision was made, and the one-line reason
 authority: authoritative
-version: 1.23.0
+version: 1.24.0
 owner: Robin Min
-updated_at: 2026-12-29
+updated_at: 2026-12-31
 read_before: any structural change; add a dated entry before diverging from a decision
 edit_rules: 99 §6.1
 sync: [T1, T2]
@@ -960,3 +960,15 @@ an entry at all.
 **Amendment (2026-12-29, G7 shipped).** Implemented across tasks 0190–0193 (following MCP departure in 0186): pinned `rulesync@8.29.0` during transition (0190); native per-plugin OpenCode 2.x hook modules and legacy `rulesync-hooks.js` retirement (0191); owner-keyed Codex and Antigravity hook merge, `antigravity` host adapter, and fail-closed unreadable-file handling including Hermes (0192 — live `agy` 1.6.5 run unverified due to interactive OAuth); native `packages/core/src/skill-writer.ts` with golden-fixture parity, deleting `packages/core/src/rulesync.ts` and removing `rulesync` from manifests and `bun.lock` (0193). `vendors/rulesync` remains read-only reference.
 
 **Detail:** 03 §Conversion pipeline; [G7](features/G7_own-target-output-and-retire-rulesync.md) (tasks 0190–0193); MCP under ADR-047 (task 0186).
+
+---
+
+## ADR-049: Optional SkillSpector pre-install scan; never gate on the aggregate score
+
+**Status:** Accepted · **Date:** 2026-12-31
+
+**Decision.** `superskill install --scan` is opt-in and off by default. SkillSpector is a soft PATH dependency; superskill never bundles Python. The scan runs on the marketplace plugin source before any target write, always with `--no-llm` unless `--scan-llm` is explicit. Gate only on CRITICAL/HIGH findings that SkillSpector's native baseline did not suppress. Record the 0–100 score; never act on it. Shipped `.skillspector-baseline.yaml` files apply only for trusted gobing-ai marketplaces. Scan-blocked installs exit 3.
+
+**Why.** SkillSpector `skillspector@2.14.0` scores first-party plugins 100/100, so the aggregate score cannot gate installs. A plugin-supplied baseline can hide findings, so third-party shipped baselines stay ignored.
+
+**Detail:** 04 § Phase 1 install surface; `apps/cli/src/skillspector-scan.ts`.

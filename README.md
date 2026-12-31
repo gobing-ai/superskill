@@ -63,6 +63,9 @@ Requires [Bun](https://bun.sh/) ≥ 1.4.3. See [Installation guide](docs/help/in
 # Install the bundled cc plugin to every supported target
 superskill install cc --targets all
 
+# Optional SkillSpector scan of the plugin source before writing targets
+superskill install cc --scan
+
 # Install cc plus the team-stark-children main-agent config
 superskill install cc --magent team-stark-children
 
@@ -148,7 +151,7 @@ See [entity locations](docs/help/entity_locations.md) for the exact install dire
 | `magent`  | Manage main-agent configurations                                                                   | [cmd_magent.md](docs/help/cmd_magent.md)                                       |
 | `mcp`     | Validate, plan, install, verify, and uninstall MCP servers across target agents                    | [cmd_mcp.md](docs/help/cmd_mcp.md)                                             |
 | `script`  | Run / resolve / build portable twins for plugin scripts (`run`, `path`, `convert`)                 | [how to organize](docs/help/how_to_organize_scripts_for_plugin_development.md) |
-| `doctor`  | Read-only health check for the `grok-bot` Sand target (`--targets grok-bot [--json]`)              | [entity locations](docs/help/entity_locations.md)                              |
+| `doctor`  | SkillSpector scan health for installed plugins, or grok-bot Sand check with `--targets grok-bot` | [cmd_install.md](docs/help/cmd_install.md)                                     |
 
 The five type commands share a common lifecycle: **scaffold → validate → evaluate → refine → evolve**, with type-specific quality dimensions and rubrics.
 

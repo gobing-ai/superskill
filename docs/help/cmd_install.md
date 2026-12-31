@@ -26,6 +26,13 @@ superskill install [options] <plugin>
 | `--dry-run` | Preview the install without writing files. | `false` |
 | `--verbose` | Print each pipeline step and file copy. | `false` |
 | `--prune` | Remove leftover dest skill dirs matching `<plugin>-*` on flattened skills dests (`~/.agents/skills/`, `~/.config/opencode/skills/`, `~/.gemini/*/skills/`, `~/.hermes/skills/`) and replace remaining `<plugin>-*` dirs so intra-dir leftovers disappear. Shared skills roots stay multi-plugin — only the installing plugin's dirs are touched; other plugins' `cc-*`/`wt-*` dirs are never deleted. Native plugin-tree dests (`claude`, `grok`, `omp`) own their own trees and are pruned by their host plugin CLIs, not by this flag. Default install (no `--prune`) stays additive. | `false` |
+| `--scan` | Opt-in SkillSpector scan of the marketplace plugin source before any target write. Requires `skillspector` on PATH (`uv tool install --python 3.13 skillspector`). Always passes `--no-llm` unless `--scan-llm` is set. | `false` |
+| `--scan-llm` | Enable SkillSpector semantic mode. Sends plugin file contents to a model. | `false` |
+| `--scan-policy <warn\|block>` | `warn` continues after scanner failures or new findings; `block` exits 3 and writes no targets. | `warn` |
+| `--scan-fail-on <critical\|high>` | Count only findings SkillSpector's native baseline did not suppress. The 0–100 score is recorded, never gated. | `critical` |
+| `--scan-timeout <seconds>` | Scan deadline. Timeout records the plugin as unscanned (`warn` continues, `block` exits 3). | `300` |
+| `--scan-baseline-dir <path>` | Local reviewed per-plugin baselines. `--scan-update-baseline` writes here. | `<home>/.superskill/scan-baselines` |
+| `--scan-update-baseline` | Refresh the local baseline for this plugin, then scan. Implies `--scan`. | `false` |
 
 Project-local `superskill.jsonc` may provide plugin paths, targets, and feature defaults. The parser
 accepts JSONC comments and trailing commas. Explicit `--marketplace` and `--targets` flags win;
@@ -63,7 +70,14 @@ superskill install cc --marketplace https://github.com/gobing-ai/superskill --ve
 
 # Remove leftover dest skill dirs for this plugin only (renamed/deleted skills)
 superskill install cc --targets codex,pi --prune
+
+# Opt-in SkillSpector scan before writing targets (static mode; score is recorded, not gated)
+superskill install cc --scan
+superskill install cc --scan --scan-policy block --scan-fail-on high
+superskill install cc --scan --scan-update-baseline
 ```
+
+`--scan` looks up `skillspector` on PATH and never bundles Python. Static mode sends dependency names and versions to OSV.dev; set `SKILLSPECTOR_OSV_DB_PATH` to a local snapshot directory for offline use. `--scan-llm` sends plugin file contents to a model. A `.skillspector-baseline.yaml` shipped inside a plugin is applied only for trusted gobing-ai marketplaces; third-party shipped baselines are ignored. Local reviewed baselines live in `--scan-baseline-dir`. JSON and SARIF reports write to `<scope>/.superskill/scans/<plugin>/`. `superskill doctor` (no `--targets`) lists installed plugins that are unscanned, scanned against an older content hash, or have new CRITICAL/HIGH findings vs the baseline.
 
 ### Exit codes
 
@@ -72,6 +86,7 @@ superskill install cc --targets codex,pi --prune
 | 0 | Success |
 | 1 | The install failed |
 | 2 | Invalid flag combination, or an MCP server conflicted with an entry superskill does not own. On a conflict the rest of the plugin is installed and your entry is left as it was; `--dry-run` reports it too |
+| 3 | `--scan-policy block` refused the plugin (missing scanner, timeout, scanner error, or new CRITICAL/HIGH findings not in the baseline) |
 
 To clear a conflict, rename or remove the existing entry in the config file named in the output, then install again.
 

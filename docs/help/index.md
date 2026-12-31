@@ -22,7 +22,7 @@ Two layers:
 
 | Document | Covers |
 |----------|--------|
-| [`install` command](cmd_install.md) | Distribute a plugin to target agents |
+| [`install` command](cmd_install.md) | Distribute a plugin to target agents, including opt-in `--scan` |
 | [`agent` command](cmd_agent.md) | Manage subagent definitions |
 | [`skill` command](cmd_skill.md) | Manage skill definitions (includes `package`, `migrate`) |
 | [`command` command](cmd_command.md) | Manage slash command definitions |
@@ -45,7 +45,8 @@ Two layers:
 
 ```
 superskill
-├── install <plugin>          # distribute a plugin to target agents
+├── install <plugin>          # distribute a plugin to target agents (`--scan` optional)
+├── doctor                    # scan health, or grok-bot with --targets grok-bot
 ├── agent <op> <name>         # subagent definitions
 ├── skill <op> <name>         # skill definitions (+ package, migrate)
 ├── command <op> <name>       # slash command definitions

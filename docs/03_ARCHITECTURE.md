@@ -2,10 +2,10 @@
 doc: 03_ARCHITECTURE
 owns: HOW — module boundaries, data flow, runtime model, invariants, rationale-in-depth
 authority: derived
-version: 2.29.0
+version: 2.30.0
 derived_from: [00_ADR, 01_PRD]
 owner: Robin Min
-updated_at: 2026-12-30
+updated_at: 2026-12-31
 read_before: cross-module, seam, or schema work
 edit_rules: 99 §6.4
 sync: [T1]
@@ -199,10 +199,11 @@ packages/core/src/                # ── Reusable domain logic (@gobing-ai/sup
 └── index.ts                      # Public API barrel (structured results, typed errors; no process/stdout)
 
 apps/cli/src/                     # ── CLI app (@gobing-ai/superskill) ──
+├── skillspector-scan.ts          # opt-in SkillSpector pre-install scan, baseline, cache (ADR-049)
 ├── commands/                     # ── Command CLI entry handlers ──
 │   ├── agent.ts                  # superskill agent subcommands
 │   ├── command.ts                # superskill command subcommands
-│   ├── doctor.ts                 # read-only grok-bot Sand root / catalog inspection (task 0128)
+│   ├── doctor.ts                 # grok-bot Sand inspection + SkillSpector scan health (task 0128, ADR-049)
 │   ├── helpers.ts                # common options, target resolution, and operation runners
 │   ├── hook-run.ts               # hook runtime: built-in runner, else the plugin's hooks/<id> script
 │   ├── hook.ts                   # superskill hook subcommands

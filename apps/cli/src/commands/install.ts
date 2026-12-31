@@ -139,6 +139,7 @@ import {
     prunePiShimHooks,
 } from '../pi-hooks';
 import { SCRIPT_STAMP_FILENAME, snapshotScriptRootFiles, writeScriptStamp } from '../script-stamp';
+import { runPreInstallScan, ScanBlockedError, type ScanInstallOptions } from '../skillspector-scan';
 import { cliVersion } from '../version';
 import { createGrokBotRegisterAction, type GrokBotRegisterActionArgs } from './install-post-actions';
 
@@ -192,6 +193,32 @@ export function registerInstall(program: Command): void {
         .option(
             '--bot-unmet <mode>',
             "grok-bot only: policy for entries needing an undeclared runtime — 'exclude' (default) or 'degrade'",
+        )
+        .option('--scan', 'Run an opt-in SkillSpector scan of the plugin source before writing any target', false)
+        .option(
+            '--scan-llm',
+            'Allow SkillSpector semantic mode (sends plugin file contents to a model). Default scan is --no-llm.',
+            false,
+        )
+        .option(
+            '--scan-policy <warn|block>',
+            'Scan policy when findings or scanner failures occur (default: warn)',
+            'warn',
+        )
+        .option(
+            '--scan-fail-on <critical|high>',
+            'Count new findings at this severity or above after baseline suppression (default: critical)',
+            'critical',
+        )
+        .option('--scan-timeout <seconds>', 'SkillSpector scan deadline in seconds (default: 300)', '300')
+        .option(
+            '--scan-baseline-dir <path>',
+            'Directory of locally reviewed per-plugin SkillSpector baselines (default: <home>/.superskill/scan-baselines)',
+        )
+        .option(
+            '--scan-update-baseline',
+            'Refresh the local SkillSpector baseline for this plugin, then scan. Implies --scan.',
+            false,
         )
         .action(async (plugin, options) => {
             try {
@@ -254,6 +281,7 @@ export function registerInstall(program: Command): void {
                 }
                 const marketplaceSource = options.marketplaceSource as MarketplaceSource | undefined;
                 const configuredPlugin = config.plugins.find((entry) => entry.name === plugin);
+                const scan = parseScanInstallOptions(options);
                 let mcpConflict = false;
                 await executeInstall(plugin, targets, {
                     marketplacePath: options.marketplace,
@@ -273,6 +301,7 @@ export function registerInstall(program: Command): void {
                     magent: options.magent as string | undefined,
                     listMagents: options.listMagents === true,
                     marketplaceSource,
+                    scan,
                     onMcpConflict: () => {
                         mcpConflict = true;
                     },
@@ -285,6 +314,10 @@ export function registerInstall(program: Command): void {
                     process.exitCode = 2;
                 }
             } catch (err) {
+                if (err instanceof ScanBlockedError) {
+                    echoError(`Error: ${err.message}`);
+                    process.exit(err.exitCode);
+                }
                 echo(`Error: ${err instanceof Error ? err.message : String(err)}`);
                 process.exit(1);
             }
@@ -322,6 +355,61 @@ export interface InstallOptions {
     updateGuard?: InstallUpdateGuard;
     /** Called when an MCP server was left out because of a conflict; the rest of the install still commits. */
     onMcpConflict?: () => void;
+    /** Opt-in SkillSpector pre-install scan. Omitted or `enabled: false` leaves install unchanged. */
+    scan?: ScanInstallOptions;
+}
+
+/** Parse and validate `--scan*` flags. Scan-only flags without `--scan` are usage errors, except `--scan-update-baseline` which implies `--scan`. */
+export function parseScanInstallOptions(options: {
+    scan?: boolean;
+    scanLlm?: boolean;
+    scanPolicy?: string;
+    scanFailOn?: string;
+    scanTimeout?: string;
+    scanBaselineDir?: string;
+    scanUpdateBaseline?: boolean;
+}): ScanInstallOptions | undefined {
+    const updateBaseline = options.scanUpdateBaseline === true;
+    const enabled = options.scan === true || updateBaseline;
+    const scanFlagUsed =
+        options.scanLlm === true ||
+        (options.scanPolicy !== undefined && options.scanPolicy !== 'warn') ||
+        (options.scanFailOn !== undefined && options.scanFailOn !== 'critical') ||
+        (options.scanTimeout !== undefined && options.scanTimeout !== '300') ||
+        options.scanBaselineDir !== undefined;
+    if (!enabled) {
+        if (scanFlagUsed) {
+            echoError(
+                'Error: --scan-llm, --scan-policy, --scan-fail-on, --scan-timeout, and --scan-baseline-dir require --scan',
+            );
+            process.exit(2);
+        }
+        return undefined;
+    }
+    const policyRaw = options.scanPolicy ?? 'warn';
+    if (policyRaw !== 'warn' && policyRaw !== 'block') {
+        echoError(`Invalid --scan-policy '${policyRaw}' — expected 'warn' or 'block'`);
+        process.exit(2);
+    }
+    const failOnRaw = options.scanFailOn ?? 'critical';
+    if (failOnRaw !== 'critical' && failOnRaw !== 'high') {
+        echoError(`Invalid --scan-fail-on '${failOnRaw}' — expected 'critical' or 'high'`);
+        process.exit(2);
+    }
+    const timeoutSeconds = Number(options.scanTimeout ?? '300');
+    if (!Number.isInteger(timeoutSeconds) || timeoutSeconds <= 0) {
+        echoError(`Invalid --scan-timeout '${options.scanTimeout}' — expected a positive integer number of seconds`);
+        process.exit(2);
+    }
+    return {
+        enabled: true,
+        llm: options.scanLlm === true,
+        policy: policyRaw,
+        failOn: failOnRaw,
+        timeoutSeconds,
+        updateBaseline,
+        baselineDir: options.scanBaselineDir === undefined ? undefined : resolve(options.scanBaselineDir),
+    };
 }
 
 interface InstallDependencies {
@@ -871,6 +959,29 @@ export async function executeInstall(
         return;
     }
     const outputRoot = options.outputRoot ?? (options.global ? resolveHomeDir() : process.cwd());
+    // Scan the marketplace plugin source before staging or writing any target.
+    if (options.scan?.enabled && options.dryRun) {
+        echo('Dry run: skipping SkillSpector scan and baseline updates.');
+    } else if (options.scan?.enabled) {
+        await runPreInstallScan({
+            source: {
+                plugin,
+                pluginRoot,
+                marketplaceLocator:
+                    resolvedCommitSha && resolution.marketplaceRoot === remoteCacheRoot
+                        ? originalMarketplaceLocator
+                        : undefined,
+                marketplaceRoot: resolution.marketplaceRoot,
+                channel: resolution.channel,
+                installedPackageRoot: resolveInstalledPackageRoot(),
+            },
+            options: options.scan,
+            homeDir: resolveHomeDir(),
+            scopeRoot: outputRoot,
+            extraScopeRoots: sandRoot === null ? [] : [sandRoot.dataRoot],
+            verbose: options.verbose,
+        });
+    }
     // One instant for the shared-root stamp and every target receipt (task 0149 R1): a consumer
     // comparing stamp metadata with a receipt must not see two clocks disagree.
     const installedAt = dependencies.nowIso ?? new Date().toISOString();

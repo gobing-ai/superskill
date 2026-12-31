@@ -37,15 +37,23 @@ async function runDoctor(args: string[]): Promise<{ code: number; output: string
 
 describe('doctor command (task 0128 / R6)', () => {
     it('exits 2 on usage errors and 1 when no root resolves, 0 when healthy', async () => {
-        const missing = await runDoctor([]);
-        expect(missing.code).toBe(2);
-        expect(missing.output).toContain('Pass --targets grok-bot');
-        expect(missing.output).toContain('Other install targets have no doctor');
+        const scanHome = mkdtempSync(join(tmpdir(), 'superskill-doctor-scan-empty-'));
+        const savedScanHome = getEnvVar('HOME_DIR');
+        setEnvVar('HOME_DIR', scanHome);
+        try {
+            const missing = await runDoctor([]);
+            expect(missing.code).toBe(0);
+            expect(missing.output).toContain('scan: no unscanned, stale, or new CRITICAL/HIGH plugin findings');
+        } finally {
+            if (savedScanHome === undefined) removeEnvVar('HOME_DIR');
+            else setEnvVar('HOME_DIR', savedScanHome);
+            rmSync(scanHome, { recursive: true, force: true });
+        }
         const other = await runDoctor(['--targets', 'codex']);
         expect(other.code).toBe(2);
         expect(other.output).toContain('only inspects the grok-bot target');
         const help = await runDoctor(['--help']);
-        expect(help.output.replace(/\s+/g, ' ')).toContain('other install targets have no doctor');
+        expect(help.output.replace(/\s+/g, ' ')).toContain('grok-bot');
 
         const home = mkdtempSync(join(tmpdir(), 'superskill-doctor-home-'));
         const savedHome = getEnvVar('HOME_DIR');
@@ -56,6 +64,9 @@ describe('doctor command (task 0128 / R6)', () => {
             expect((await runDoctor(['--targets', 'grok-bot'])).code).toBe(1);
             const sand = join(home, 'sand-data');
             mkdirSync(sand, { recursive: true });
+            const unrelated = join(home, '.superskill', 'manifests', 'codex', 'demo');
+            mkdirSync(unrelated, { recursive: true });
+            writeFileSync(join(unrelated, '.superskill-manifest.json'), '{}');
             const healthy = await runDoctor(['--targets', 'grok-bot', '--json']);
             expect(healthy.code).toBe(0);
             const report = JSON.parse(healthy.output) as { available: boolean; source: string; dataRoot: string };
@@ -65,6 +76,7 @@ describe('doctor command (task 0128 / R6)', () => {
             const humanHealthy = await runDoctor(['--targets', 'grok-bot']);
             expect(humanHealthy.code).toBe(0);
             expect(humanHealthy.output).toContain('OK');
+            expect(humanHealthy.output).not.toContain('scan:');
         } finally {
             if (savedHome === undefined) removeEnvVar('HOME_DIR');
             else setEnvVar('HOME_DIR', savedHome);
