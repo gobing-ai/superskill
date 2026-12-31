@@ -26,7 +26,7 @@ function createPlugin(root: string, pluginName = 'demo'): string {
     return pluginRoot;
 }
 
-/** Mock rulesync that actually writes the mapped skill dirs to the dest so prune + write is realistic. */
+/** Mock skill writer that actually writes the mapped skill dirs to the dest so prune + write is realistic. */
 function mockSkillWriterThatWrites(destSkillsDir: (target: string) => string) {
     return async (targets: readonly string[]) => {
         for (const target of targets) {
@@ -103,7 +103,7 @@ describe('install --prune (R4/R5/R6)', () => {
 
         expect(existsSync(join(skillsDest, 'demo-oldcmd'))).toBe(false);
         expect(existsSync(join(skillsDest, 'cc-skills', 'SKILL.md'))).toBe(true);
-        // Current install's skill is present (prune ran before rulesync wrote it)
+        // Current install's skill is present (prune ran before the skill writer wrote it)
         expect(existsSync(join(skillsDest, 'demo-a', 'SKILL.md'))).toBe(true);
     });
 
@@ -122,7 +122,7 @@ describe('install --prune (R4/R5/R6)', () => {
             { runSkillWriter: mockSkillWriterThatWrites(() => join(outRoot, '.agents', 'skills')) },
         );
 
-        // The stale references file is gone (dir was replaced before rulesync rewrote SKILL.md)
+        // The stale references file is gone (dir was replaced before the skill writer rewrote SKILL.md)
         expect(existsSync(join(skillsDest, 'demo-a', 'references', 'debugging.md'))).toBe(false);
         // The current skill is present
         expect(existsSync(join(skillsDest, 'demo-a', 'SKILL.md'))).toBe(true);

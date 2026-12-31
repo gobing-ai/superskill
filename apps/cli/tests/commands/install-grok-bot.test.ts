@@ -17,7 +17,7 @@ import {
     getEnvVar,
     installManifestPath,
     listRegularFilesUnder,
-    mapPluginToRulesync,
+    mapPluginToCanonical,
     readInstallManifest,
     removeEnvVar,
     setEnvVar,
@@ -111,7 +111,7 @@ describe('grok-bot install (task 0128)', () => {
         const { sand } = botEnv();
         const pluginRoot = join(import.meta.dir, '../../../..', 'plugins/cc');
         const mappedRoot = join(tempDir, 'mapped');
-        const mapped = mapPluginToRulesync(pluginRoot, 'cc', mappedRoot, {
+        const mapped = mapPluginToCanonical(pluginRoot, 'cc', mappedRoot, {
             features: ['skills', 'commands', 'subagents'],
         });
         expect(mapped.skills).toBeGreaterThan(0);
@@ -540,7 +540,7 @@ describe('grok-bot plugin materialization (task 0161)', () => {
 
         // Exactly the ids the Bot mapper stages for the same plugin.
         const mappedRoot = join(tempDir, 'mapped');
-        mapPluginToRulesync(pluginRoot, 'bundler', mappedRoot, { features: ['skills', 'commands', 'subagents'] });
+        mapPluginToCanonical(pluginRoot, 'bundler', mappedRoot, { features: ['skills', 'commands', 'subagents'] });
         const expectedIds = collectBotSkillEntries(join(mappedRoot, 'skills')).map((entry) => entry.id);
         expect(expectedIds.length).toBe(2);
         expect(readdirSync(join(pluginDir, 'skills')).sort()).toEqual(expectedIds);

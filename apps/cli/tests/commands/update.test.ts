@@ -2684,7 +2684,7 @@ describe('executeInstall + executeUpdate integrity and profile replay (G5 / task
         expect(codexBaselineHash).toBeDefined();
         expect(opencodeBaselineHash).toBeDefined();
 
-        // Operator adds real keys that rulesync preserves on merge (so seeded N === L).
+        // Operator adds real keys the writer preserves on merge (so seeded N === L).
         const codexConfig = join(projectRoot, '.codex', 'config.toml');
         writeFileSync(codexConfig, `model = "o3"\n\n${readFileSync(codexConfig, 'utf-8')}`);
         const opencodeConfig = join(projectRoot, 'opencode.jsonc');

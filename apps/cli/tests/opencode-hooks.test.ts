@@ -294,10 +294,10 @@ describe('opencode native hook modules — planning, update and emit (R4)', () =
             const pluginRoot = createPlugin(root, 'delta', [{ event: 'preToolUse', hookId: 'delta-guard' }]);
             const emitScope = join(root, 'emit-scope');
             mkdirSync(emitScope, { recursive: true });
-            const rulesyncDir = join(root, 'rulesync-out');
-            mkdirSync(rulesyncDir, { recursive: true });
-            writeFileSync(join(rulesyncDir, 'hooks.json'), readFileSync(join(pluginRoot, 'hooks.json'), 'utf-8'));
-            const result = emitOpenCodeNativeHooks(rulesyncDir, emitScope, { dryRun: false, global: false }, 'delta');
+            const canonicalDir = join(root, 'canonical-out');
+            mkdirSync(canonicalDir, { recursive: true });
+            writeFileSync(join(canonicalDir, 'hooks.json'), readFileSync(join(pluginRoot, 'hooks.json'), 'utf-8'));
+            const result = emitOpenCodeNativeHooks(canonicalDir, emitScope, { dryRun: false, global: false }, 'delta');
             expect(result.count).toBe(1);
             expect(result.skipped).toEqual([]);
             expect(readdirSync(opencodePluginsDir(emitScope, false))).toEqual(['superskill-delta-delta-guard.js']);
@@ -327,10 +327,10 @@ describe('opencode native hook modules — planning, update and emit (R4)', () =
 
     it('skips canonical events OpenCode 2.x has no surface for and reports them', () => {
         const { root } = sandbox();
-        const rulesyncDir = join(root, 'rulesync-skip');
-        mkdirSync(rulesyncDir, { recursive: true });
+        const canonicalDir = join(root, 'canonical-skip');
+        mkdirSync(canonicalDir, { recursive: true });
         writeFileSync(
-            join(rulesyncDir, 'hooks.json'),
+            join(canonicalDir, 'hooks.json'),
             JSON.stringify({
                 hooks: {
                     preCompact: [{ hooks: [{ type: 'command', command: 'superskill hook run epsilon compact' }] }],
@@ -340,7 +340,7 @@ describe('opencode native hook modules — planning, update and emit (R4)', () =
         );
         const target = join(root, 'target-scope');
         mkdirSync(target, { recursive: true });
-        const result = emitOpenCodeNativeHooks(rulesyncDir, target, { dryRun: false, global: false }, 'epsilon');
+        const result = emitOpenCodeNativeHooks(canonicalDir, target, { dryRun: false, global: false }, 'epsilon');
         expect(result.count).toBe(0);
         expect(result.skipped.sort()).toEqual(['Notification', 'PreCompact']);
         expect(result.message).toContain('skipped');

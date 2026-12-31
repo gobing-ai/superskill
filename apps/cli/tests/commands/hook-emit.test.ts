@@ -45,12 +45,19 @@ describe('hookEmit — single-target hook emission (F029)', () => {
     it('emits pi hooks as native extension modules in project scope', async () => {
         const workspace = createTempWorkspace();
         createPlugin(workspace, 'pihooks');
+        for (const dir of ['.rulesync', '.superskill-stage']) {
+            mkdirSync(join(workspace, dir));
+            writeFileSync(join(workspace, dir, 'user.txt'), 'keep');
+        }
 
         const stdout = spyOn(process.stdout, 'write').mockImplementation(() => true);
         await hookEmit({ name: 'pihooks', target: 'pi', global: false, dryRun: false });
         const output = stdout.mock.calls.map((c) => String(c[0])).join('');
         stdout.mockRestore();
 
+        for (const dir of ['.rulesync', '.superskill-stage']) {
+            expect(readdirSync(join(workspace, dir))).toEqual(['user.txt']);
+        }
         // Native modules land in Pi's project extensions dir, one per hook, Pi event per canonical event
         const extDir = join(workspace, '.pi', 'extensions');
         expect(existsSync(join(workspace, '.pi', 'hooks.json'))).toBe(false);

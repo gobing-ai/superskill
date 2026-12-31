@@ -6,7 +6,7 @@ status: done
 priority: P2
 tags: []
 created_at: "2026-07-17T06:13:24.436Z"
-updated_at: "2026-10-12T21:48:36.823Z"
+updated_at: "2026-12-30T23:56:14.163Z"
 ---
 
 # A: Portable plugin scripts via install-time staging
@@ -95,6 +95,7 @@ Feature: Portable plugin scripts via install-time staging
 <!-- END AUTO-GENERATED -->
 
 ## Notes
+
 ### Domain context
 - Layout convention (kept): `plugins/<plugin>/scripts/<feature>/` shared libs — NOT per-skill `scripts/` (ADR-015).
 - Today: mapper copies only skill-level support subdirs (`packages/core/src/mapper.ts:153-158`); plugin-level `scripts/` never stages for rulesync targets.
@@ -135,7 +136,7 @@ Every agent-skill-related plugin script is delivered by `superskill install` sta
 - [0089 Define portable entrypoint contract](../tasks/0089_define-portable-entrypoint-contract-for-staged-plugin-script.md) — Entrypoint Contract v1: Node `.js`/`.mjs` + POSIX `.sh` as portable runtimes (no Bun on target); `$(superskill script path <p> <id>)` as canonical doc form; exit 0/1 for validation CLIs vs exit 2 for hook blocks; path is standard surface, `script run` optional legacy.
 - [0090 Stage plugin-level scripts on install](../tasks/0090_stage-plugin-level-scripts-on-superskill-install-mapper-disp.md) — mapper stages `plugins/<p>/scripts/` → `.rulesync/scripts/<p>/`; install dispatches to `~/.agents/scripts/<p>/` (global) or project twin for rulesync+hermes; native targets (claude/omp/grok) skip (already receive scripts via plugin install CLI). Tree shape preserved, re-install safe per-plugin subdir.
 - [0091 Add script path helper](../tasks/0091_add-superskill-script-path-helper-resolving-staged-script-lo.md) — `superskill script path <p> <rel>` resolves staged entrypoints: project `.agents/scripts/` first, then global `~/.agents/scripts/`; exit 0 found, exit 2 not-found (fail-closed), exit 1 invalid args; `--json` machine output; `--global`/`--project` flags; path traversal rejected.
-- [0092 Rewrite plugin-scripts guide](../tasks/0092_rewrite-plugin-scripts-guide-for-install-staging-dual-c.md) — Guide rewritten for the dual contract: standard staged path (`script path` + portable Node/sh runner per Entrypoint Contract) vs optional binary registry (`script run`/`hook run`); install staging roots, exit codes, revised anti-patterns (staging is intended, ad-hoc/repo-relative copies still banned), Status honesty (hook-path unification Planned not Shipped). Help index + bundled_plugin one-liner aligned; CHANGELOG docs note added.
+- [0092 Rewrite plugin-scripts guide](../tasks/0092_rewrite-plugin-scripts-guide-for-install-staging-dual-contra.md) — Guide rewritten for the dual contract: standard staged path (`script path` + portable Node/sh runner per Entrypoint Contract) vs optional binary registry (`script run`/`hook run`); install staging roots, exit codes, revised anti-patterns (staging is intended, ad-hoc/repo-relative copies still banned), Status honesty (hook-path unification Planned not Shipped). Help index + bundled_plugin one-liner aligned; CHANGELOG docs note added.
 - [0093 Migrate non-hook validate-response docs](../tasks/0093_migrate-non-hook-validate-response-docs-to-path-based-invoca.md) — Anti-hallucination non-hook docs + README teach dual contract: standard `"$(superskill script path cc anti-hallucination/validate_response.js)"` first, optional `script run cc validate-response` retained; no `bun plugins/cc/scripts` in skill docs; interim honesty note until portable `.js` twin ships.
 - [0094 Design hook-path unification without CLAUDE_PLUGIN_ROOT regression](../tasks/0094_design-hook-path-unification-without-claude-plugin-root-regr.md) — keep `superskill hook run` as the sole hooks.json form; R6-B narrowed to "unify delivery (install staging), not runtime invocation form." Zero emitter changes; minCliVersion role preserved; ADR-020 fail-open intact. Proposed follow-up 0096 (`.js` twin for validate_response.ts/ah_guard.ts).
 - [0095 Supersede ADR-015 / extend ADR-022](../tasks/0095_supersede-adr-015-copied-on-install-wording-and-extend-adr-0.md) — ADR-023 dual contract (staging + path standard + optional registry; supersedes ADR-015 "copied on install"); ADR-024 amends ADR-022 to script dispatcher family (`hook-run.ts` + `script-run.ts`); AGENTS.md / 04_DESIGN / bundled_plugin + CHANGELOG synced; surface drift greps clean.

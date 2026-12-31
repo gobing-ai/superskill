@@ -90,7 +90,7 @@ interface CanonicalHooksConfig {
 type PiHookEntry = string | { command: string; timeout?: number };
 
 /**
- * Convert rulesync-canonical hooks to `@vahor/pi-hooks` format.
+ * Convert canonical hooks to `@vahor/pi-hooks` format.
  *
  * Canonical format: camelCase event names with `{ type, command, matcher }` entries.
  * `@vahor/pi-hooks` format: snake_case event names with string commands or
@@ -117,13 +117,13 @@ export function convertCanonicalToPiHooks(config: CanonicalHooksConfig): Record<
 }
 
 /**
- * Read the canonical `hooks.json` from the given `.rulesync` directory.
+ * Read the canonical `hooks.json` from the given `.superskill-stage` directory.
  * Returns `null` when the file is absent or unparseable.
  *
- * @param rulesyncDir - Path to the `.rulesync` directory (the one containing `hooks.json`)
+ * @param canonicalDir - Path to the `.superskill-stage` directory (the one containing `hooks.json`)
  */
-export function readCanonicalHooks(rulesyncDir: string): CanonicalHooksConfig | null {
-    const hooksPath = join(rulesyncDir, 'hooks.json');
+export function readCanonicalHooks(canonicalDir: string): CanonicalHooksConfig | null {
+    const hooksPath = join(canonicalDir, 'hooks.json');
     if (!existsSync(hooksPath)) return null;
     try {
         return JSON.parse(readFileSync(hooksPath, 'utf-8')) as CanonicalHooksConfig;
@@ -330,7 +330,7 @@ function mergePiHooks(
  * Rung (b): superskill emits the config; `@vahor/pi-hooks` (installed by the user)
  * is the shim that reads it. The install output documents this dependency.
  *
- * @param rulesyncDir - Path to the `.rulesync` directory (containing `hooks.json`)
+ * @param canonicalDir - Path to the `.superskill-stage` directory (containing `hooks.json`)
  * @param outputRoot - The output root (project dir or homedir)
  * @param targetDir  - The target's config directory (`.pi` or `.omp`)
  * @param targetName - Human-readable target name for messages
@@ -338,14 +338,14 @@ function mergePiHooks(
  * @param plugin     - Installing plugin identifier for ownership reconciliation
  */
 export function emitPiStyleHooks(
-    rulesyncDir: string,
+    canonicalDir: string,
     outputRoot: string,
     targetDir: string,
     targetName: string,
     options: EmitHooksOptions,
     plugin: string,
 ): EmitHooksResult {
-    const config = readCanonicalHooks(rulesyncDir);
+    const config = readCanonicalHooks(canonicalDir);
     if (!config?.hooks) {
         return {
             target: targetName,
@@ -459,12 +459,12 @@ function mergeCanonicalHooks(hooksPath: string, newConfig: CanonicalHooksConfig,
  * overwrite.
  */
 export function emitHermesHooks(
-    rulesyncDir: string,
+    canonicalDir: string,
     outputRoot: string,
     options: EmitHooksOptions,
     plugin: string,
 ): EmitHooksResult {
-    const config = readCanonicalHooks(rulesyncDir);
+    const config = readCanonicalHooks(canonicalDir);
     if (!config) {
         return {
             target: 'hermes',

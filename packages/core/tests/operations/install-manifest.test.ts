@@ -111,10 +111,12 @@ describe('install-manifest', () => {
         expect(() => snapshotFiles(root, [join(outside, 'secret.md')])).toThrow(/escapes scope root/);
     });
 
-    it('lists upstream regular files while skipping .git, node_modules, .rulesync, and .targets', () => {
+    it('lists upstream regular files while skipping .git, node_modules, current and legacy staging, and .targets', () => {
         const root = tmp('list-up-');
         mkdirSync(join(root, '.git'), { recursive: true });
         mkdirSync(join(root, 'node_modules', 'x'), { recursive: true });
+        mkdirSync(join(root, '.superskill-stage'));
+        writeFileSync(join(root, '.superskill-stage', 'staged.md'), 'staged');
         mkdirSync(join(root, '.rulesync'), { recursive: true });
         mkdirSync(join(root, '.targets', 'codex'), { recursive: true });
         mkdirSync(join(root, 'skills'), { recursive: true });

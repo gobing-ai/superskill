@@ -11,6 +11,7 @@ import {
 } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { assertSafePathSegment } from '../content/identity';
+import { STAGING_DIR_NAME } from '../content/paths';
 import type { MapFeature } from '../mapper';
 import { computeContentHash, computeStructuredContentHash } from '../skills-ecosystem/locks';
 import { isRuntimeRequirement } from './runtime-requires';
@@ -31,7 +32,7 @@ export interface InstallProfile {
 }
 
 /** Directory names skipped when walking an upstream plugin source tree. */
-const DEFAULT_SKIP_DIR_NAMES = new Set(['.git', 'node_modules', '.rulesync', '.targets']);
+const DEFAULT_SKIP_DIR_NAMES = new Set(['.git', 'node_modules', STAGING_DIR_NAME, '.rulesync', '.targets']);
 
 /** Install channel recorded in a provenance manifest. */
 export type InstallChannel = 'bundled' | 'marketplace';

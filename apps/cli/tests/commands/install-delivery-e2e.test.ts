@@ -2,7 +2,7 @@
  * End-to-end check of what each host actually loads after `superskill install cc`.
  *
  * Runs the real CLI in a subprocess against a throwaway home. HOME must be set before Bun starts
- * (rulesync's global mode reads os.homedir()), and the host CLIs are stubbed on PATH, so nothing
+ * (the writer's global mode reads os.homedir()), and the host CLIs are stubbed on PATH, so nothing
  * outside the temp directory is touched.
  */
 import { afterEach, describe, expect, it } from 'bun:test';

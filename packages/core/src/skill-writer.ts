@@ -15,6 +15,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync,
 import { homedir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
+import { STAGING_DIR_NAME } from './content/paths';
 import { getEnvVar } from './env';
 import { TARGET_GLOBAL_SKILLS_RELDIR, TARGET_SKILLS_RELDIR, type Target } from './targets';
 
@@ -187,7 +188,9 @@ export function planSkillWrites(
 ): SkillWriterPlan {
     const effectiveGlobal = options.root !== undefined ? options.global : options.outputRoot ? false : options.global;
     const root = resolveRoot(options);
-    const stagedRoot = join(inputRoot, '.rulesync');
+    const stage = join(inputRoot, STAGING_DIR_NAME);
+    // Existing core callers can still supply the pre-rename layout.
+    const stagedRoot = existsSync(stage) ? stage : join(inputRoot, '.rulesync');
     const files: PlannedSkillWrite[] = [];
     const byTarget = new Map<Target, string[]>();
 

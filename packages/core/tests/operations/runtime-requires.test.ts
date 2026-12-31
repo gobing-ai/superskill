@@ -9,7 +9,7 @@ import {
     collectBotSkillEntries,
     filterGrokBotEntries,
     GrokBotPreflightError,
-    mapPluginToRulesync,
+    mapPluginToCanonical,
     parseBotSkillEntry,
     parseRuntimeRequires,
     readInstallManifest,
@@ -117,7 +117,7 @@ describe('requires survives the mapper for every entity kind (task 0162 R3/AC2)'
             `---\nname: g\ndescription: Agent g\nmodel: sonnet\ntools: [Read]\n${requiresValue}---\n\nAgent body.\n`,
         );
         const outputDir = join(tempDir, 'staging');
-        mapPluginToRulesync(pluginRoot, 'demo', outputDir, { features: ['skills', 'commands', 'subagents'] });
+        mapPluginToCanonical(pluginRoot, 'demo', outputDir, { features: ['skills', 'commands', 'subagents'] });
         return join(outputDir, 'skills');
     }
 

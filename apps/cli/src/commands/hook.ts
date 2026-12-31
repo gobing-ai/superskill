@@ -1,6 +1,7 @@
-import { homedir } from 'node:os';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { mapPluginToRulesync, type Target } from '@gobing-ai/superskill-core';
+import { mapPluginToCanonical, STAGING_DIR_NAME } from '@gobing-ai/superskill-core';
 import { echo } from '@gobing-ai/ts-utils';
 import type { Command } from 'commander';
 import { emitAntigravityHooks, emitCodexHooks } from '../hooks';
@@ -22,7 +23,7 @@ import {
     runOperation,
 } from './helpers';
 import { registerHookRun } from './hook-run';
-import { emitHooksForSurrogateTarget, prepareTargetRulesyncInput, resolvePluginRoot } from './install';
+import { emitHooksForSurrogateTarget, prepareTargetInput, resolvePluginRoot } from './install';
 
 // ── Inner Operation Functions ─────────────────────────────────────────────
 
@@ -69,7 +70,7 @@ async function evolveHook(
 
 /**
  * Emit hooks for a single target by resolving a plugin to its canonical
- * `.rulesync/hooks.json` and dispatching through the install hook path:
+ * `.superskill-stage/hooks.json` and dispatching through the install hook path:
  * native emitters for codex/opencode/antigravity and
  * {@link emitHooksForSurrogateTarget} for pi/omp/hermes.
  *
@@ -85,61 +86,32 @@ async function emitHook(
     const dryRun = opts.dryRun === true;
     const outputRoot = global ? homedir() : process.cwd();
 
-    // Step 1: Resolve plugin root (shared with `superskill install`)
     const pluginRoot = resolvePluginRoot(name).pluginRoot;
 
-    // Step 2: Map plugin → .rulesync/ canonical (single shared input)
-    const outputDir = '.rulesync';
-    mapPluginToRulesync(pluginRoot, name, outputDir);
-
-    // Step 3: Native hook targets — prepareTargetRulesyncInput lays down
-    // <outputDir>/.targets/<target>/.rulesync with target-transformed markdown,
-    // then the target's emitter writes its native hook file.
-    // Surrogates (pi/omp/hermes) are handled below.
-    if (target === 'opencode') {
-        // Task 0191: OpenCode 2.x loads one module per hook; same target policy as install.
-        const opencodeInputRoot = prepareTargetRulesyncInput(outputDir, 'opencode', name);
-        const hookResult = emitOpenCodeNativeHooks(
-            join(opencodeInputRoot, '.rulesync'),
-            outputRoot,
-            { dryRun, global },
-            name,
+    const stageParent = mkdtempSync(join(tmpdir(), 'superskill-hook-'));
+    try {
+        const outputDir = join(stageParent, STAGING_DIR_NAME);
+        mapPluginToCanonical(pluginRoot, name, outputDir);
+        if (target === 'claude' || target === 'grok') {
+            return { count: 0, message: `No hooks emitted to ${target} (plugin has no mappable hooks).` };
+        }
+        const source = target === 'hermes' ? 'opencode' : target === 'omp' ? 'pi' : target;
+        const canonicalDir = join(prepareTargetInput(outputDir, source, name), STAGING_DIR_NAME);
+        const options = { dryRun, global };
+        if (target === 'opencode') return emitOpenCodeNativeHooks(canonicalDir, outputRoot, options, name);
+        if (target === 'codex') return emitCodexHooks(canonicalDir, outputRoot, options, name);
+        if (target === 'antigravity-cli' || target === 'antigravity-ide') {
+            return emitAntigravityHooks(canonicalDir, outputRoot, options, name, target);
+        }
+        return (
+            emitHooksForSurrogateTarget(target, canonicalDir, outputRoot, options, name) ?? {
+                count: 0,
+                message: `Target '${target}' does not use the hook emit path.`,
+            }
         );
-        return {
-            count: hookResult.count,
-            message: hookResult.message,
-        };
+    } finally {
+        rmSync(stageParent, { recursive: true, force: true });
     }
-    if (target === 'codex' || target === 'antigravity-cli' || target === 'antigravity-ide') {
-        // Task 0192: Codex and Antigravity hooks are merged by owner into their native hook files,
-        // with the same target policy as install — no rulesync hooks pass.
-        const targetInputRoot = prepareTargetRulesyncInput(outputDir, target, name);
-        const canonicalDir = join(targetInputRoot, '.rulesync');
-        const hookResult =
-            target === 'codex'
-                ? emitCodexHooks(canonicalDir, outputRoot, { dryRun, global }, name)
-                : emitAntigravityHooks(canonicalDir, outputRoot, { dryRun, global }, name, target);
-        return { count: hookResult.count, message: hookResult.message };
-    }
-    if (target !== 'pi' && target !== 'omp' && target !== 'hermes') {
-        // Claude hooks are installed by its native plugin install; no other target has an emitter.
-        return {
-            count: 0,
-            message: `No hooks emitted to ${target} (plugin has no mappable hooks).`,
-        };
-    }
-
-    // Step 4: Surrogate targets — pi/omp/hermes read the canonical hooks.json
-    // directly. omp reuses pi's mapped input; hermes reuses opencode's (ADR-010).
-    // prepareTargetRulesyncInput transforms the markdown for the surrogate source.
-    const surrogateSourceTarget: Target = target === 'hermes' ? 'opencode' : 'pi';
-    const surrogateInputRoot = prepareTargetRulesyncInput(outputDir, surrogateSourceTarget, name);
-    const surrogateSourceDir = join(surrogateInputRoot, '.rulesync');
-    const hookResult = emitHooksForSurrogateTarget(target, surrogateSourceDir, outputRoot, { dryRun, global }, name);
-    if (!hookResult) {
-        return { count: 0, message: `Target '${target}' does not use the hook emit path.` };
-    }
-    return { count: hookResult.count, message: hookResult.message };
 }
 
 // ── Exported Handler Functions ────────────────────────────────────────────

@@ -15,7 +15,7 @@
  * **Native exemption (R2):** this must NEVER run on native plugin-tree dests (claude,
  * grok, omp). They install the full plugin tree from `pluginRoot` directly and keep
  * resolving `../skills/<name>/…` against it. The seam is structural: the mapper output
- * (`.rulesync/`) only feeds flattened dests; native installs read the raw
+ * (`.superskill-stage/`) only feeds flattened dests; native installs read the raw
  * source tree. So calling this from `adaptCommandToSkill` / `adaptSubagentToSkill`
  * (mapper-time) is already gated to flattened dests — no per-target flag needed.
  *

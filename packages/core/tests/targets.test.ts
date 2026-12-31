@@ -60,7 +60,7 @@ describe('targets', () => {
         expect(TARGET_TO_AGENT_NAME['antigravity-ide']).toBe('opencode');
     });
 
-    it('grok is absent from rulesync skill reldir maps (native plugin peer of claude/omp)', () => {
+    it('grok is absent from skill writer reldir maps (native plugin peer of claude/omp)', () => {
         expect(TARGET_SKILLS_RELDIR).not.toHaveProperty('grok');
         expect(TARGET_GLOBAL_SKILLS_RELDIR).not.toHaveProperty('grok');
     });

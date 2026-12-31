@@ -9,7 +9,7 @@ import { executeInstall } from '../../src/commands/install';
 
 /**
  * A native target skipped because its CLI is absent must not receive magent or
- * rules writes, and the grok/rulesync dual-path warning must not fire for a
+ * rules writes, and the Grok/skill writer dual-path warning must not fire for a
  * skipped grok.
  */
 
@@ -125,7 +125,7 @@ describe('skipped native targets get no writes', () => {
         expect(out).not.toContain('installing both grok');
     });
 
-    it('does not warn about grok plus rulesync, or write grok magents, when grok is skipped', async () => {
+    it('does not warn about grok plus the skill writer, or write grok magents, when grok is skipped', async () => {
         const stdout = spyOn(process.stdout, 'write').mockImplementation(() => true);
         const stderr = spyOn(process.stderr, 'write').mockImplementation(() => true);
         await executeInstall(
@@ -145,7 +145,7 @@ describe('skipped native targets get no writes', () => {
         expect(existsSync(join(home, '.pi', 'agent', 'AGENTS.md'))).toBe(true);
     });
 
-    it('warns about grok plus rulesync only when grok is actually installed', async () => {
+    it('warns about grok plus the skill writer only when grok is actually installed', async () => {
         const bin = join(home, '.local', 'bin');
         mkdirSync(bin, { recursive: true });
         writeFileSync(join(bin, 'grok'), '#!/bin/sh\n');

@@ -24,7 +24,7 @@ import { quoteYaml } from './pipeline/yaml-utils';
 
 type JsonObject = Record<string, unknown>;
 
-/** Result summary from mapping a plugin to the canonical .rulesync/ layout. */
+/** Result summary from mapping a plugin to the canonical .superskill-stage/ layout. */
 export interface MapResult {
     skills: number;
     commands: number;
@@ -47,10 +47,10 @@ export interface MapOptions {
 }
 
 /**
- * Convert a Claude Code-format hooks object to the rulesync canonical format.
+ * Convert a Claude Code-format hooks object to the canonical format.
  *
  * Claude Code wraps hooks in `{ hooks: { PascalCase: [{ matcher, hooks: [...] }] } }`.
- * Rulesync expects `{ n: { camelCase: [{ type, command, matcher, timeout }] } }`.
+ * The mapper writes `{ hooks: { camelCase: [{ type, command, matcher, timeout }] } }`.
  */
 function convertClaudeHooksToCanonical(claudeJson: JsonObject): JsonObject {
     const claudeHooks = claudeJson.hooks as JsonObject | undefined;
@@ -114,19 +114,19 @@ function setSkillName(content: string, newName: string): string {
 }
 
 /**
- * Map a Claude Code plugin directory into the `.rulesync/skills/` staging layout
+ * Map a Claude Code plugin directory into the `.superskill-stage/skills/` staging layout
  * that the per-target writers read.
  *
  * All entities — skills, commands, and subagents — are mapped into skill
- * directories under `.rulesync/skills/<plugin>-<name>/SKILL.md`. Commands and
+ * directories under `.superskill-stage/skills/<plugin>-<name>/SKILL.md`. Commands and
  * subagents are adapted (frontmatter injection, reference rewriting) before
  * writing. This "downgrade to skills" design exists because targets
  * differ in command and subagent support, while every target reads skills.
  *
- * - Skills: `skills/<name>/SKILL.md` → `.rulesync/skills/<plugin>-<name>/SKILL.md` (+ subdirs)
- * - Commands: `commands/<name>.md` → `.rulesync/skills/<plugin>-<name>/SKILL.md` (adapted)
- * - Subagents: `agents/<name>.md` → `.rulesync/skills/<plugin>-<name>/SKILL.md` (adapted)
- * - hooks.json is converted from Claude Code format to rulesync canonical format and
+ * - Skills: `skills/<name>/SKILL.md` → `.superskill-stage/skills/<plugin>-<name>/SKILL.md` (+ subdirs)
+ * - Commands: `commands/<name>.md` → `.superskill-stage/skills/<plugin>-<name>/SKILL.md` (adapted)
+ * - Subagents: `agents/<name>.md` → `.superskill-stage/skills/<plugin>-<name>/SKILL.md` (adapted)
+ * - hooks.json is converted from Claude Code format to canonical format and
  *   written directly (no cross-plugin merge — output dir is cleaned before mapping)
  * - mcp.json is deep-merged with existing output files (if any remain after cleanup)
  *
@@ -137,7 +137,7 @@ function setSkillName(content: string, newName: string): string {
  * `agents/*.md` in `install.ts`, not via this mapper) - the skill floor here is the
  * universal base; the native dispatch is an additive overlay for those two targets.
  */
-export function mapPluginToRulesync(
+export function mapPluginToCanonical(
     pluginPath: string,
     pluginName: string,
     outputDir: string,
@@ -316,7 +316,7 @@ export function mapPluginToRulesync(
         result.mcp = true;
     }
 
-    // Plugin-level scripts — staged into .rulesync/scripts/<plugin>/ for the mapped
+    // Plugin-level scripts — staged into .superskill-stage/scripts/<plugin>/ for the mapped
     // targets. Native targets (claude/omp/grok) receive the full plugin
     // tree including scripts/ through their own plugin install CLIs — no staging needed.
     // See task 0090 + Entrypoint Contract v1 (task 0089).
@@ -445,7 +445,7 @@ function assertSafeOutputDir(outputDir: string): void {
 }
 
 /**
- * Stage `<pluginRoot>/magents/<kebab-name>/` packages into `.rulesync/magents/` as
+ * Stage `<pluginRoot>/magents/<kebab-name>/` packages into `.superskill-stage/magents/` as
  * `<plugin>-<name>` (ADR-041: the plugin tree is the only discovery root, and the prefix keeps
  * two plugins' personas from colliding).
  *
@@ -630,3 +630,6 @@ function countFilesInDir(root: string): number {
     }
     return count;
 }
+
+/** @deprecated Use mapPluginToCanonical. */
+export const mapPluginToRulesync = mapPluginToCanonical;

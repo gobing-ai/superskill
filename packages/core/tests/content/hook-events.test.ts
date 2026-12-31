@@ -45,9 +45,9 @@ describe('hook-events', () => {
     });
 
     describe('CLAUDE_TO_CANONICAL_EVENT', () => {
-        it('maps UserPromptSubmit to the rulesync beforeSubmitPrompt canonical name', () => {
+        it('maps UserPromptSubmit to the canonical beforeSubmitPrompt name', () => {
             // bug-041 regression guard: the whole point of unifying the taxonomy was
-            // that UserPromptSubmit (Claude native) maps to beforeSubmitPrompt (rulesync).
+            // that UserPromptSubmit (Claude native) maps to beforeSubmitPrompt (canonical).
             expect(CLAUDE_TO_CANONICAL_EVENT.UserPromptSubmit).toBe('beforeSubmitPrompt');
         });
 

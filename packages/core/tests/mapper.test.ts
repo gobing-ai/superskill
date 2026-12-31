@@ -13,21 +13,24 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseFrontmatter } from '../src/content/frontmatter';
-import { deepMerge, mapPluginToRulesync } from '../src/mapper';
+import { deepMerge, mapPluginToCanonical, mapPluginToRulesync } from '../src/mapper';
 
 const FIXTURE_DIR = join(import.meta.dir, 'fixtures', 'plugin-min');
 
-describe('mapPluginToRulesync', () => {
+describe('mapPluginToCanonical', () => {
+    it('keeps the original mapper export for existing callers', () => {
+        expect(mapPluginToRulesync).toBe(mapPluginToCanonical);
+    });
     let tmpDir: string;
 
     afterEach(() => {
         if (tmpDir) rmSync(tmpDir, { recursive: true, force: true });
     });
 
-    it('maps skills → .rulesync/skills/<plugin>-<name>/SKILL.md', () => {
+    it('maps skills → .superskill-stage/skills/<plugin>-<name>/SKILL.md', () => {
         tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-'));
-        const outDir = join(tmpDir, '.rulesync');
-        const result = mapPluginToRulesync(FIXTURE_DIR, 'demo', outDir);
+        const outDir = join(tmpDir, '.superskill-stage');
+        const result = mapPluginToCanonical(FIXTURE_DIR, 'demo', outDir);
 
         expect(result.skills).toBe(2);
         expect(existsSync(join(outDir, 'skills', 'demo-a', 'SKILL.md'))).toBe(true);
@@ -46,30 +49,30 @@ describe('mapPluginToRulesync', () => {
         const binary = Buffer.from([0xff, 0xfe, 0x41, 0x80, 0x90, 0xc3, 0x28, 0xa0]);
         writeFileSync(join(assetsDir, 'helper'), binary);
 
-        const outDir = join(tmpDir, '.rulesync');
-        mapPluginToRulesync(pluginDir, 'demo', outDir);
+        const outDir = join(tmpDir, '.superskill-stage');
+        mapPluginToCanonical(pluginDir, 'demo', outDir);
 
         const copied = readFileSync(join(outDir, 'skills', 'demo-a', 'assets', 'helper'));
         expect(copied.equals(binary)).toBe(true);
     });
 
-    it('maps commands → .rulesync/skills/<plugin>-<name>/SKILL.md (adapted as skill)', () => {
+    it('maps commands → .superskill-stage/skills/<plugin>-<name>/SKILL.md (adapted as skill)', () => {
         tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-'));
-        const outDir = join(tmpDir, '.rulesync');
-        const result = mapPluginToRulesync(FIXTURE_DIR, 'demo', outDir);
+        const outDir = join(tmpDir, '.superskill-stage');
+        const result = mapPluginToCanonical(FIXTURE_DIR, 'demo', outDir);
 
         expect(result.commands).toBe(1);
         expect(existsSync(join(outDir, 'skills', 'demo-run', 'SKILL.md'))).toBe(true);
-        // Commands are ALSO published to rulesync's canonical commands/ tree: the
+        // Commands are ALSO published to the canonical commands/ tree: the
         // skills copy has no slash form for opencode, which reads
         // ~/.config/opencode/commands/<name>.md for `/name`.
         expect(existsSync(join(outDir, 'commands', 'demo-run.md'))).toBe(true);
     });
 
-    it('maps agents → .rulesync/skills/<plugin>-<name>/SKILL.md (adapted as skill)', () => {
+    it('maps agents → .superskill-stage/skills/<plugin>-<name>/SKILL.md (adapted as skill)', () => {
         tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-'));
-        const outDir = join(tmpDir, '.rulesync');
-        const result = mapPluginToRulesync(FIXTURE_DIR, 'demo', outDir);
+        const outDir = join(tmpDir, '.superskill-stage');
+        const result = mapPluginToCanonical(FIXTURE_DIR, 'demo', outDir);
 
         expect(result.subagents).toBe(1);
         expect(existsSync(join(outDir, 'skills', 'demo-coder', 'SKILL.md'))).toBe(true);
@@ -79,8 +82,8 @@ describe('mapPluginToRulesync', () => {
 
     it('maps only configured artifact classes when a feature filter is provided', () => {
         tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-'));
-        const outDir = join(tmpDir, '.rulesync');
-        const result = mapPluginToRulesync(FIXTURE_DIR, 'demo', outDir, { features: ['commands'] });
+        const outDir = join(tmpDir, '.superskill-stage');
+        const result = mapPluginToCanonical(FIXTURE_DIR, 'demo', outDir, { features: ['commands'] });
 
         expect(result.skills).toBe(0);
         expect(result.commands).toBe(1);
@@ -92,13 +95,13 @@ describe('mapPluginToRulesync', () => {
         expect(existsSync(join(outDir, 'skills', 'demo-coder', 'SKILL.md'))).toBe(false);
     });
 
-    it('also publishes commands to the canonical commands/ tree rulesync reads', () => {
+    it('also publishes commands to the canonical commands/ tree OpenCode reads', () => {
         tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-'));
-        const outDir = join(tmpDir, '.rulesync');
-        const result = mapPluginToRulesync(FIXTURE_DIR, 'demo', outDir, { features: ['commands'] });
+        const outDir = join(tmpDir, '.superskill-stage');
+        const result = mapPluginToCanonical(FIXTURE_DIR, 'demo', outDir, { features: ['commands'] });
 
         expect(result.commands).toBe(1);
-        // Without this tree, rulesync emits commandsCount 0 for every target and
+        // Without this tree, the writer emits no command files and
         // opencode gets no /demo-run — its skills adaptation has no slash form.
         const commandPath = join(outDir, 'commands', 'demo-run.md');
         expect(existsSync(commandPath)).toBe(true);
@@ -109,8 +112,8 @@ describe('mapPluginToRulesync', () => {
 
     it('returns zero counts for missing hooks.json and mcp.json', () => {
         tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-'));
-        const outDir = join(tmpDir, '.rulesync');
-        const result = mapPluginToRulesync(FIXTURE_DIR, 'demo', outDir);
+        const outDir = join(tmpDir, '.superskill-stage');
+        const result = mapPluginToCanonical(FIXTURE_DIR, 'demo', outDir);
 
         expect(result.hooks).toBe(false);
         expect(result.mcp).toBe(false);
@@ -124,8 +127,8 @@ describe('mapPluginToRulesync', () => {
         writeFileSync(join(pluginDir, 'hooks.json'), '{"hooks":{}}');
         writeFileSync(join(pluginDir, 'plugin.json'), '{"name":"with-hooks"}');
 
-        const outDir = join(tmpDir, '.rulesync');
-        const result = mapPluginToRulesync(pluginDir, 'has-hooks', outDir);
+        const outDir = join(tmpDir, '.superskill-stage');
+        const result = mapPluginToCanonical(pluginDir, 'has-hooks', outDir);
 
         expect(result.hooks).toBe(true);
         expect(existsSync(join(outDir, 'hooks.json'))).toBe(true);
@@ -145,7 +148,7 @@ describe('mapPluginToRulesync', () => {
             }),
         );
 
-        const outDir = join(tmpDir, '.rulesync');
+        const outDir = join(tmpDir, '.superskill-stage');
         // Pre-existing hooks.json should be cleaned up, not merged
         mkdirSync(outDir, { recursive: true });
         writeFileSync(
@@ -153,7 +156,7 @@ describe('mapPluginToRulesync', () => {
             JSON.stringify({ n: { preToolUse: [{ type: 'command', command: 'stale' }] } }),
         );
 
-        mapPluginToRulesync(pluginDir, 'has-hooks', outDir);
+        mapPluginToCanonical(pluginDir, 'has-hooks', outDir);
 
         const written = JSON.parse(readFileSync(join(outDir, 'hooks.json'), 'utf-8'));
         // Only the plugin's hooks, converted to canonical format, not merged with stale
@@ -170,8 +173,8 @@ describe('mapPluginToRulesync', () => {
         writeFileSync(join(pluginDir, 'mcp.json'), '{"mcpServers":{}}');
         writeFileSync(join(pluginDir, 'plugin.json'), '{"name":"with-mcp"}');
 
-        const outDir = join(tmpDir, '.rulesync');
-        const result = mapPluginToRulesync(pluginDir, 'has-mcp', outDir);
+        const outDir = join(tmpDir, '.superskill-stage');
+        const result = mapPluginToCanonical(pluginDir, 'has-mcp', outDir);
 
         expect(result.mcp).toBe(true);
         expect(existsSync(join(outDir, 'mcp.json'))).toBe(true);
@@ -190,11 +193,11 @@ describe('mapPluginToRulesync', () => {
             }),
         );
 
-        const outDir = join(tmpDir, '.rulesync');
+        const outDir = join(tmpDir, '.superskill-stage');
         mkdirSync(outDir, { recursive: true });
         writeFileSync(join(outDir, 'mcp.json'), JSON.stringify({ mcpServers: { stale: { command: 'stale-mcp' } } }));
 
-        mapPluginToRulesync(pluginDir, 'has-mcp', outDir);
+        mapPluginToCanonical(pluginDir, 'has-mcp', outDir);
 
         const written = JSON.parse(readFileSync(join(outDir, 'mcp.json'), 'utf-8'));
         // Only the plugin's mcp, not merged with stale
@@ -222,8 +225,8 @@ describe('mapPluginToRulesync', () => {
         mkdirSync(pluginDir, { recursive: true });
         writeFileSync(join(pluginDir, 'plugin.json'), '{"name":"bare"}');
 
-        const outDir = join(tmpDir, '.rulesync');
-        const result = mapPluginToRulesync(pluginDir, 'bare', outDir);
+        const outDir = join(tmpDir, '.superskill-stage');
+        const result = mapPluginToCanonical(pluginDir, 'bare', outDir);
 
         expect(result.skills).toBe(0);
         expect(result.commands).toBe(0);
@@ -234,8 +237,8 @@ describe('mapPluginToRulesync', () => {
 
     it('preserves content of mapped files', () => {
         tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-'));
-        const outDir = join(tmpDir, '.rulesync');
-        mapPluginToRulesync(FIXTURE_DIR, 'demo', outDir);
+        const outDir = join(tmpDir, '.superskill-stage');
+        mapPluginToCanonical(FIXTURE_DIR, 'demo', outDir);
 
         const skillA = readFileSync(join(outDir, 'skills', 'demo-a', 'SKILL.md'), 'utf-8');
         expect(skillA).toContain('name: "demo-a"');
@@ -248,8 +251,8 @@ describe('mapPluginToRulesync', () => {
     });
     it('preserves plugin prefix in canonical names', () => {
         tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-'));
-        const outDir = join(tmpDir, '.rulesync');
-        mapPluginToRulesync(FIXTURE_DIR, 'rd3', outDir);
+        const outDir = join(tmpDir, '.superskill-stage');
+        mapPluginToCanonical(FIXTURE_DIR, 'rd3', outDir);
 
         expect(existsSync(join(outDir, 'skills', 'rd3-a', 'SKILL.md'))).toBe(true);
         // Commands and agents now live in skills/ with adapted frontmatter
@@ -280,8 +283,8 @@ describe('mapPluginToRulesync', () => {
             ].join('\n'),
         );
 
-        const outDir = join(tmpDir, '.rulesync');
-        mapPluginToRulesync(pluginDir, 'cc', outDir);
+        const outDir = join(tmpDir, '.superskill-stage');
+        mapPluginToCanonical(pluginDir, 'cc', outDir);
 
         const written = readFileSync(join(outDir, 'skills', 'cc-authoring', 'SKILL.md'), 'utf-8');
         expect(written).toContain('name: "cc-authoring"');
@@ -302,11 +305,11 @@ describe('mapPluginToRulesync', () => {
             }),
         );
 
-        const outDir = join(tmpDir, '.rulesync');
-        mapPluginToRulesync(pluginDir, 'has-hooks', outDir);
+        const outDir = join(tmpDir, '.superskill-stage');
+        mapPluginToCanonical(pluginDir, 'has-hooks', outDir);
 
         const written = JSON.parse(readFileSync(join(outDir, 'hooks.json'), 'utf-8'));
-        // Un-normalized PascalCase would be silently dropped by rulesync generate.
+        // Un-normalized PascalCase would be silently dropped by the hook emitters.
         expect(written.hooks.beforeSubmitPrompt[0].command).toBe('prompt-guard');
         expect(written.hooks.UserPromptSubmit).toBeUndefined();
     });
@@ -318,8 +321,8 @@ describe('mapPluginToRulesync', () => {
         // cc-cc-grok-bot-register. R2 normalizes only that source name to grok-bot-register;
         // this exercises the actual plugins/cc source, not a fixture.
         const ccPluginDir = join(import.meta.dir, '..', '..', '..', 'plugins', 'cc');
-        const outDir = join(tmpDir, '.rulesync');
-        const result = mapPluginToRulesync(ccPluginDir, 'cc', outDir, { features: ['skills'] });
+        const outDir = join(tmpDir, '.superskill-stage');
+        const result = mapPluginToCanonical(ccPluginDir, 'cc', outDir, { features: ['skills'] });
         const mapped = existsSync(join(outDir, 'skills', 'cc-grok-bot-register', 'SKILL.md'));
         expect(result.skills).toBeGreaterThan(0);
         expect(mapped).toBe(true);
@@ -333,10 +336,10 @@ describe('mapPluginToRulesync', () => {
 
     it('rejects plugin names that are not a single path segment', () => {
         tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-'));
-        const outDir = join(tmpDir, '.rulesync');
+        const outDir = join(tmpDir, '.superskill-stage');
 
-        expect(() => mapPluginToRulesync(FIXTURE_DIR, '../escape', outDir)).toThrow('single path segment');
-        expect(() => mapPluginToRulesync(FIXTURE_DIR, 'nested/name', outDir)).toThrow('single path segment');
+        expect(() => mapPluginToCanonical(FIXTURE_DIR, '../escape', outDir)).toThrow('single path segment');
+        expect(() => mapPluginToCanonical(FIXTURE_DIR, 'nested/name', outDir)).toThrow('single path segment');
     });
 
     it('refuses an outputDir that equals the plugin path (would wipe the source)', () => {
@@ -347,7 +350,7 @@ describe('mapPluginToRulesync', () => {
         mkdirSync(join(pluginDir, 'skills', 'alpha'), { recursive: true });
         writeFileSync(join(pluginDir, 'skills', 'alpha', 'SKILL.md'), '---\nname: alpha\n---\n# A\n');
 
-        expect(() => mapPluginToRulesync(pluginDir, 'demo', pluginDir)).toThrow('overlaps the source');
+        expect(() => mapPluginToCanonical(pluginDir, 'demo', pluginDir)).toThrow('overlaps the source');
         // Source must survive the refused call.
         expect(existsSync(join(pluginDir, 'skills', 'alpha', 'SKILL.md'))).toBe(true);
     });
@@ -358,27 +361,27 @@ describe('mapPluginToRulesync', () => {
         mkdirSync(join(pluginDir, 'skills', 'alpha'), { recursive: true });
         writeFileSync(join(pluginDir, 'skills', 'alpha', 'SKILL.md'), '---\nname: alpha\n---\n# A\n');
 
-        expect(() => mapPluginToRulesync(pluginDir, 'demo', tmpDir)).toThrow('overlaps the source');
+        expect(() => mapPluginToCanonical(pluginDir, 'demo', tmpDir)).toThrow('overlaps the source');
         expect(existsSync(join(pluginDir, 'skills', 'alpha', 'SKILL.md'))).toBe(true);
     });
 
     it('refuses an outputDir nested inside the plugin path', () => {
-        // Even plugin/.rulesync nests under the source tree; clean-before-write of a
+        // Even plugin/.superskill-stage nests under the source tree; clean-before-write of a
         // nested path is refused so a future scripts/ or skills/ collision cannot
         // silently destroy source content (matches packageSkill nesting policy).
         tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-'));
         const pluginDir = join(tmpDir, 'plugin');
         mkdirSync(join(pluginDir, 'skills', 'alpha'), { recursive: true });
         writeFileSync(join(pluginDir, 'skills', 'alpha', 'SKILL.md'), '---\nname: alpha\n---\n# A\n');
-        const nestedOut = join(pluginDir, '.rulesync');
+        const nestedOut = join(pluginDir, '.superskill-stage');
 
-        expect(() => mapPluginToRulesync(pluginDir, 'demo', nestedOut)).toThrow('overlaps the source');
+        expect(() => mapPluginToCanonical(pluginDir, 'demo', nestedOut)).toThrow('overlaps the source');
         expect(existsSync(join(pluginDir, 'skills', 'alpha', 'SKILL.md'))).toBe(true);
     });
 
     it('refuses outputDir that resolves to cwd (protected path)', () => {
         tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-'));
-        expect(() => mapPluginToRulesync(FIXTURE_DIR, 'demo', process.cwd())).toThrow('protected path');
+        expect(() => mapPluginToCanonical(FIXTURE_DIR, 'demo', process.cwd())).toThrow('protected path');
     });
 
     it('refuses outputDir that is a symlink to cwd (realpath protected path)', () => {
@@ -391,7 +394,7 @@ describe('mapPluginToRulesync', () => {
             // Platforms that cannot create dir symlinks — skip without failing the suite.
             return;
         }
-        expect(() => mapPluginToRulesync(FIXTURE_DIR, 'demo', linkPath)).toThrow('protected path');
+        expect(() => mapPluginToCanonical(FIXTURE_DIR, 'demo', linkPath)).toThrow('protected path');
     });
 
     it('setSkillName via map preserves CRLF frontmatter when rewriting the skill name', () => {
@@ -403,8 +406,8 @@ describe('mapPluginToRulesync', () => {
             join(pluginDir, 'skills', 'a.md'),
             '---\r\nname: old\r\ndescription: d\r\n---\r\n\r\n```\r\nname: example\r\n```\r\n',
         );
-        const outDir = join(tmpDir, '.rulesync');
-        mapPluginToRulesync(pluginDir, 'demo', outDir);
+        const outDir = join(tmpDir, '.superskill-stage');
+        mapPluginToCanonical(pluginDir, 'demo', outDir);
         const out = readFileSync(join(outDir, 'skills', 'demo-a', 'SKILL.md'), 'utf-8');
         expect(out).toContain('---\r\nname: "demo-a"\r\n');
         expect(out).toContain('name: example');
@@ -417,8 +420,8 @@ describe('mapPluginToRulesync', () => {
 
     it('maps directory-layout skills (skills/<name>/SKILL.md)', () => {
         tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-'));
-        const outDir = join(tmpDir, '.rulesync');
-        const result = mapPluginToRulesync(DIR_FIXTURE_DIR, 'demo', outDir);
+        const outDir = join(tmpDir, '.superskill-stage');
+        const result = mapPluginToCanonical(DIR_FIXTURE_DIR, 'demo', outDir);
 
         expect(result.skills).toBe(2);
         expect(existsSync(join(outDir, 'skills', 'demo-alpha', 'SKILL.md'))).toBe(true);
@@ -431,8 +434,8 @@ describe('mapPluginToRulesync', () => {
 
     it('maps hooks from hooks/hooks.json subdirectory', () => {
         tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-'));
-        const outDir = join(tmpDir, '.rulesync');
-        const result = mapPluginToRulesync(DIR_FIXTURE_DIR, 'demo', outDir);
+        const outDir = join(tmpDir, '.superskill-stage');
+        const result = mapPluginToCanonical(DIR_FIXTURE_DIR, 'demo', outDir);
 
         expect(result.hooks).toBe(true);
         const hooks = JSON.parse(readFileSync(join(outDir, 'hooks.json'), 'utf-8'));
@@ -443,8 +446,8 @@ describe('mapPluginToRulesync', () => {
 
     it('maps directory-layout commands and agents as skills', () => {
         tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-'));
-        const outDir = join(tmpDir, '.rulesync');
-        const result = mapPluginToRulesync(DIR_FIXTURE_DIR, 'demo', outDir);
+        const outDir = join(tmpDir, '.superskill-stage');
+        const result = mapPluginToCanonical(DIR_FIXTURE_DIR, 'demo', outDir);
 
         expect(result.commands).toBe(1);
         expect(result.subagents).toBe(1);
@@ -463,8 +466,8 @@ describe('mapPluginToRulesync', () => {
         writeFileSync(join(skillDir, 'references', 'guide.md'), 'See cc:cc-agents for details.');
         writeFileSync(join(skillDir, 'scripts', 'nested', 'helper.ts'), 'console.log("cc:cc-hooks");');
 
-        const outDir = join(tmpDir, '.rulesync');
-        const result = mapPluginToRulesync(pluginDir, 'cc', outDir);
+        const outDir = join(tmpDir, '.superskill-stage');
+        const result = mapPluginToCanonical(pluginDir, 'cc', outDir);
 
         expect(result.skills).toBe(1);
         // SKILL.md rewritten
@@ -480,7 +483,7 @@ describe('mapPluginToRulesync', () => {
 
     // ── Plugin-level scripts staging (task 0090) ──
 
-    it('stages plugin-level scripts/ into .rulesync/scripts/<plugin>/', () => {
+    it('stages plugin-level scripts/ into .superskill-stage/scripts/<plugin>/', () => {
         tmpDir = mkdtempSync(join(tmpdir(), 'superskill-mapper-'));
         const pluginDir = join(tmpDir, 'plugin');
         const scriptsDir = join(pluginDir, 'scripts', 'anti-hallucination');
@@ -488,8 +491,8 @@ describe('mapPluginToRulesync', () => {
         writeFileSync(join(scriptsDir, 'validate.ts'), '// validation logic');
         writeFileSync(join(scriptsDir, 'check.sh'), '#!/usr/bin/env bash\necho ok');
 
-        const outDir = join(tmpDir, '.rulesync');
-        const result = mapPluginToRulesync(pluginDir, 'cc', outDir);
+        const outDir = join(tmpDir, '.superskill-stage');
+        const result = mapPluginToCanonical(pluginDir, 'cc', outDir);
 
         expect(result.scripts).toBe(2);
         const staged = join(outDir, 'scripts', 'cc', 'anti-hallucination');
@@ -511,8 +514,8 @@ describe('mapPluginToRulesync', () => {
         mkdirSync(join(pluginDir, 'lib'), { recursive: true });
         writeFileSync(join(pluginDir, 'lib', 'run.generated.mjs'), libBody);
 
-        const outDir = join(tmpDir, '.rulesync');
-        const result = mapPluginToRulesync(pluginDir, 'sp', outDir);
+        const outDir = join(tmpDir, '.superskill-stage');
+        const result = mapPluginToCanonical(pluginDir, 'sp', outDir);
 
         expect(result.scripts).toBe(1);
         expect(result.scriptLibs).toBe(1);
@@ -547,8 +550,8 @@ describe('mapPluginToRulesync', () => {
         mkdirSync(join(pluginDir, 'lib'), { recursive: true });
         writeFileSync(join(pluginDir, 'lib', 'env.ts'), 'export const a = 1;');
 
-        const outDir = join(tmpDir, '.rulesync');
-        mapPluginToRulesync(pluginDir, 'sp', outDir);
+        const outDir = join(tmpDir, '.superskill-stage');
+        mapPluginToCanonical(pluginDir, 'sp', outDir);
 
         const hooksStaged = readFileSync(join(outDir, 'scripts', 'sp', 'hooks', 'session.ts'), 'utf-8');
         expect(hooksStaged).toContain("from '../lib/env'");
@@ -568,8 +571,8 @@ describe('mapPluginToRulesync', () => {
         mkdirSync(join(pluginDir, 'skills', 'a'), { recursive: true });
         writeFileSync(join(pluginDir, 'skills', 'a', 'SKILL.md'), '---\nname: a\n---\nok');
 
-        const outDir = join(tmpDir, '.rulesync');
-        const result = mapPluginToRulesync(pluginDir, 'cc', outDir);
+        const outDir = join(tmpDir, '.superskill-stage');
+        const result = mapPluginToCanonical(pluginDir, 'cc', outDir);
 
         expect(result.scripts).toBe(0);
         expect(result.scriptLibs).toBe(0);
@@ -586,8 +589,8 @@ describe('mapPluginToRulesync', () => {
         writeFileSync(join(skillsDir, `${names[0]}.md`), '---\ndescription: Existing\n---\n\nBody.');
         writeFileSync(join(skillsDir, `${names[1]}.md`), '# No frontmatter\n\nBody.');
 
-        const outDir = join(tmpDir, '.rulesync');
-        mapPluginToRulesync(pluginDir, 'demo', outDir);
+        const outDir = join(tmpDir, '.superskill-stage');
+        mapPluginToCanonical(pluginDir, 'demo', outDir);
 
         for (const name of names) {
             const expectedName = `demo-${name}`;
@@ -640,8 +643,8 @@ describe('mapPluginToRulesync', () => {
                 'Follow the [Eval playbook](../poteto-mode/playbooks/eval.md) and [Worker](../poteto-mode/worker.md).\n',
         );
 
-        const outDir = join(tmpDir, '.rulesync');
-        const result = mapPluginToRulesync(pluginDir, 'pstack', outDir);
+        const outDir = join(tmpDir, '.superskill-stage');
+        const result = mapPluginToCanonical(pluginDir, 'pstack', outDir);
 
         expect(result.skills).toBe(2);
         const outPoteto = join(outDir, 'skills', 'pstack-poteto-mode');
@@ -674,7 +677,9 @@ describe('mapPluginToRulesync', () => {
         writeFileSync(join(skillDir, 'SKILL.md'), '---\nname: a\n---\nok');
         symlinkSync(outside, join(skillDir, 'playbooks', 'escape.md'));
 
-        expect(() => mapPluginToRulesync(pluginDir, 'demo', join(tmpDir, '.rulesync'))).toThrow('symbolic link');
+        expect(() => mapPluginToCanonical(pluginDir, 'demo', join(tmpDir, '.superskill-stage'))).toThrow(
+            'symbolic link',
+        );
     });
 
     it('rejects special (non-regular) files such as FIFOs inside a skill directory', () => {
@@ -687,7 +692,7 @@ describe('mapPluginToRulesync', () => {
         const mkfifo = Bun.spawnSync(['mkfifo', fifoPath]);
         if (mkfifo.exitCode !== 0) return;
 
-        expect(() => mapPluginToRulesync(pluginDir, 'demo', join(tmpDir, '.rulesync'))).toThrow(
+        expect(() => mapPluginToCanonical(pluginDir, 'demo', join(tmpDir, '.superskill-stage'))).toThrow(
             'special (non-regular) file',
         );
     });

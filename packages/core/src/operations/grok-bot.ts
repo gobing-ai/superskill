@@ -3,7 +3,7 @@
  *
  * `grok-bot` is install-only: it publishes a flat skill catalog into Grok Bot's
  * Sand data root (`workflows/<id>/SKILL.md`) and joins no execution dialect,
- * rulesync transform, or default target expansion. Materialization is either
+ * skill writer transform, or default target expansion. Materialization is either
  * `bridge` (canonical copy under `<sandRoot>/.superskill/grok-bot/skills/` plus
  * a thin pointer workflow) or `full` (everything under `workflows/<id>/`).
  * Ownership is marker-based (`.superskill-origin.json`): a directory prefix

@@ -19,15 +19,17 @@ import {
     getEnvVar,
     getEnvVars,
     installManifestPath,
+    mapPluginToRulesync,
     mcpOwnershipPath,
     parseFrontmatter,
+    planSkillWrites,
     readInstallManifest,
     removeEnvVar,
     setEnvVar,
     validate,
 } from '@gobing-ai/superskill-core';
 import { hookScriptTimeoutMs, resolveHookScript } from '../../src/commands/hook-run';
-import { executeInstall } from '../../src/commands/install';
+import { executeInstall, prepareTargetRulesyncInput } from '../../src/commands/install';
 import { runMcpMutateAction } from '../../src/commands/mcp';
 import { cliVersion } from '../../src/version';
 
@@ -75,6 +77,16 @@ describe('executeInstall', () => {
         return { pluginDir, marketplacePath: join(claudePluginDir, 'marketplace.json') };
     }
 
+    it('keeps the legacy mapper and target staging layout readable by the writer', () => {
+        const { pluginDir } = setupPluginDir();
+        const outputDir = join(tmpDir, '.rulesync');
+        mapPluginToRulesync(pluginDir, 'demo', outputDir);
+        const input = prepareTargetRulesyncInput(outputDir, 'codex', 'demo');
+        expect(existsSync(join(input, '.rulesync', 'skills', 'demo-a', 'SKILL.md'))).toBe(true);
+        const plan = planSkillWrites(['codex'], ['skills'], input, { global: false });
+        expect(plan.files.map((file) => file.relPath)).toContain('.agents/skills/demo-a/SKILL.md');
+    });
+
     it('resolves plugin via marketplace and cleans staging after target mapping', async () => {
         const { marketplacePath } = setupPluginDir();
 
@@ -90,12 +102,12 @@ describe('executeInstall', () => {
             capturedOptions = options;
             inputRoots.push(inputRoot);
             featureSets.push(_features);
-            const staged = join(inputRoot, '.rulesync');
+            const staged = join(inputRoot, '.superskill-stage');
             // Staging exists only while the installer invokes its target adapter.
             expect(existsSync(join(staged, 'skills', 'demo-a', 'SKILL.md'))).toBe(true);
             expect(existsSync(join(staged, 'skills', 'demo-run', 'SKILL.md'))).toBe(true);
             expect(existsSync(join(staged, 'skills', 'demo-coder', 'SKILL.md'))).toBe(true);
-            // Commands are published to rulesync's canonical commands/ tree; the
+            // Commands are published to the canonical commands/ tree; the
             // per-target feature gate below decides which targets emit them.
             expect(existsSync(join(staged, 'commands', 'demo-run.md'))).toBe(true);
             expect(existsSync(join(staged, 'subagents'))).toBe(false);
@@ -123,16 +135,16 @@ describe('executeInstall', () => {
 
         // Scoping guard: codex/pi get commands only via their ~/.agents/skills
         // adaptation (slash /plugin-cmd), so `commands` must NOT be handed to
-        // rulesync for them — only opencode needs the native command files.
+        // the skill writer for them — only opencode needs the native command files.
         expect(featureSets.every((features) => !features.includes('commands'))).toBe(true);
 
-        // Verify rulesync called with correct options (ADR-010)
+        // Verify the skill writer called with correct options (ADR-010)
         expect(capturedOptions).toBeDefined();
         expect(capturedOptions?.global).toBe(true);
         expect(capturedOptions?.dryRun).toBe(true);
     });
 
-    it('passes skills feature to rulesync; hooks pass is skipped for a hookless plugin (task 0151 two-pass split)', async () => {
+    it('passes skills feature to the skill writer; hooks pass is skipped for a hookless plugin (task 0151 two-pass split)', async () => {
         const { marketplacePath } = setupPluginDir();
 
         const allCapturedFeatures: string[][] = [];
@@ -156,15 +168,12 @@ describe('executeInstall', () => {
             { marketplacePath, global: false, dryRun: true, verbose: false },
             { runSkillWriter: mockRunSkillWriter },
         );
-        // plugin-min has no mcp.json (mcp omitted) and no hooks.json (hooks pass skipped). Hooks are
-        // now requested in a SEPARATE pass gated on mapResult.hooks, so a hookless plugin makes a
-        // single skills-only pass — requesting 'hooks'/'mcp' it doesn't have would make rulesync log
-        // a per-target ENOENT for the missing .rulesync/{hooks,mcp}.json.
+        // A hookless plugin only needs a single skills pass.
         expect(allCapturedFeatures).toEqual([['skills']]);
         expect(allCapturedFeatures.some((f) => f.includes('hooks'))).toBe(false);
     });
 
-    it('0186: MCP entries leave rulesync — a plugin mcp.json no longer adds the mcp feature', async () => {
+    it('0186: plugin MCP entries bypass the skill writer', async () => {
         const { marketplacePath, pluginDir } = setupPluginDir();
         // Add an mcp.json so the mapper reports mcp: true
         writeFileSync(join(pluginDir, 'mcp.json'), JSON.stringify({ mcpServers: {} }));
@@ -190,7 +199,7 @@ describe('executeInstall', () => {
             { marketplacePath, global: false, dryRun: true, verbose: false },
             { runSkillWriter: mockRunSkillWriter },
         );
-        // Task 0186: rulesync must never receive the mcp feature (it replaces the whole MCP table).
+        // Task 0186: the MCP entry writer handles servers separately.
         expect(allCapturedFeatures).toEqual([['skills']]);
         expect(allCapturedFeatures.some((f) => f.includes('mcp'))).toBe(false);
     });
@@ -343,7 +352,7 @@ describe('executeInstall', () => {
         expect(readFileSync(config, 'utf-8')).toContain('[mcp_servers.demo]');
     });
 
-    it('filters out claude/hermes/omp from rulesync call', async () => {
+    it('filters out claude/hermes/omp from the skill writer call', async () => {
         const { marketplacePath } = setupPluginDir();
 
         const capturedTargets: Target[] = [];
@@ -371,19 +380,22 @@ describe('executeInstall', () => {
         expect(capturedTargets).toEqual(['codex', 'opencode']);
     });
 
-    it('runs pipeline transforms before rulesync (commands adapted as skills)', async () => {
+    it('runs pipeline transforms before the skill writer (commands adapted as skills)', async () => {
         const { marketplacePath, pluginDir } = setupPluginDir();
         // Use demo: prefix so the scoped rewriter catches it (plugin = 'demo')
         writeFileSync(join(pluginDir, 'commands', 'run.md'), 'Use demo:dev-run\n/demo:dev-run 0004\n');
 
         // F2 (task 0127 R2): the staging root is invocation-local and cleaned after
         // executeInstall, so the transformed tree is observed from inside the injected
-        // rulesync call rather than from the filesystem afterwards.
+        // the writer call rather than from the filesystem afterwards.
         let capturedInputRoot = '';
         let skillContent = '';
         const mockRunSkillWriter = async (_targets: Target[], _features: string[], inputRoot: string) => {
             capturedInputRoot = inputRoot;
-            skillContent = readFileSync(join(inputRoot, '.rulesync', 'skills', 'demo-run', 'SKILL.md'), 'utf-8');
+            skillContent = readFileSync(
+                join(inputRoot, '.superskill-stage', 'skills', 'demo-run', 'SKILL.md'),
+                'utf-8',
+            );
             return {
                 commandsCount: 0,
                 commandsPaths: [],
@@ -403,8 +415,8 @@ describe('executeInstall', () => {
             { runSkillWriter: mockRunSkillWriter },
         );
 
-        // Same relative `.rulesync/.targets/<target>` shape under the ephemeral parent.
-        expect(capturedInputRoot.endsWith(join('.rulesync', '.targets', 'codex'))).toBe(true);
+        // Same relative `.superskill-stage/.targets/<target>` shape under the ephemeral parent.
+        expect(capturedInputRoot.endsWith(join('.superskill-stage', '.targets', 'codex'))).toBe(true);
         // Command is now adapted as a skill directory, not a flat .md in commands/
         // R6 (task 0126): generated YAML names are emitted only as quoted scalars.
         expect(skillContent).toContain('name: "demo-run"');
@@ -483,11 +495,11 @@ describe('executeInstall', () => {
         expect(writeCalls.join('')).toContain('[DRY-RUN]');
     });
 
-    it('R1: rulesync skills land under a custom outputRoot, not $HOME/cwd', async () => {
+    it('R1: skills land under a custom outputRoot, not $HOME/cwd', async () => {
         const { marketplacePath } = setupPluginDir();
         const outRoot = join(tmpDir, 'r1-out');
 
-        // Real rulesync (no mock) — project mode, codex target. Plugin 'demo'
+        // Real skill writer (no mock) — project mode, codex target. Plugin 'demo'
         // ships skills/demo-a and demo-b (from the plugin-min fixture).
         await executeInstall('demo', ['codex'], {
             marketplacePath,
@@ -529,8 +541,7 @@ describe('executeInstall', () => {
     });
     it('R3 (task 0072): antigravity-cli global install lands at ~/.gemini/antigravity-cli/skills/', async () => {
         const { marketplacePath } = setupPluginDir();
-        // Isolate rulesync's getHomeDirectory() from the real $HOME so global writes land in
-        // a sandbox; rulesync reads HOME_DIR through the env gateway first, falling back to os.homedir().
+        // Isolate global skill writes from the real home directory.
         const fakeHome = join(tmpDir, 'fake-home-agy');
         mkdirSync(fakeHome, { recursive: true });
         const origHomeDir = getEnvVar('HOME_DIR');
@@ -744,7 +755,7 @@ describe('executeInstall', () => {
         expect(output).not.toContain('Copying to Hermes');
     });
 
-    it('verbose install reports actual on-disk skill count, not the rulesync diff count', async () => {
+    it('verbose install reports actual on-disk skill count, not the change count', async () => {
         // Regression test: a re-install with no diff used to print "0 skill(s) at <path>"
         // (because an unchanged run writes nothing), which is misleading. The
         // fix walks the target's skills dir after runSkillWriter and reports the actual
@@ -771,7 +782,7 @@ describe('executeInstall', () => {
                 dryRun: false,
                 verbose: true,
             });
-            // Second install — re-run; rulesync returns 0 diff but the dir still has skills.
+            // Second install — re-run; unchanged skills still count.
             await executeInstall('demo', ['codex'], {
                 marketplacePath,
                 global: true,
@@ -1215,7 +1226,7 @@ describe('executeInstall', () => {
 
     // ── Plugin-level scripts staging (task 0090) ──
 
-    /** Minimal SkillWriterResult stub for tests that don't exercise rulesync output. */
+    /** Minimal SkillWriterResult stub for tests that don't exercise writer output. */
     function mockEmptySkillWriterResult() {
         return {
             commandsCount: 0,
@@ -1370,7 +1381,7 @@ describe('executeInstall', () => {
         expect(readFileSync(join(installedDest, 'installed.js'), 'utf-8')).toBe('// previously installed');
     });
 
-    it('stages plugin-level scripts/ to .agents/scripts/<plugin>/ on rulesync targets', async () => {
+    it('stages plugin-level scripts/ to .agents/scripts/<plugin>/ on skill writer targets', async () => {
         const { marketplacePath, pluginDir } = setupPluginDir();
         // Add a scripts/ directory to the fixture
         const scriptsDir = join(pluginDir, 'scripts', 'anti-hallucination');
@@ -1593,7 +1604,7 @@ describe('executeInstall', () => {
         );
     });
 
-    it('mixed native+rulesync still stages scripts (shared root for rulesync half)', async () => {
+    it('mixed native and skill writer install still stages scripts (shared root for writer targets)', async () => {
         const { marketplacePath, pluginDir } = setupPluginDir();
         const scriptsDir = join(pluginDir, 'scripts', 'util');
         mkdirSync(scriptsDir, { recursive: true });

@@ -46,7 +46,7 @@ export const PI_NATIVE_HOOK_EVENTS: Partial<Record<string, string>> = {
     postToolUse: 'tool_result',
     stop: 'agent_end',
     userPromptSubmit: 'input',
-    // rulesync's canonical name for Claude's UserPromptSubmit (the mapper renames it on install).
+    // the canonical name for Claude's UserPromptSubmit (the mapper renames it on install).
     beforeSubmitPrompt: 'input',
     sessionStart: 'session_start',
     sessionEnd: 'session_shutdown',
@@ -198,18 +198,18 @@ export function piHookModulePrefix(plugin: string): string {
 
 /**
  * Emit `plugin`'s hooks as native Pi extension modules (see the module doc). Reads
- * `<rulesyncDir>/hooks.json`, applies the per-target policy for `pi`, removes the plugin's previous
+ * `<canonicalDir>/hooks.json`, applies the per-target policy for `pi`, removes the plugin's previous
  * modules and legacy shim entries, then writes `superskill-<plugin>-<hook>.ts` per hook. Names are
  * deterministic: a repeated stem gets `-2`, `-3`, … in canonical order. Dry-run writes nothing.
  */
 export function emitPiNativeHooks(
-    rulesyncDir: string,
+    canonicalDir: string,
     outputRoot: string,
     options: EmitHooksOptions,
     plugin: string,
 ): PiHookResult {
     const dir = piExtensionsDir(outputRoot, options.global);
-    const config = readCanonicalHooks(rulesyncDir);
+    const config = readCanonicalHooks(canonicalDir);
     if (!config?.hooks) {
         return { target: 'pi', emitted: false, count: 0, files: [], message: 'pi: no hooks in plugin' };
     }

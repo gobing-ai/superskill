@@ -18,6 +18,7 @@ import {
     planSkillWrites,
     readInstallManifest,
     type SkillWriterFeature,
+    STAGING_DIR_NAME,
     snapshotFiles,
     TARGET_GLOBAL_SKILLS_RELDIR,
     TARGET_SKILLS_RELDIR,
@@ -386,8 +387,8 @@ function listRelativeFiles(baseDir: string, currentDir: string, acc: string[]): 
     }
 }
 
-function rulesyncSourceRoot(inputRoot: string | undefined, fallbackRoot: string): string {
-    return inputRoot ? join(inputRoot, '.rulesync') : fallbackRoot;
+function stagedSourceRoot(inputRoot: string | undefined, fallbackRoot: string): string {
+    return inputRoot ? join(inputRoot, STAGING_DIR_NAME) : fallbackRoot;
 }
 
 /**
@@ -570,7 +571,7 @@ export function planInstallMutations(args: {
         if (target === 'opencode' && canonicalHooks) {
             const opencodeLiveRoot = resolve(options.outputRoot ?? (options.global ? homeRoot : scopeRoot));
             const plannedHooks = planOpenCodeHookFiles(
-                rulesyncSourceRoot(targetInputRoots.get(target), outputDir),
+                stagedSourceRoot(targetInputRoots.get(target), outputDir),
                 opencodeLiveRoot,
                 { global: options.global },
                 plugin,
@@ -604,7 +605,7 @@ export function planInstallMutations(args: {
                     }
                 }
             }
-            const stagedHermesSkills = join(rulesyncSourceRoot(targetInputRoots.get('opencode'), outputDir), 'skills');
+            const stagedHermesSkills = join(stagedSourceRoot(targetInputRoots.get('opencode'), outputDir), 'skills');
             const relSkillFiles: string[] = [];
             listRelativeFiles(stagedHermesSkills, stagedHermesSkills, relSkillFiles);
             for (const rel of relSkillFiles) {
@@ -651,7 +652,7 @@ export function planInstallMutations(args: {
                         addPlanned(target, mod, 'scope', 'remove', 'file');
                     }
                     const preview = emitPiNativeHooks(
-                        rulesyncSourceRoot(targetInputRoots.get('pi'), outputDir),
+                        stagedSourceRoot(targetInputRoots.get('pi'), outputDir),
                         scopeRoot,
                         { dryRun: true, global: options.global },
                         plugin,

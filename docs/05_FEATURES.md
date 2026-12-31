@@ -2,10 +2,10 @@
 doc: 05_FEATURES
 owns: STATUS — feature decomposition + state (✅ done / 🔶 partial / ⏳ planned / 💤 deferred)
 authority: derived
-version: 6.9.0
+version: 6.10.0
 derived_from: [01_PRD, 02_ROADMAP]
 owner: Robin Min
-updated_at: 2026-12-22
+updated_at: 2026-12-30
 read_before: finding a feature's state; edit when a feature's status changes
 edit_rules: 99 §6.6
 sync: [T4]
@@ -33,7 +33,7 @@ Design: [design-doc-phase1.md](design/design-doc-phase1.md)
 | ID | Feature | Deps | Status | Files |
 | ---- | --------- | ------ | -------- | ------- |
 | G11 | [Target taxonomy + config schema](features/G11_target-taxonomy-config-schema.md) | — | ✅ | `targets.ts`, `config.ts` |
-| G12 | [Plugin → .rulesync/ mapper](features/G12_plugin-rulesync-mapper.md) | — | ✅ | `mapper.ts` |
+| G12 | [Plugin → .superskill-stage/ mapper](features/G12_plugin-rulesync-mapper.md) | — | ✅ | `mapper.ts` |
 | G13 | [Conversion pipeline + rulesync integration](features/G13_conversion-pipeline-rulesync-integration.md) | G11 | ✅ | `pipeline/*`; `rulesync.ts` replaced by `skill-writer.ts` (0193) |
 | F3 | [superskill install command + target dispatch](features/F3_superskill-install-command-marketplace-registration.md) | G11, G12, G13, G14 | ✅ | `commands/install.ts` |
 | B | [Skill update notification — install manifest and update verb](features/B_skill-update-notification-install-manifest-and-update-verb.md) | F3 | ✅ | `operations/install-manifest.ts`, `operations/update.ts`, `commands/update.ts` |
@@ -320,7 +320,7 @@ G43 (adapt gap + phase closing gate) ── independent
 
 > **Invariants (design §7, superseded by ADR-048):** superskill owns every target's hook file format
 > via the emitters in `apps/cli/src/hooks.ts` and `*-hooks.ts` (#1; originally delegated to rulesync);
-> one canonical `.rulesync/hooks.json` (`HookDefinitionSchema`), no parallel abstract schema (#2);
+> one canonical `.superskill-stage/hooks.json` (`HookDefinitionSchema`), no parallel abstract schema (#2);
 > restored verbs live in the CLI, never as plugin scripts (#3); hook content is untrusted (#4);
 > coverage is evidenced from the vendor matrix, shims only for proven gaps (#5).
 
@@ -359,7 +359,7 @@ G43 (adapt gap + phase closing gate) ── independent
 | AH4 | Cross-agent enforcement as `spur workflow` + `spur agent` | 💤 | Blocked: Spur data-threading gap (ADR-015) |
 | AH5 | Single-source seam + full governance | 💤 | Blocked by AH4 |
 
-H25 — [Optional anti-hallucination v2](features/H25_optional-anti-hallucination-v2-evidence-driven-verification.md) — ⏳ planned under ADR-045, with tasks 0181–0184 ready for implementation.
+H25 — [Optional anti-hallucination v2](features/H25_optional-anti-hallucination-v2-evidence-driven-verification.md) — ✅ done under ADR-045 (tasks 0181–0184). The replay did not meet the promotion criteria, so `basic` remains the default.
 
 See ADR-015 for the historical decision and the Phase 4 blocker; ADR-045 amends the pending launcher direction. Spur companion task: spur-new#0087 (Done, but acceptance claim unverified by executable test).
 

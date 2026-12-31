@@ -251,7 +251,7 @@ describe('grok-bot runtime-requires filtering (task 0162)', () => {
 
     it('AC6: a non-Bot target treats `requires` like any other pass-through key', async () => {
         const pluginRoot = createRequiresPlugin(tempDir);
-        // A rulesync target emits through the same staged tree as before this task; the
+        // A skill writer target emits through the same staged tree as before this task; the
         // only claim under test is that `requires` gets no filter and no rewrite of ours.
         const withRequires = join(tempDir, 'out-requires');
         await executeInstall(PLUGIN, ['codex'], {

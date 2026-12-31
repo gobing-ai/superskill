@@ -2,10 +2,10 @@
 doc: 02_ROADMAP
 owns: WHEN — phases, current vs deferred, sequencing
 authority: derived
-version: 3.14.0
+version: 3.15.0
 derived_from: [00_ADR, 01_PRD]
 owner: Robin Min
-updated_at: 2026-12-29
+updated_at: 2026-12-30
 read_before: placing work in a phase; edit when phase status changes
 edit_rules: 99 §6.3
 sync: [T5]
@@ -23,7 +23,7 @@ sync: [T5]
 - [x] Target taxonomy + live `superskill.jsonc` defaults
 - [x] Marketplace manifest resolver — `--marketplace` local/GitHub locator (ADR-011, ADR-034)
 - [x] Codex skills-only plugin ZIP emitted by root build (ADR-038)
-- [x] `superskill install <plugin>` — plugin → `.rulesync/` → native writers → targets
+- [x] `superskill install <plugin>` — plugin → `.superskill-stage/` → native writers → targets
 - [x] Install provenance manifest + `superskill update [--check]` (ADR-035, feature B)
 - [x] Conversion pipeline: slash dialect, colon→hyphen, frontmatter normalization
 - [x] Feature dispatch: skills, commands, subagents, hooks, MCP, Claude Code marketplace
@@ -98,7 +98,7 @@ sync: [T5]
 
 **Design:** [design-doc-phase5.md](design/design-doc-phase5.md)
 
-> **Finding (historical):** rulesync already shipped a canonical hook schema, event taxonomy, per-tool support matrix, and `superskill install` already maps `hooks.json` into `.rulesync/` — the superskill emitters now own every target's hook file (tasks 0191, 0192). The deleted `cc-hooks` bash emitters reinvented this; Phase 5 adopted a canonical format rather than rebuilding one.
+> **Finding (historical):** rulesync already shipped a canonical hook schema, event taxonomy, per-tool support matrix, and `superskill install` already maps `hooks.json` into `.superskill-stage/` — the superskill emitters now own every target's hook file (tasks 0191, 0192). The deleted `cc-hooks` bash emitters reinvented this; Phase 5 adopted a canonical format rather than rebuilding one.
 
 - [x] Hook target coverage verified and Pi/omp/Hermes enablement shipped (H8)
 - [x] Install result surfaces emitted hook counts (F6)
@@ -132,5 +132,5 @@ sync: [T5]
 
 **Exit:** a remote marketplace source installs end-to-end; `list`/`doctor`/`init` ship and pass the gate.
 
-> **Continuously deferred** (no target phase until `superskill` matures): import from non-Claude formats (Codex/Pi → canonical); `rulesync` upstream contribution for Hermes/omp.
+> **Continuously deferred** (no target phase until `superskill` matures): import from non-Claude formats (Codex/Pi → canonical).
 > **Permanently out of scope** (PRD §Out of scope): runtime agent orchestration (`@gobing-ai/ts-ai-runner`), GUI/TUI, cloud sync / registry.

@@ -49,10 +49,10 @@ afterEach(() => {
 });
 
 /** Stage the golden fixture input (same bytes the recorder fed to rulesync 8.29.0). */
-function stageInput(): string {
+function stageInput(directory = '.superskill-stage'): string {
     const root = mkdtempSync(join(tmpdir(), 'skill-writer-'));
     temps.push(root);
-    const staged = join(root, 'in', '.rulesync');
+    const staged = join(root, 'in', directory);
     mkdirSync(join(staged, 'skills', 'demo-skill', 'references'), { recursive: true });
     mkdirSync(join(staged, 'skills', 'demo-skill', 'assets'), { recursive: true });
     mkdirSync(join(staged, 'skills', 'demo-skill', 'scripts'), { recursive: true });
@@ -158,6 +158,14 @@ describe('skill-writer — golden parity (AC1)', () => {
 });
 
 describe('skill-writer — plan equals write (AC2)', () => {
+    it('reads the legacy layout only when the current staging tree is absent', () => {
+        const input = stageInput('.rulesync');
+        const plan = () => planSkillWrites(['codex'], ['skills'], input, { global: false });
+        expect(plan().files.length).toBeGreaterThan(0);
+        mkdirSync(join(input, '.superskill-stage'));
+        expect(plan().files).toEqual([]);
+    });
+
     it('dry-run leaves the root untouched and its plan equals the real write for every target and scope', async () => {
         for (const scope of [false, true]) {
             for (const targets of [

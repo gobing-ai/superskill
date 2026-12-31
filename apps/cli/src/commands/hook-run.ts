@@ -163,7 +163,7 @@ function rootServesPlugin(root: string, plugin: string): boolean {
  *    newest version first.
  * 4. omp plugin cache `<project|home>/.omp/plugins/cache/plugins/<plugin>___<marketplace>___<version>/`.
  * 5. Grok `~/.grok/installed-plugins/<plugin>-<hash>/` (manifest name must match).
- * 6. Staged scripts roots `<project|home>/.agents/scripts/<plugin>/` (rulesync/hermes targets);
+ * 6. Staged scripts roots `<project|home>/.agents/scripts/<plugin>/` (skill writer and Hermes targets);
  *    only the `hooks/` subdirectory of a staged root is searched (see {@link resolveHookScript}).
  */
 export function pluginRootCandidates(

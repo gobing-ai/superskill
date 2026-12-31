@@ -2,10 +2,10 @@
 doc: 03_ARCHITECTURE
 owns: HOW — module boundaries, data flow, runtime model, invariants, rationale-in-depth
 authority: derived
-version: 2.28.0
+version: 2.29.0
 derived_from: [00_ADR, 01_PRD]
 owner: Robin Min
-updated_at: 2026-12-29
+updated_at: 2026-12-30
 read_before: cross-module, seam, or schema work
 edit_rules: 99 §6.4
 sync: [T1]
@@ -194,7 +194,7 @@ packages/core/src/                # ── Reusable domain logic (@gobing-ai/sup
 │
 ├── targets.ts                    # Target mapping registries and conversions
 ├── marketplace.ts                # Marketplace manifest resolution + locator probe (ADR-011, ADR-034)
-├── mapper.ts                     # Mappings from plugin structure to the .rulesync/ canonical layout
+├── mapper.ts                     # Mappings from plugin structure to the .superskill-stage/ canonical layout
 ├── skill-writer.ts               # Native skill/command writer: one plan function, golden-parity output (task 0193, ADR-048)
 └── index.ts                      # Public API barrel (structured results, typed errors; no process/stdout)
 
@@ -264,10 +264,10 @@ CLI flags + superskill.jsonc
           ▼
 Plugin source                    Canonical              Target output
 ─────────────                    ─────────              ─────────────
-plugins/<name>/                  .rulesync/             ~/.agents/skills/
-  skills/*.md     ──mapper──►     skills/<name>-*/       ~/.pi/agent/agents/
+plugins/<name>/                  .superskill-stage/     ~/.agents/skills/
+  skills/*/SKILL.md ─mapper──►     skills/<name>-*/       ~/.pi/agent/agents/
   commands/*.md   ──mapper──►     commands/<name>-*.md   ~/.gemini/antigravity-cli/skills/
-  agents/*.md     ──mapper──►     subagents/<name>-*.md  ~/.hermes/skills/
+  agents/*.md     ──mapper──►     skills/<name>-*/       ~/.hermes/skills/
   hooks.json      ──mapper──►     hooks.json             ...
   mcp.json        ──mapper──►     mcp.json
                         │
@@ -298,12 +298,12 @@ plugins/<name>/                  .rulesync/             ~/.agents/skills/
 The install action loads `superskill.jsonc` before resolving the plugin. Explicit
 `--marketplace`/`--targets` values win over configured defaults; a configured plugin path is used
 before ambient marketplace discovery when `--marketplace` is absent. The configured `features`
-filter is applied by the mapper, so excluded artifact classes never enter `.rulesync/`. Native
+filter is applied by the mapper, so excluded artifact classes never enter `.superskill-stage/`. Native
 targets whose installers cannot honor a partial feature set fail before mutation instead of
 silently installing the full plugin.
 
 > [!IMPORTANT]
-> **Invariant:** `.rulesync/` is the canonical intermediate representation. No feature module writes directly from plugin source to target output. Each install invocation owns a unique temporary parent (OS tempdir) containing its own `.rulesync/` — never the working directory's `.rulesync/` — so concurrent installs cannot read, transform, or emit from each other's staging. The tree is removed in a `finally` block after success and after a thrown dependency/dispatch error; the canonical intermediate is internal and never left refreshed on disk. Dry-run suppresses target writes while still mapping through isolated staging.
+> **Invariant:** `.superskill-stage/` is the canonical intermediate representation. No feature module writes directly from plugin source to target output. Each install, update plan and hook emission owns a unique temporary parent (OS tempdir) containing its own `.superskill-stage/` — never the working directory's `.superskill-stage/` — so concurrent installs cannot read, transform, or emit from each other's staging. The tree is removed in a `finally` block after success and after a thrown dependency/dispatch error; the canonical intermediate is internal and never left refreshed on disk. Dry-run suppresses target writes while still mapping through isolated staging.
 
 ### Phase 2: Authoring + quality
 
@@ -489,6 +489,7 @@ superskill maps each `Target` to a ts-ai-runner `AgentName` for slash-dialect tr
 | `hermes` | `hermes` | `~/.hermes/skills/` | Copied by superskill |
 | `grok` | `grok` | native plugin cache | Native host-plugin install; slash conversion bypassed |
 | `grok-bot` | — | Sand `workflows/` or a Cursor bundle root (see below) | Install-only opt-in (ADR-036); never in `TARGETS` defaults |
+| `dsh` | — | — | Install-only opt-in. Writes MCP loaders to the headless profile patch (see [04_DESIGN.md](04_DESIGN.md)). |
 
 **Grok Bot mechanism (ADR-036).** `grok-bot` is an `InstallTarget`, not a `Target`: it never joins
 `TARGETS` default expansion or `TARGET_TO_AGENT_NAME` — no skill-writer dispatch,
@@ -539,7 +540,7 @@ skill consumes handoffs from inside a Bot conversation).
 
 ## CLI routing
 
-Commander registers nine root commands and families. Exact signatures and flags are transcribed in [04_DESIGN.md](04_DESIGN.md).
+Commander registers ten root commands and families. Exact signatures and flags are transcribed in [04_DESIGN.md](04_DESIGN.md).
 
 | Family | Registered subcommands |
 | -------- | ------------------------ |
@@ -552,6 +553,7 @@ Commander registers nine root commands and families. Exact signatures and flags 
 | `magent` | `scaffold`, `validate`, `evaluate`, `refine`, `evolve` |
 | `script` | `run`, `path`, `verify`, `convert` |
 | `doctor` | root command (grok-bot target only; task 0128) |
+| `mcp` | `validate`, `plan`, `install`, `uninstall`, `list`, `verify` |
 
 ## Command Sequence Diagrams & Briefings
 
@@ -561,7 +563,7 @@ Commander registers nine root commands and families. Exact signatures and flags 
 
 #### Briefing
 
-Resolves the plugin root from the workspace directory or an optional marketplace locator. Maps source files into canonical `.rulesync/` layouts, applies targeted markdown conversions, runs the native skill writer for supported target agents, invokes native host-plugin installers for Claude/OMP/Grok, and copy-dispatches the Hermes fallback.
+Resolves the plugin root from the workspace directory or an optional marketplace locator. Maps source files into canonical `.superskill-stage/` layouts, applies targeted markdown conversions, runs the native skill writer for supported target agents, invokes native host-plugin installers for Claude/OMP/Grok, and copy-dispatches the Hermes fallback.
 
 #### Sequence Diagram
 
@@ -573,22 +575,22 @@ sequenceDiagram
     participant Marketplace as Marketplace Resolver (marketplace.ts)
     participant Mapper as Mapper (mapper.ts)
     participant Pipe as Per-target stage chain (install.ts)
-    participant Rulesync as Skill Writer (skill-writer.ts)
+    participant Writer as Skill Writer (skill-writer.ts)
     participant Upstream as Target Agents / Local Paths
 
     User->>CLI: superskill install <plugin>
     CLI->>Marketplace: resolvePlugin(plugin)
     Marketplace-->>CLI: pluginRoot path
-    CLI->>Mapper: mapPluginToRulesync(pluginRoot)
-    Note over Mapper: Adapts commands/subagents into skill entries<br/>(frontmatter injection) before writing .rulesync/
-    Mapper-->>CLI: Mapped .rulesync/ files
+    CLI->>Mapper: mapPluginToCanonical(pluginRoot)
+    Note over Mapper: Adapts commands/subagents into skill entries<br/>(frontmatter injection) before writing .superskill-stage/
+    Mapper-->>CLI: Mapped .superskill-stage/ files
     loop Each Target
-        CLI->>Pipe: transformRulesyncMarkdown(root, target)
+        CLI->>Pipe: transformCanonicalMarkdown(root, target)
         Note over Pipe: translateSlashCommands → rewriteSkillReferences<br/>(pure stage functions, applied in order)
         Pipe-->>CLI: Transformed files in target directories
     end
-    CLI->>Rulesync: runSkillWriter(targets)
-    Rulesync->>Upstream: Write files to output roots
+    CLI->>Writer: runSkillWriter(targets)
+    Writer->>Upstream: Write files to output roots
     alt Claude Code installation
         CLI->>Upstream: ProcessExecutor.run "claude plugin install" (ts-runtime, ADR-032)
     else OMP / Grok native plugin installation
@@ -912,9 +914,9 @@ result alongside plugin-manifest rows and never writes a lock directly.
     configured plugin paths precede ambient discovery. Feature filters are applied during mapping,
     and native installers reject unsupported partial filters before mutation.
 11. **Invocation-local install staging.** Every `executeInstall` maps into a unique temporary
-    parent (OS tempdir) holding its own `.rulesync/`, removed in `finally` after success and after
+    parent (OS tempdir) holding its own `.superskill-stage/`, removed in `finally` after success and after
     thrown dependency/dispatch errors. Concurrent installs in the same working directory never
-    share, delete, or read each other's staging, and no persistent cwd `.rulesync/` is produced.
+    share, delete, or read each other's staging, and no persistent cwd `.superskill-stage/` is produced.
 12. **Cross-host placement vs marketplace discovery boundary.** Marketplaces discover the installer; writers place skills; host registration and per-Bot enablement remain host responsibilities. Superskill CLI converts and places capabilities across target filesystems; native host marketplace discovery (`claude plugin marketplace add`) and installation are host-managed. Filesystem placement does not grant chat slash-menu visibility. An MCP gateway (`@gobing-ai/superskill-mcp`) is deferred until trigger conditions are met (ADR-034, task 0131; detail: `docs/help/native_cc_marketplace_pilot.md`). Read-only CLI checks reach MCP hosts through Spur's own gateway instead: `plugins/cc/mcp-tools.yaml` declares them under Spur's downstream manifest contract, so no superskill-owned server or transport is shipped (ADR-042).
 
     Project-scoped skill analysis shipped under ADR-043 (detail: [04 §Project history snapshot](04_DESIGN.md#project-history-snapshot-and-attributable-skill-trends-adr-043-h23)). Structured check reports remain proposed under ADR-044 ([H24 design](design/mcp-read-only-follow-ups.md#h24-update-check-and-grok-bot-doctor)).
@@ -944,7 +946,7 @@ Every host entry point — `superskill hook run cc anti-hallucination`, Pi `agen
 17. **Stop never spawns.** Subprocesses exist only on the explicit `--verify-evidence` path: argv-only with `shell:false`, a minimal env carrying `SUPERSKILL_AH_MODE=off`, and an owned-tree kill when the deadline expires.
 18. **Promotion is measured, not toggled.** `scripts/ah-replay.ts --v2` replays the frozen sanitized manifest across every mode and is the only promotion evidence; with any gate failed or unavailable the report records `defaultMode:'basic'`, `promotedMode:null` and the reasons — the state on the current fixture set.
 
-## Portable MCP configuration and verified connector lifecycle (accepted design — ADR-047, not yet built)
+## Portable MCP configuration and verified connector lifecycle (ADR-047)
 
 Both input forms feed the same normalizer and capability lookup. Writers compare the planned revision, apply only owned changes and read back the target. Guided and bundle modes issue partial receipts. Probe results record their origin and never grant runtime authority.
 

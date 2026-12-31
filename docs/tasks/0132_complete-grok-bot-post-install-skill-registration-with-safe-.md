@@ -4,7 +4,7 @@ name: Complete Grok Bot post-install skill registration with safe bootstrap fall
 status: done
 template: feature-impl
 created_at: 2026-09-11T04:27:45.771Z
-updated_at: "2026-09-11T05:29:20.365Z"
+updated_at: "2026-12-30T23:56:14.419Z"
 feature_id: D
 priority: P1
 tags:
@@ -323,12 +323,12 @@ The prior cited discovery/replay files were absent. This pass recreated them fro
 
 ### References
 
-- [Recovery skill](plugins/cc/skills/grok-bot-register/SKILL.md) — normalized source, installed as cc-grok-bot-register; original supplied input remains recoverable in Git.
-- [Feature D](docs/features/D_grok-bot-opt-in-install-target-task-0128-adr-036.md) — this task owns appended scenarios R20–R31 by title.
-- [Completed post-install baseline 0130](docs/tasks/0130_prepare-safe-grok-bot-slash-registration-handoffs-within-ins.md) — shipped common action/registry, handoff, rollback, diagnostics and local-versus-host evidence boundary.
-- [Filesystem baseline 0128](docs/tasks/0128_add-explicit-opt-in-grok-bot-vps-install-target-with-durable.md) and [cancelled host checklist 0129](docs/tasks/0129_run-authorized-grok-bot-vps-host-smoke-for-the-grok-bot-inst.md) — context only beyond dependency 0130.
-- [ADR-036/037](docs/00_ADR.md:619), [post-install surface and handoff](docs/04_DESIGN.md:19), [post-install architecture](docs/03_ARCHITECTURE.md:16), [documentation process](docs/99_PROJECT_CONSTITUTION.md:149).
-- [Mapper prefix and artifact flattening](packages/core/src/mapper.ts:174), [Grok handoff types and builder](packages/core/src/operations/grok-bot.ts:367), [Grok action](apps/cli/src/commands/install-post-actions.ts:45), [install caller](apps/cli/src/commands/install.ts:461), [doctor unknown-state guidance](packages/core/src/operations/grok-bot.ts:915).
+- [Recovery skill](../../plugins/cc/skills/grok-bot-register/SKILL.md) — normalized source, installed as cc-grok-bot-register; original supplied input remains recoverable in Git.
+- [Feature D](../features/D_grok-bot-opt-in-install-target-task-0128-adr-036.md) — this task owns appended scenarios R20–R31 by title.
+- [Completed post-install baseline 0130](0130_prepare-safe-grok-bot-slash-registration-handoffs-within-ins.md) — shipped common action/registry, handoff, rollback, diagnostics and local-versus-host evidence boundary.
+- [Filesystem baseline 0128](0128_add-explicit-opt-in-grok-bot-vps-install-target-with-durable.md) and [cancelled host checklist 0129](0129_run-authorized-grok-bot-vps-host-smoke-for-the-grok-bot-inst.md) — context only beyond dependency 0130.
+- [ADR-036/037](../00_ADR.md#L705), [post-install surface and handoff](../04_DESIGN.md#L50), [post-install architecture](../03_ARCHITECTURE.md#L28), [documentation process](../99_PROJECT_CONSTITUTION.md#L155).
+- [Mapper prefix and artifact flattening](../../packages/core/src/mapper.ts#L449), [Grok handoff types and builder](../../packages/core/src/operations/grok-bot.ts#L689), [Grok action](../../apps/cli/src/commands/install-post-actions.ts#L46), [install caller](../../apps/cli/src/commands/install.ts#L1109), [doctor unknown-state guidance](../../packages/core/src/operations/grok-bot.ts#L1193).
 - [Official xAI skills and routines](https://docs.x.ai/grok-bot/skills-routines-and-automations) — checked 2026-09-10; desktop slash references and per-Bot private-skill enablement. Does not verify update_state/schema or mobile blanket claims.
 - Planning artifacts: .spur/run/grok-register-idea-20260910-a7c3-idea-eval-report.md; .spur/run/grok-register-idea-20260910-a7c3-idea-task-batch.json; .spur/run/grok-register-idea-20260910-a7c3-idea-ready.json; .spur/run/grok-register-idea-20260910-a7c3-idea-handoff.md. Critical scope and decisions are embedded above; these gitignored artifacts are supplementary.
 - Reproduction: import mapPluginToRulesync and collectBotSkillEntries, map plugins/cc as plugin cc to a project-local scratch directory with skills/commands/subagents selected, then inspect IDs. Planning observation: 7 skills + 17 commands + 5 subagents = 29 entries, including cc-cc-grok-bot-register. No Sand destination or host registry was mutated.

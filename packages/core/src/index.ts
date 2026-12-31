@@ -115,5 +115,5 @@ export * from './skills-ecosystem/operations';
 export * from './skills-ecosystem/sanitize';
 export * from './skills-ecosystem/source-parser';
 export * from './skills-ecosystem/types';
-// ── Targets / marketplace / mapper / rulesync ────────────────────────────────
+// ── Targets / marketplace / mapper / skill writer ────────────────────────────────
 export * from './targets';

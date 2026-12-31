@@ -2,10 +2,10 @@
 doc: 01_PRD
 owns: WHAT — product vision, users, scope (in / out / deferred)
 authority: authoritative-on-scope
-version: 3.10.0
+version: 3.11.0
 derived_from: [00_ADR]
 owner: Robin Min
-updated_at: 2026-12-29
+updated_at: 2026-12-30
 read_before: adding a command or feature; edit when scope changes
 edit_rules: 99 §6.2
 sync: [T1, T4, T6]
@@ -51,8 +51,8 @@ The `cc-agents/scripts` toolchain synchronizes Claude Code plugin-format skills,
 | Item | Description | ADR |
 | ------ | ------------- | ----- |
 | `superskill install` | Install a Claude Code plugin's skills, commands, subagents, magents, hooks, MCP config to specified coding agents; `--magent` selects a main-agent config | 005, 006, 034 |
-| Portable MCP lifecycle (G6, planned) | Manage server ownership, installation and target-side verification for standalone and bundled definitions | 047 |
-| Plugin → `.rulesync/` mapper | Canonical intermediate representation | 005 |
+| Portable MCP lifecycle (G6) | Manage server ownership, installation and target-side verification for standalone and bundled definitions | 047 |
+| Plugin → `.superskill-stage/` mapper | Canonical intermediate representation | 005 |
 | Native skill writer (`packages/core/src/skill-writer.ts`) | `planSkillWrites()` + `runSkillWriter()`: skills for Codex/Pi/OpenCode/Antigravity and OpenCode commands; rulesync retired by ADR-048 | 048 |
 | Conversion pipeline | Slash dialect, colon→hyphen, @-file stripping, Pi subagent format | 006 |
 | Target agents | Claude Code, Codex, Pi, omp, OpenCode, antigravity-cli, antigravity-ide, Hermes, Grok | 005 |
@@ -74,7 +74,7 @@ Source: bundled `plugins/cc/skills/cc-*` authoring skills.
 | `superskill script` | plugin scripts | Run registered scripts, resolve staged entrypoint paths, build portable `.mjs` twins | 023, 024 |
 | Project-scoped skill analysis over MCP | `cc-skills` | Read-only skill rubric work orders and evaluation trends from locally published project history | 043 |
 | Update and Grok Bot health reports over MCP | CLI report commands | Read-only global update checks and Grok Bot health reports, including stale and unavailable outcomes | 044 |
-| Optional anti-hallucination v2 (planned) | `anti-hallucination` | Claim-scoped evidence and bounded verification with opt-in modes; standalone default and optional existing Spur capabilities. Scope: [H25](features/H25_optional-anti-hallucination-v2-evidence-driven-verification.md) | 045 |
+| Optional anti-hallucination v2 | `anti-hallucination` | Claim-scoped evidence and bounded verification with opt-in modes; standalone default and optional existing Spur capabilities. Scope: [H25](features/H25_optional-anti-hallucination-v2-evidence-driven-verification.md) | 045 |
 
 The `agent`, `command`, `magent`, and `skill` authoring lifecycles support five shared operations:
 

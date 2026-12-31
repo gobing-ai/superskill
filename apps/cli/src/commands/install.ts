@@ -63,7 +63,7 @@ import {
     type MarketplaceSource,
     magentGlobalDir,
     magentRulesRelDir,
-    mapPluginToRulesync,
+    mapPluginToCanonical,
     materializeRepoSubdir,
     mcpExpiresAt,
     measureAlwaysOnDescriptions,
@@ -89,6 +89,7 @@ import {
     runSkillWriter,
     type SkillWriterFeature,
     type SnapshotInputEntry,
+    STAGING_DIR_NAME,
     snapshotFiles,
     TARGET_GLOBAL_SKILLS_RELDIR,
     TARGET_SKILLS_RELDIR,
@@ -726,10 +727,10 @@ export async function executeInstall(
     }
 
     // grok-bot is install-only (task 0128 / ADR-036): partition it out before any
-    // per-target rulesync/native logic and fail fast on its preflight contract.
+    // per-target writer/native logic and fail fast on its preflight contract.
     const botRequested = targets.includes('grok-bot');
     // dsh is install-only too (task 1470 / B811): it publishes one MCP loader entry into dsh's
-    // headless profile patch and joins no rulesync/native path, so it is partitioned out here.
+    // headless profile patch and joins no writer/native path, so it is partitioned out here.
     const dshRequested = targets.includes('dsh');
     const execTargets = targets.filter((t): t is Target => t !== 'grok-bot' && t !== 'dsh');
     const pluginMode = options.materialize === 'plugin';
@@ -893,17 +894,12 @@ export async function executeInstall(
         );
     }
 
-    // Step 2: Map plugin → invocation-local .rulesync/ canonical (F2, task 0127 R2).
-    // `.rulesync/` is an internal canonical intermediate representation, not a working-directory
-    // artifact or output contract. Every invocation owns a unique mkdtemp parent holding its own
-    // `.rulesync/`, so concurrent installs in the same cwd can never delete, read, transform, or
-    // emit from each other's staging. It is removed in `finally` after success AND after a thrown
-    // dependency/dispatch error; target outputs and receipts are unchanged.
+    // Each install owns its staging tree so concurrent runs cannot overwrite each other.
     const stageParent = mkdtempSync(join(tmpdir(), 'superskill-install-'));
     try {
-        const outputDir = join(stageParent, '.rulesync');
-        if (options.verbose) echo('Mapping plugin to .rulesync/ canonical layout...');
-        const mapResult = mapPluginToRulesync(pluginRoot, plugin, outputDir, { features: options.features });
+        const outputDir = join(stageParent, STAGING_DIR_NAME);
+        if (options.verbose) echo(`Mapping plugin to ${STAGING_DIR_NAME}/ canonical layout...`);
+        const mapResult = mapPluginToCanonical(pluginRoot, plugin, outputDir, { features: options.features });
         const mappedSkillNames = readMappedSkillNames(outputDir, plugin);
         reportUnsupportedSkillCapabilities(pluginRoot, plugin, execTargets);
         if (options.verbose) {
@@ -1127,7 +1123,7 @@ export async function executeInstall(
         // Step 2c: dsh MCP loader patch (task 1470 / B811). dsh reads MCP from its profile patch,
         // not from a project file, so the plugin's staged `mcp.json` is translated into loader
         // entries and merged into `~/.dsh/profiles/headless/cordis.patch.yml`. Install-only: no
-        // rulesync, no other dsh file is touched, and a dry-run only previews.
+        // skill writer, no other dsh file is touched, and a dry-run only previews.
         if (dshRequested) {
             const stagedMcp = join(outputDir, 'mcp.json');
             if (!mapResult.mcp || !existsSync(stagedMcp)) {
@@ -1160,7 +1156,7 @@ export async function executeInstall(
         // Step 3: Build target-specific staging inputs through the conversion pipeline.
         const targetInputRoots = new Map<Target, string>();
         for (const target of execTargets) {
-            const targetInputRoot = prepareTargetRulesyncInput(outputDir, target, plugin);
+            const targetInputRoot = prepareTargetInput(outputDir, target, plugin);
             targetInputRoots.set(target, targetInputRoot);
         }
 
@@ -1179,7 +1175,7 @@ export async function executeInstall(
             'antigravity-ide',
         ];
         if (execTargets.includes('hermes') && !execTargets.includes('opencode') && !targetInputRoots.has('opencode')) {
-            targetInputRoots.set('opencode', prepareTargetRulesyncInput(outputDir, 'opencode', plugin));
+            targetInputRoots.set('opencode', prepareTargetInput(outputDir, 'opencode', plugin));
         }
         const resultCounts: InstallResultCounts = {
             skillsCount: 0,
@@ -1191,11 +1187,11 @@ export async function executeInstall(
         // R6 dual-path hygiene: Grok loads both native plugins (/plugin:cmd) and
         // ~/.agents skills (/plugin-cmd). Warn only when both are actually installed.
         // A skipped grok (CLI absent) must not warn — it writes nothing.
-        const dualPathRulesyncTargets = installedTargets.filter(
+        const dualPathWriterTargets = installedTargets.filter(
             (t) =>
                 t === 'codex' || t === 'pi' || t === 'opencode' || t === 'antigravity-cli' || t === 'antigravity-ide',
         );
-        if (options.verbose && installedTargets.includes('grok') && dualPathRulesyncTargets.length > 0) {
+        if (options.verbose && installedTargets.includes('grok') && dualPathWriterTargets.length > 0) {
             echo(
                 'Warning: installing both grok (native plugin slash /plugin:cmd) and mapped targets ' +
                     'that adapt commands into ~/.agents/skills (slash /plugin-cmd). Grok scans both; prefer ' +
@@ -1269,11 +1265,11 @@ export async function executeInstall(
                 }
             };
 
-            const unitRulesyncTargets = unitTargets.filter(
+            const unitWriterTargets = unitTargets.filter(
                 (t) => t !== 'claude' && t !== 'hermes' && t !== 'omp' && t !== 'grok',
             );
-            if (unitTargets.includes('hermes') && !hasOpencodeInRun && !unitRulesyncTargets.includes('opencode')) {
-                unitRulesyncTargets.push('opencode');
+            if (unitTargets.includes('hermes') && !hasOpencodeInRun && !unitWriterTargets.includes('opencode')) {
+                unitWriterTargets.push('opencode');
             }
 
             // R4/R5 (task 0114): plugin-scoped --prune on flattened skills dests — runs BEFORE
@@ -1283,18 +1279,18 @@ export async function executeInstall(
                 prunePluginDestSkills(outputDir, plugin, unitTargets, outputRootPre, options);
             }
 
-            if (unitRulesyncTargets.length > 0) {
+            if (unitWriterTargets.length > 0) {
                 const usesProjectLayout = !options.global || options.outputRoot !== undefined;
                 if (!options.dryRun && usesProjectLayout) {
-                    const rulesyncRoot = options.outputRoot ?? process.cwd();
-                    for (const target of unitRulesyncTargets) {
+                    const writerRoot = options.outputRoot ?? process.cwd();
+                    for (const target of unitWriterTargets) {
                         const reldir = TARGET_SKILLS_RELDIR[target];
-                        if (reldir) mkdirSync(join(rulesyncRoot, reldir), { recursive: true });
+                        if (reldir) mkdirSync(join(writerRoot, reldir), { recursive: true });
                     }
                 }
-                if (options.verbose) echo(`Running skill writer for ${unitRulesyncTargets.join(', ')}...`);
+                if (options.verbose) echo(`Running skill writer for ${unitWriterTargets.join(', ')}...`);
                 if (skillFeatures.length > 0) {
-                    for (const target of unitRulesyncTargets) {
+                    for (const target of unitWriterTargets) {
                         const targetFeatures: SkillWriterFeature[] =
                             target === 'opencode' ? [...skillFeatures, 'commands'] : skillFeatures;
                         const result = await runSkillWriterImpl(
@@ -1346,7 +1342,7 @@ export async function executeInstall(
             }
 
             // Feature G6 (task 0186): MCP entries are written per target through the ownership-aware
-            // entry writer, not by rulesync. `pi` now writes Pi's own file; `superskill install`
+            // entry writer. `pi` now writes Pi's own file; `superskill install`
             // keeps claude/omp/grok on their native installers and dsh on its patch action.
             const mcpWriterTargets = unitTargets.filter((target) => MCP_ENTRY_WRITER_TARGETS.includes(target));
             const stagedMcpPath = join(outputDir, 'mcp.json');
@@ -1390,10 +1386,10 @@ export async function executeInstall(
 
             for (const target of unitTargets) {
                 // Task 0192: Codex and Antigravity hooks are merged by owner into their native hook
-                // files — no rulesync hooks pass, and `.codex/config.toml` is never written.
+                // files, and `.codex/config.toml` is never written.
                 if (target === 'codex' || target === 'antigravity-cli' || target === 'antigravity-ide') {
                     if (!hooksBlockedByCliVersion) {
-                        const canonicalDir = rulesyncSourceRoot(targetInputRoots.get(target), outputDir);
+                        const canonicalDir = stagedSourceRoot(targetInputRoots.get(target), outputDir);
                         const emitOptions = { dryRun: options.dryRun === true, global: options.global };
                         const hookResult =
                             target === 'codex'
@@ -1416,7 +1412,7 @@ export async function executeInstall(
                 if (target === 'opencode') {
                     if (!hooksBlockedByCliVersion) {
                         const hookResult = emitOpenCodeNativeHooks(
-                            rulesyncSourceRoot(targetInputRoots.get('opencode'), outputDir),
+                            stagedSourceRoot(targetInputRoots.get('opencode'), outputDir),
                             outputRoot,
                             { dryRun: options.dryRun === true, global: options.global },
                             plugin,
@@ -1523,7 +1519,7 @@ export async function executeInstall(
                     if (options.verbose) echo(`Copying to Hermes (from the OpenCode output): ${dest}...`);
                     if (!options.dryRun) {
                         const copied = copyDirectory(
-                            join(rulesyncSourceRoot(targetInputRoots.get(srcTarget), outputDir), 'skills'),
+                            join(stagedSourceRoot(targetInputRoots.get(srcTarget), outputDir), 'skills'),
                             dest,
                         );
                         const owned = copied.filter((file) => isPluginOwnedPath(file, plugin, dest));
@@ -1532,7 +1528,7 @@ export async function executeInstall(
                     }
                     if (!hooksBlockedByCliVersion) {
                         const hookResult = emitHermesHooks(
-                            rulesyncSourceRoot(targetInputRoots.get(srcTarget), outputDir),
+                            stagedSourceRoot(targetInputRoots.get(srcTarget), outputDir),
                             outputRoot,
                             { dryRun: options.dryRun, global: options.global },
                             plugin,
@@ -1790,7 +1786,7 @@ export async function executeInstall(
                     } else if (!hooksBlockedByCliVersion) {
                         reconcileOwnedPiPackage(outputRoot, plugin, [], options);
                         const hookResult = emitPiNativeHooks(
-                            rulesyncSourceRoot(targetInputRoots.get('pi'), outputDir),
+                            stagedSourceRoot(targetInputRoots.get('pi'), outputDir),
                             outputRoot,
                             { dryRun: options.dryRun, global: options.global },
                             plugin,
@@ -2324,7 +2320,7 @@ export function requireHostCli(name: string, target: Target): string {
     );
 }
 
-/** Native (non-rulesync) targets that need a host CLI, and whether a caller injected the installer. */
+/** Native (host plugin) targets that need a host CLI, and whether a caller injected the installer. */
 function nativeHostClis(dependencies: InstallDependencies): Array<{ target: Target; cli: string; injected: boolean }> {
     return [
         { target: 'claude', cli: 'claude', injected: dependencies.runClaudeInstall !== undefined },
@@ -2501,7 +2497,7 @@ export async function resolveGrokInstallPath(
  * - Idempotency: tolerate marketplace re-add; best-effort `uninstall --confirm` then install
  *
  * No slash-dialect translation and no post-install hook rewrite — Grok loads Claude-format
- * plugins natively. `pluginRoot` is the install source (path), not a rulesync staging dir.
+ * plugins natively. `pluginRoot` is the install source (path), outside the staging tree.
  */
 export async function defaultRunGrokInstall(
     registration: MarketplaceRegistration,
@@ -2778,7 +2774,7 @@ function readMagentDescription(pkgDir: string): string {
 }
 
 /**
- * Per-target magent emission from staged `.rulesync/magents/`.
+ * Per-target magent emission from staged `.superskill-stage/magents/`.
  *
  * Every target gets one self-contained file: assemble (concat or single-file) + shim.
  * `runTargets` is every target of the whole install; `targets` may be one commit unit of it.
@@ -3218,10 +3214,10 @@ export function reconcileOwnedPiPackage(
 }
 
 /**
- * Stage plugin-level scripts from the canonical .rulesync/scripts/<plugin>/ tree
+ * Stage plugin-level scripts from the canonical .superskill-stage/scripts/<plugin>/ tree
  * to the shared agents scripts root (~/.agents/scripts/<plugin>/ or project twin).
  *
- * Called once per install when the target set includes rulesync or hermes — not per
+ * Called once per install when the target set includes a skill writer target or Hermes — not per
  * target (dedup when installing `--targets all`). Native-only installs never call this
  * (caller gates on target class). File count comes from {@link MapResult.scripts} so
  * we do not re-walk the tree (mapper already counted).
@@ -3235,7 +3231,7 @@ export function reconcileOwnedPiPackage(
  * metadata, not script content: it is never part of the returned/reported count, and a source
  * file that would occupy its reserved path is rejected before the destructive replace (R4).
  *
- * @param outputDir  The .rulesync/ staging root produced by {@link mapPluginToRulesync}.
+ * @param outputDir  The .superskill-stage/ staging root produced by {@link mapPluginToCanonical}.
  * @param pluginName The plugin prefix (e.g. "cc").
  * @param outputRoot The global home dir or project cwd/outputRoot override.
  * @param options    Install options for dryRun/verbose gating.
@@ -3335,7 +3331,7 @@ const FLATTENED_PRUNE_TARGETS: readonly Target[] = [
  * 1. **Replace** dest dirs whose name is in the mapped set (clean-before-write) so
  *    intra-dir leftovers from a prior install disappear. The current install then
  *    rewrites them; callers run this before the skill writer runs, so we only
- *    delete — the mapped content is already on disk in `.rulesync/`.
+ *    delete — the mapped content is already on disk in `.superskill-stage/`.
  * 2. **Remove** dest dirs matching `^<plugin>-` that are NOT in the mapped set
  *    (orphans: renamed/deleted source entities).
  *
@@ -3343,7 +3339,7 @@ const FLATTENED_PRUNE_TARGETS: readonly Target[] = [
  * plugin-tree dests (claude/omp/grok) own their own trees and are pruned by their
  * host plugin CLIs, not here.
  *
- * @param outputDir   `.rulesync/` staging root holding the mapped `<plugin>-*` name set.
+ * @param outputDir   `.superskill-stage/` staging root holding the mapped `<plugin>-*` name set.
  * @param plugin      Plugin prefix (e.g. `sp`).
  * @param targets     Requested install targets (prune only applies to flattened ones).
  * @param outputRoot  Global `$HOME` or project cwd/outputRoot override.
@@ -3408,7 +3404,7 @@ function prunePluginDestSkills(
     }
 }
 
-/** Read the `<plugin>-*` skill dir names this install mapped into `.rulesync/skills/`. */
+/** Read the `<plugin>-*` skill dir names this install mapped into `.superskill-stage/skills/`. */
 function readMappedSkillNames(outputDir: string, plugin: string): Set<string> {
     assertSafePathSegment(plugin, 'plugin name');
     const skillsStaging = join(outputDir, 'skills');
@@ -3589,7 +3585,7 @@ export function resolvePluginRoot(
 ): PluginResolution {
     // Fail before any FS probe: join('plugins', plugin) normalizes `../x` out of
     // plugins/ and would resolve a sibling/ancestor tree that happens to look like
-    // a plugin. mapPluginToRulesync also asserts, but resolvePluginRoot is public
+    // a plugin. mapPluginToCanonical also asserts, but resolvePluginRoot is public
     // and must not return an escaped pluginRoot on its own.
     assertSafePathSegment(plugin, 'plugin name');
     if (configuredPluginPath && !marketplacePath) {
@@ -3675,23 +3671,32 @@ export function resolvePluginRoot(
 }
 
 /** Prepares a target-transformed canonical input layout — copies source into
- * `$sourceRoot/.targets/$target/.rulesync` and applies markdown transforms.
+ * `$sourceRoot/.targets/$target/.superskill-stage` and applies markdown transforms.
  * Returns the target root path consumed by {@link runSkillWriter} and the hook emitters.
  *
  * @param pluginName  Plugin prefix (e.g. `cc`) for scoped colon-reference
  *                   rewriting (`pluginName:foo` → `pluginName-foo`). */
+export function prepareTargetInput(sourceRoot: string, target: Target, pluginName: string): string {
+    return stageTargetInput(sourceRoot, target, pluginName, STAGING_DIR_NAME);
+}
+
+/** @deprecated Use prepareTargetInput. Older callers read the transformed tree under .rulesync. */
 export function prepareTargetRulesyncInput(sourceRoot: string, target: Target, pluginName: string): string {
+    return stageTargetInput(sourceRoot, target, pluginName, '.rulesync');
+}
+
+function stageTargetInput(sourceRoot: string, target: Target, pluginName: string, directory: string): string {
     const targetRoot = join(sourceRoot, '.targets', target);
-    const targetRulesyncRoot = join(targetRoot, '.rulesync');
+    const targetStage = join(targetRoot, directory);
     rmSync(targetRoot, { recursive: true, force: true });
-    copyDirectory(sourceRoot, targetRulesyncRoot, { skipDirectoryNames: new Set(['.targets']) });
-    transformRulesyncMarkdown(targetRulesyncRoot, target, pluginName);
+    copyDirectory(sourceRoot, targetStage, { skipDirectoryNames: new Set(['.targets']) });
+    transformCanonicalMarkdown(targetStage, target, pluginName);
     return targetRoot;
 }
 
-function rulesyncSourceRoot(inputRoot: string | undefined, fallbackRoot: string): string {
+function stagedSourceRoot(inputRoot: string | undefined, fallbackRoot: string): string {
     if (!inputRoot) return fallbackRoot;
-    return join(inputRoot, '.rulesync');
+    return join(inputRoot, STAGING_DIR_NAME);
 }
 
 function withSourceMeta(
@@ -3764,8 +3769,7 @@ export function readPluginJsonDescription(pluginRoot: string): string | undefine
 }
 
 /**
- * Emit hooks for a single surrogate target (pi/omp/hermes) — the post-rulesync
- * shim path. Factored from the install loop so `superskill hook emit` can reuse
+ * Emit hooks for a single surrogate target (pi/omp/hermes). Factored from the install loop so `superskill hook emit` can reuse
  * it for single-target emission without re-running the full install pipeline.
  *
  * Returns the {@link EmitHooksResult} from the underlying emit function. For
@@ -3774,24 +3778,24 @@ export function readPluginJsonDescription(pluginRoot: string): string | undefine
  */
 export function emitHooksForSurrogateTarget(
     target: Target,
-    rulesyncSourceDir: string,
+    canonicalDir: string,
     outputRoot: string,
     options: { dryRun: boolean; global: boolean },
     plugin: string,
 ): EmitHooksResult | null {
     if (target === 'pi') {
-        return emitPiNativeHooks(rulesyncSourceDir, outputRoot, options, plugin);
+        return emitPiNativeHooks(canonicalDir, outputRoot, options, plugin);
     }
     if (target === 'omp') {
-        return emitPiStyleHooks(rulesyncSourceDir, outputRoot, '.omp', 'omp', options, plugin);
+        return emitPiStyleHooks(canonicalDir, outputRoot, '.omp', 'omp', options, plugin);
     }
     if (target === 'hermes') {
-        return emitHermesHooks(rulesyncSourceDir, outputRoot, options, plugin);
+        return emitHermesHooks(canonicalDir, outputRoot, options, plugin);
     }
     return null;
 }
 
-function transformRulesyncMarkdown(root: string, target: Target, pluginName: string): void {
+function transformCanonicalMarkdown(root: string, target: Target, pluginName: string): void {
     // Only skills/ exists now - commands and subagents are adapted into skill
     // directories by the mapper. Slash-command dialect translation and scoped
     // reference rewriting apply on the per-target pass. Pi and Codex additionally

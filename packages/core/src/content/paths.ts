@@ -3,6 +3,9 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { cwd } from 'node:process';
 
+/** Private intermediate tree shared by the mapper, target transforms and writers. */
+export const STAGING_DIR_NAME = '.superskill-stage';
+
 /** Options for data root resolution. */
 export interface PathOptions {
     /** Explicit project root; takes priority over auto-detection. */

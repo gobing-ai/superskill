@@ -111,12 +111,12 @@ flowchart TD
     end
 
     subgraph "Stage 2: Map"
-        M["mapPluginToRulesync<br/>(mapper.ts)"]
-        RR[".rulesync/ canonical layout"]
+        M["mapPluginToCanonical<br/>(mapper.ts)"]
+        RR[".superskill-stage/ canonical layout"]
     end
 
     subgraph "Stage 3: Transform"
-        T["prepareTargetRulesyncInput<br/>per-target copy + markdown transforms"]
+        T["prepareTargetInput<br/>per-target copy + markdown transforms"]
         TT["pipeline/<br/>adapt-command · adapt-subagent ·<br/>slash-command · rewrite-references · pi-subagent"]
     end
 
@@ -147,34 +147,34 @@ flowchart TD
 
 `resolvePlugin()` (in `marketplace.ts`) probes the `--marketplace` locator with a uniform three-way rule (direct `marketplace.json` file → `<X>/marketplace.json` → `<X>/.claude-plugin/marketplace.json`), parses the manifest with a Zod schema, and returns the plugin root directory plus the derived `marketplaceRoot`. A remote locator (GitHub URL / `owner/repo`) is materialized into `~/.cache/superskill/marketplaces/<owner>/<repo>/<ref>/` first via the shared skills-ecosystem fetch layer, so the local resolve flow runs unchanged (ADR-034). When no `--marketplace` is given, the install probes the CWD `.claude-plugin/`, then its own installed package root (self-location, so a registry install works from any directory), then falls back to scanning `plugins/<name>/plugin.json`. If none resolves, it throws with the list of available plugin names.
 
-### Stage 2 — Map to the canonical `.rulesync/` layout
+### Stage 2 — Map to the canonical `.superskill-stage/` layout
 
-`mapPluginToRulesync()` (in `mapper.ts`) translates the Claude Code plugin directory into the `.rulesync/` canonical layout the skill writer and hook emitters read:
+`mapPluginToCanonical()` (in `mapper.ts`) translates the Claude Code plugin directory into the `.superskill-stage/` canonical layout the skill writer and hook emitters read:
 
 | Plugin source | Canonical target |
 | --------------- | ------------------ |
-| `skills/*.md` | `.rulesync/skills/<plugin>-<name>/SKILL.md` |
-| `commands/*.md` | `.rulesync/commands/<plugin>-<name>.md` |
-| `agents/*.md` | `.rulesync/subagents/<plugin>-<name>.md` |
-| `magents/<name>/` | `.rulesync/magents/<plugin>-<name>/` (tree preserved; not downgraded to skills) |
-| `hooks.json` | deep-merged into `.rulesync/hooks.json` |
-| `mcp.json` | deep-merged into `.rulesync/mcp.json` |
+| `skills/<name>/SKILL.md` | `.superskill-stage/skills/<plugin>-<name>/SKILL.md` |
+| `commands/*.md` | `.superskill-stage/skills/<plugin>-<name>/SKILL.md` and `.superskill-stage/commands/<plugin>-<name>.md` |
+| `agents/*.md` | `.superskill-stage/skills/<plugin>-<name>/SKILL.md` |
+| `magents/<name>/` | `.superskill-stage/magents/<plugin>-<name>/` (tree preserved; not downgraded to skills) |
+| `hooks.json` | converted to `.superskill-stage/hooks.json` |
+| `mcp.json` | deep-merged into `.superskill-stage/mcp.json` |
 
-Missing optional directories are handled gracefully — nothing is created for absent inputs.
+When hooks are absent or disabled, the mapper writes an empty hook set so emitters can remove hooks owned by an earlier install.
 
 #### Dest fidelity: flattened path rewrite + native exemption
 
 Command and subagent bodies often link to companion skill files with repo-relative paths (`../skills/<name>/references/…`, or `plugins/<plugin>/skills/<name>/…` from top-level docs). After install, these links must resolve in the dest — but the dest layout differs by target class:
 
 - **Flattened skills dests** (`codex`, `pi`, `opencode`, `antigravity-cli`, `antigravity-ide`, `hermes`) downgrade commands/subagents to `~/.<root>/skills/<plugin>-<name>/SKILL.md` under a shared skills root. The companion is a sibling dest skill, so `adaptCommandToSkill` / `adaptSubagentToSkill` rewrite those links to `../<plugin>-<name>/…` at map time (`rewritePluginTreeMarkdownLinks` in `pipeline/rewrite-plugin-tree-links.ts`). Command-as-skill and subagent-as-skill dest dirs receive `SKILL.md` only — a wrapped skill's `references/` (and other companions) are **not** copied next to them.
-- **Native plugin-tree dests** (`claude`, `grok`, `omp`) install the full Claude-format plugin tree via their own host CLIs and keep resolving `../skills/<name>/…` against it. The rewriter is **never** applied to them — the seam is structural: the mapper output (`.rulesync/`) only feeds flattened dests, while native installs read the raw `pluginRoot` directly, so their command/agent files keep source repo-relative paths byte-identical for those links.
+- **Native plugin-tree dests** (`claude`, `grok`, `omp`) install the full Claude-format plugin tree via their own host CLIs and keep resolving `../skills/<name>/…` against it. The rewriter is **never** applied to them — the seam is structural: the mapper output (`.superskill-stage/`) only feeds flattened dests, while native installs read the raw `pluginRoot` directly, so their command/agent files keep source repo-relative paths byte-identical for those links.
 
 `plugin:name` colon references are owned by a separate rewriter (`rewriteSkillReferences`) and are not affected by the path rewrite.
 
 ### Magents (main-agent configs)
 
 **One discovery root** (ADR-041): `plugins/<plugin>/magents/` — plugin-shipped packages, staged
-into `.rulesync/magents/` as `<plugin>-<name>`. The prefix keeps two plugins' personas from
+into `.superskill-stage/magents/` as `<plugin>-<name>`. The prefix keeps two plugins' personas from
 colliding; `--magent <name>` still matches the bare name through the `endsWith('-<name>')` rule.
 
 **Selection (must stay correct for plugins with zero magents):**
@@ -205,7 +205,7 @@ superskill install cc --magent team-stark-children --verbose
 
 ### Stage 3 — Target-specific transforms
 
-`prepareTargetRulesyncInput()` copies the canonical `.rulesync/` into a per-target root (`$sourceRoot/.targets/$target/.rulesync`) and applies target-specific markdown transforms via the `pipeline/` modules:
+`prepareTargetInput()` copies the canonical `.superskill-stage/` into a per-target root (`$sourceRoot/.targets/$target/.superskill-stage`) and applies target-specific markdown transforms via the `pipeline/` modules:
 
 | Pipeline module | Transform | Applies to |
 | ----------------- | ----------- | ------------ |
@@ -269,13 +269,13 @@ sequenceDiagram
     User->>CLI: superskill install cc --targets codex,pi
     CLI->>MP: resolvePlugin(marketplace, "cc")
     MP-->>CLI: pluginRoot
-    CLI->>Map: mapPluginToRulesync(pluginRoot, "cc", ".rulesync")
-    Map->>FS: write .rulesync/{skills,commands,subagents,hooks,mcp}
+    CLI->>Map: mapPluginToCanonical(pluginRoot, "cc", ".superskill-stage")
+    Map->>FS: write .superskill-stage/{skills,commands,hooks.json,mcp.json}
     Map-->>CLI: MapResult counts
 
     loop each target
-        CLI->>Pipe: prepareTargetRulesyncInput(".rulesync", target)
-        Pipe->>FS: copy to .targets/<target>/.rulesync
+        CLI->>Pipe: prepareTargetInput(".superskill-stage", target)
+        Pipe->>FS: copy to .targets/<target>/.superskill-stage
         Pipe->>Pipe: apply frontmatter + slash + colon + pi-subagent
     end
 
@@ -299,7 +299,7 @@ sequenceDiagram
 | `apps/cli/src/hooks.ts` | Codex/Antigravity ownership merge + tool matcher table; `emitPiStyleHooks` / `emitHermesHooks` |
 | `apps/cli/src/pi-hooks.ts` | Native Pi hook extension modules; `emitPiNativeHooks` |
 | `packages/core/src/marketplace.ts` | Plugin resolution from marketplace manifest (Zod-validated) |
-| `packages/core/src/mapper.ts` | Plugin → `.rulesync/` canonical layout mapping |
+| `packages/core/src/mapper.ts` | Plugin → `.superskill-stage/` canonical layout mapping |
 | `packages/core/src/skill-writer.ts` | Native skill/command writer: `planSkillWrites`, `runSkillWriter`, frontmatter filtering (task 0193, ADR-048) |
 | `packages/core/src/targets.ts` | Target enum + `TARGET_SKILLS_RELDIR` / `TARGET_GLOBAL_SKILLS_RELDIR` / `TARGET_TO_AGENT_NAME` maps |
 | `packages/core/src/pipeline/adapt-command.ts` | Adapt Claude Code command `.md` → Skills 2.0 skill entry |

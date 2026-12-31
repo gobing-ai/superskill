@@ -1,7 +1,7 @@
 # Hook Events Validation Checklist (Design §1.1)
 
-> Validation pass — not a discovery pass. Confirms rulesync's `HookEvent` → native event
-> mapping is lossless for the four ✅ targets, and that the rulesync API accepts `hooks`
+> Historical validation before ADR-048. At the time, rulesync's `HookEvent` → native event
+> mapping was lossless for the four ✅ targets, and the rulesync API accepted `hooks`
 > in `generate({ features })`. Source: `vendors/rulesync/src/types/hooks.ts`. Verified 2026-06-18.
 
 ## ✅ Targets — event-name fidelity

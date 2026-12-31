@@ -5,7 +5,7 @@ name: Guard heuristics, hook-seam follow-ups, and writing-great-skills extractio
 status: done
 type: task
 created_at: 2026-07-12T04:23:59.752Z
-updated_at: "2026-08-12T14:22:27.984Z"
+updated_at: "2026-12-30T23:56:15.440Z"
 ---
 
 ## 0077. Guard heuristics, hook-seam follow-ups, and writing-great-skills extraction into cc meta-skills
@@ -112,6 +112,10 @@ Coverage: measured (aggregate ≥90% line/function gate green via `bunfig.toml`)
 **Why PARTIAL, not PASS:** R5f is a core "proof by dogfood" AC. The enhanced loop is demonstrably mechanical, but a strictly-better tuning run could not be honestly demonstrated on an already-clean bundle without gaming a raw-density dimension. Task stays at `testing`; not transitioned to `done`. Recommended resolution: accept R5f as a documented steady-state gap (bundle is already high-quality on the measured axes), OR carry R5f into a follow-up when a genuinely-below-target skill exists to tune.
 
 **Operator acceptance (2026-07-12):** Robin accepted R5f as-is — the dogfood strict-improvement gap is a documented steady-state condition (the bundle is already clean on the measured axes), not a defect. The loop machinery is delivered and proven mechanical. Task promoted testing → done on this acceptance; the PARTIAL verdict is retained as the honest record of what verification found, superseded by the operator decision.
+### Review
+
+See “SECUA Review” and “Operator acceptance” under Testing for the fix and the accepted R5f limitation.
+
 ### References
 - [ah_guard.ts](../../plugins/cc/scripts/anti-hallucination/ah_guard.ts) — guard engine; R1 heuristic lives in `requiresExternalVerification`
 - [hook-run.ts](../../apps/cli/src/commands/hook-run.ts) — dispatcher; R2 deep-import seam at the top of the file

@@ -152,8 +152,8 @@ describe('executeInstall — minCliVersion compat gate', () => {
         const stdout = spyOn(process.stdout, 'write').mockImplementation(() => true);
 
         // F2 (task 0127 R2): canonical staging is invocation-local and cleaned after the
-        // install, so the test observes it through the injected rulesync call's prepared
-        // input root instead of the persistent cwd `.rulesync` directory.
+        // install, so the test observes it through the injected writer call's prepared
+        // input root instead of the persistent cwd `.superskill-stage` directory.
         let canonicalHooks: { minCliVersion?: string; hooks?: unknown } | undefined;
         await executeInstall(
             'mappreserves',
@@ -161,7 +161,9 @@ describe('executeInstall — minCliVersion compat gate', () => {
             { global: false, dryRun: false, verbose: false },
             {
                 runSkillWriter: async (_targets, _features, inputRoot) => {
-                    canonicalHooks = JSON.parse(readFileSync(join(inputRoot, '.rulesync', 'hooks.json'), 'utf-8'));
+                    canonicalHooks = JSON.parse(
+                        readFileSync(join(inputRoot, '.superskill-stage', 'hooks.json'), 'utf-8'),
+                    );
                     return makeResult({ skillsCount: 1 });
                 },
             },

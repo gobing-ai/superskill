@@ -28,10 +28,11 @@ import {
     magentGlobalDir,
     magentOutputFilename,
     magentRulesRelDir,
-    mapPluginToRulesync,
+    mapPluginToCanonical,
     normalizeInstallProfile,
     planSkillWrites,
     type SkillWriterFeature,
+    STAGING_DIR_NAME,
     TARGET_GLOBAL_SKILLS_RELDIR,
     TARGET_SKILLS_RELDIR,
     type Target,
@@ -39,7 +40,7 @@ import {
     type TargetPathState,
     type TransactionRootKind,
 } from '@gobing-ai/superskill-core';
-import { compareSemver, isPluginOwnedPath, prepareTargetRulesyncInput } from './commands/install';
+import { compareSemver, isPluginOwnedPath, prepareTargetInput } from './commands/install';
 import {
     antigravityHooksPath,
     codexHooksPath,
@@ -607,7 +608,7 @@ export async function planTargetEmittedFiles(args: {
     manifestInstalledAt: string;
     manifestSuperskillVersion: string;
     cliVersion: string;
-    /** When true and `target === 'hermes'`, omit surrogate `opencode` rulesync outputs (because `opencode` is updated in the same run). */
+    /** When true and `target === 'hermes'`, omit surrogate `opencode` writer outputs (because `opencode` is updated in the same run). */
     suppressHermesSurrogateOpencode?: boolean;
 }): Promise<TargetEmissionPlan> {
     const {
@@ -671,8 +672,8 @@ export async function planTargetEmittedFiles(args: {
 
     const stageParent = mkdtempSync(join(tmpdir(), 'superskill-update-plan-'));
     try {
-        const outputDir = join(stageParent, '.rulesync');
-        const mapResult = mapPluginToRulesync(pluginRoot, plugin, outputDir, { features: profile.features });
+        const outputDir = join(stageParent, STAGING_DIR_NAME);
+        const mapResult = mapPluginToCanonical(pluginRoot, plugin, outputDir, { features: profile.features });
 
         const mappedSkillNames = new Set<string>();
         const skillsStaging = join(outputDir, 'skills');
@@ -702,7 +703,7 @@ export async function planTargetEmittedFiles(args: {
         if (mapResult.skills + mapResult.commands + mapResult.subagents > 0) skillFeatures.push('skills');
 
         const planSkillEmission = (writerTarget: Target): void => {
-            const targetInputRoot = prepareTargetRulesyncInput(outputDir, writerTarget, plugin);
+            const targetInputRoot = prepareTargetInput(outputDir, writerTarget, plugin);
             const liveRoot = outputRoot ? canonicalRoot(outputRoot) : global ? realHome : realScope;
             const rootKind = resolveRootKindForDir(liveRoot, realScope, realHome);
             if (skillFeatures.length > 0) {
@@ -740,8 +741,8 @@ export async function planTargetEmittedFiles(args: {
             !hooksBlockedByCliVersion &&
             (target === 'codex' || target === 'antigravity-cli' || target === 'antigravity-ide')
         ) {
-            const targetInputRoot = prepareTargetRulesyncInput(outputDir, target, plugin);
-            const canonicalDir = join(targetInputRoot, '.rulesync');
+            const targetInputRoot = prepareTargetInput(outputDir, target, plugin);
+            const canonicalDir = join(targetInputRoot, STAGING_DIR_NAME);
             const liveHookRoot = outputRoot ? canonicalRoot(outputRoot) : global ? realHome : realScope;
             const rootKind = resolveRootKindForDir(liveHookRoot, realScope, realHome);
             const hookPath = (root: string): string =>
@@ -772,13 +773,13 @@ export async function planTargetEmittedFiles(args: {
             }
         }
 
-        // 2. Hermes skills + hooks (+ surrogate opencode rulesync when opencode is not updated alongside hermes).
+        // 2. Hermes skills + hooks (+ surrogate OpenCode output when opencode is not updated alongside hermes).
         if (target === 'hermes') {
             if (!suppressHermesSurrogateOpencode) {
                 planSkillEmission('opencode');
             }
-            const opencodeInput = prepareTargetRulesyncInput(outputDir, 'opencode', plugin);
-            const skillsSrc = join(opencodeInput, '.rulesync', 'skills');
+            const opencodeInput = prepareTargetInput(outputDir, 'opencode', plugin);
+            const skillsSrc = join(opencodeInput, STAGING_DIR_NAME, 'skills');
             const rels: string[] = [];
             listRelativeRegularFiles(skillsSrc, skillsSrc, rels);
             for (const rel of rels) {
@@ -802,7 +803,7 @@ export async function planTargetEmittedFiles(args: {
                     }
                 }
                 const hookRes = emitHermesHooks(
-                    join(opencodeInput, '.rulesync'),
+                    join(opencodeInput, STAGING_DIR_NAME),
                     scratchRoot,
                     { dryRun: false, global },
                     plugin,
@@ -818,11 +819,11 @@ export async function planTargetEmittedFiles(args: {
 
         // 2b. OpenCode 2.x native hook modules (task 0191).
         if (target === 'opencode' && !hooksBlockedByCliVersion) {
-            const opencodeInput = prepareTargetRulesyncInput(outputDir, 'opencode', plugin);
+            const opencodeInput = prepareTargetInput(outputDir, 'opencode', plugin);
             const scratchOpenCode = join(stageParent, 'scratch', 'opencode-hooks');
             mkdirSync(scratchOpenCode, { recursive: true });
             const hookResult = emitOpenCodeNativeHooks(
-                join(opencodeInput, '.rulesync'),
+                join(opencodeInput, STAGING_DIR_NAME),
                 scratchOpenCode,
                 { dryRun: false, global },
                 plugin,
@@ -932,11 +933,11 @@ export async function planTargetEmittedFiles(args: {
                 }
                 planPiShimHooksCleanup();
             } else if (!hooksBlockedByCliVersion) {
-                const targetInputRoot = prepareTargetRulesyncInput(outputDir, 'pi', plugin);
+                const targetInputRoot = prepareTargetInput(outputDir, 'pi', plugin);
                 const scratchPi = join(stageParent, 'scratch', 'pi-hooks');
                 mkdirSync(scratchPi, { recursive: true });
                 const hookResult = emitPiNativeHooks(
-                    join(targetInputRoot, '.rulesync'),
+                    join(targetInputRoot, STAGING_DIR_NAME),
                     scratchPi,
                     { dryRun: false, global },
                     plugin,
@@ -1204,7 +1205,7 @@ export async function evaluateTargetUpdate(args: {
     homeRoot: string;
     outputRoot?: string;
     cliVersion: string;
-    /** When true and `target === 'hermes'`, omit surrogate `opencode` rulesync outputs. */
+    /** When true and `target === 'hermes'`, omit surrogate `opencode` writer outputs. */
     suppressHermesSurrogateOpencode?: boolean;
 }): Promise<TargetUpdateEvaluation> {
     const {

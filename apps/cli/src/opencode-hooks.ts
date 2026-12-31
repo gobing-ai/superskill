@@ -183,12 +183,12 @@ export function pruneOpenCodeHookModules(dir: string, plugin: string): string[] 
 
 /** The planned module files (absolute paths and sources) for one plugin, in canonical order. */
 export function planOpenCodeHookFiles(
-    rulesyncDir: string,
+    canonicalDir: string,
     outputRoot: string,
     options: { global: boolean },
     plugin: string,
 ): { files: { path: string; source: string }[]; skipped: string[] } {
-    const config = readCanonicalHooks(rulesyncDir);
+    const config = readCanonicalHooks(canonicalDir);
     if (!config?.hooks) return { files: [], skipped: [] };
     const { hooks, skipped } = parseOpenCodeHooks(applyHookTargetPolicy(config, 'opencode'));
     const dir = opencodePluginsDir(outputRoot, options.global);
@@ -207,18 +207,18 @@ export function planOpenCodeHookFiles(
 
 /**
  * Emit `plugin`'s hooks as native OpenCode 2.x modules (see the module doc). Reads
- * `<rulesyncDir>/hooks.json`, applies the per-target policy for `opencode`, removes the plugin's
+ * `<canonicalDir>/hooks.json`, applies the per-target policy for `opencode`, removes the plugin's
  * previous modules, then writes `superskill-<plugin>-<hook>.js` per mappable hook. Canonical
  * events with no OpenCode surface are reported as skipped. Dry-run writes nothing.
  */
 export function emitOpenCodeNativeHooks(
-    rulesyncDir: string,
+    canonicalDir: string,
     outputRoot: string,
     options: EmitHooksOptions,
     plugin: string,
 ): OpenCodeHookResult {
     const dir = opencodePluginsDir(outputRoot, options.global);
-    const config = readCanonicalHooks(rulesyncDir);
+    const config = readCanonicalHooks(canonicalDir);
     if (!config?.hooks) {
         return {
             target: 'opencode',
@@ -230,7 +230,7 @@ export function emitOpenCodeNativeHooks(
         };
     }
     if (!options.dryRun) pruneOpenCodeHookModules(dir, plugin);
-    const { files, skipped } = planOpenCodeHookFiles(rulesyncDir, outputRoot, options, plugin);
+    const { files, skipped } = planOpenCodeHookFiles(canonicalDir, outputRoot, options, plugin);
     const skippedMessagesList = [...new Set(skipped)];
     if (!options.dryRun) {
         for (const file of files) {

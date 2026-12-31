@@ -162,7 +162,7 @@ function buildModuleContent(hook: ParsedHook): string {
  * owned by `plugin` (carrying the Superskill banner and a matching command header)
  * are removed from `hooks/pre/` and `hooks/post/`.
  *
- * @param hooksSourceDir - Directory containing canonical `hooks.json` (e.g. `.rulesync/`)
+ * @param hooksSourceDir - Directory containing canonical `hooks.json` (e.g. `.superskill-stage/`)
  * @param installPath    - OMP plugin cache directory where `hooks/pre/` + `hooks/post/` are written
  * @param plugin         - Plugin identifier for ownership reconciliation
  * @param target         - Target name for hook target policy filtering

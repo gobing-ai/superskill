@@ -81,7 +81,7 @@ describe('executeInstall — hook counts', () => {
         expect(output).toContain('Always-on descriptions: 7 chars across 1 entries (1 user-invoked excluded)');
     });
 
-    it('accumulates hooksCount from rulesync results and prints it in verbose summary', async () => {
+    it('accumulates hooksCount from writer results and prints it in verbose summary', async () => {
         const workspace = createTempWorkspace();
         createPlugin(workspace, 'hookdemo');
         const stdout = spyOn(process.stdout, 'write').mockImplementation(() => true);
@@ -147,7 +147,7 @@ describe('executeInstall — hook counts', () => {
         stdout.mockRestore();
     });
 
-    it('reports Hooks: 0 when rulesync returns no hooks', async () => {
+    it('reports Hooks: 0 when the skill writer returns no hooks', async () => {
         const workspace = createTempWorkspace();
         createPlugin(workspace, 'nohooks');
         const stdout = spyOn(process.stdout, 'write').mockImplementation(() => true);
@@ -175,7 +175,7 @@ describe('executeInstall — hook counts', () => {
         stdout.mockRestore();
     });
 
-    it('does not print hook summary when no rulesync targets run', async () => {
+    it('does not print hook summary when no skill writer targets run', async () => {
         const workspace = createTempWorkspace();
         createPlugin(workspace, 'claudeonly');
         const stdout = spyOn(process.stdout, 'write').mockImplementation(() => true);
@@ -194,7 +194,7 @@ describe('executeInstall — hook counts', () => {
         );
 
         const output = stdout.mock.calls.map((call) => String(call[0])).join('');
-        // claude target doesn't go through rulesync, so no rulesync summary line
+        // claude target doesn't go through the skill writer, so no writer summary line
         expect(output).not.toContain('Skills written:');
         expect(output).not.toContain('Hooks: 0');
         stdout.mockRestore();
@@ -204,7 +204,7 @@ describe('executeInstall — hook counts', () => {
 describe('executeInstall — Pi/omp/hermes hook enablement (F028)', () => {
     function createPluginWithHooks(root: string, pluginName = 'hookdemo'): string {
         const pluginRoot = createPlugin(root, pluginName);
-        // Canonical rulesync hooks.json format
+        // Canonical hooks.json format
         writeFileSync(
             join(pluginRoot, 'hooks.json'),
             JSON.stringify({
@@ -726,7 +726,7 @@ describe('executeInstall — Codex/Antigravity hook ownership (task 0192)', () =
         }
     });
 
-    it('AC4: installs hooks without a rulesync hooks call, matches plan, and never writes .codex/config.toml', async () => {
+    it('AC4: installs hooks without handing hooks to the skill writer, matches plan, and never writes .codex/config.toml', async () => {
         const workspace = createTempWorkspace();
         createPluginWithHooks(workspace, 'hookless', guardHooks('hookless'));
         const stdout = spyOn(process.stdout, 'write').mockImplementation(() => true);
@@ -734,7 +734,7 @@ describe('executeInstall — Codex/Antigravity hook ownership (task 0192)', () =
         const deps = {
             runSkillWriter: async (_targets: unknown, features: string[]) => {
                 calls.push([...features]);
-                if (features.includes('hooks')) throw new Error('rulesync hooks pass must not run');
+                if (features.includes('hooks')) throw new Error('skill writer must not handle hooks');
                 return makeResult({ skillsCount: 1 });
             },
         };

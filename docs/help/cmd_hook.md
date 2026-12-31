@@ -48,7 +48,7 @@ superskill hook emit <name> [options]
 | `--global` | Install to user-level global directory | `true` |
 | `--dry-run` | Preview without writing files | `false` |
 
-`emit` resolves a plugin to its canonical `.rulesync/hooks.json` and dispatches hooks to a **single** target. This is a thin wrapper over the install hook path — useful when you only want to update hooks for one agent without re-running a full install.
+`emit` resolves a plugin to a temporary `.superskill-stage/hooks.json` and dispatches hooks to a **single** target. This is a thin wrapper over the install hook path — useful when you only want to update hooks for one agent without re-running a full install.
 
 ```bash
 # Emit hooks for the pi target only
@@ -93,18 +93,18 @@ flowchart TD
     end
 
     subgraph "Map"
-        MAP["mapPluginToRulesync<br/>(mapper.ts)"]
-        RR[".rulesync/hooks.json"]
+        MAP["mapPluginToCanonical<br/>(mapper.ts)"]
+        RR[".superskill-stage/hooks.json"]
     end
 
     subgraph "native hook emitters"
-        PT["prepareTargetRulesyncInput"]
+        PT["prepareTargetInput"]
         RS["emitCodexHooks / emitAntigravityHooks / emitOpenCodeNativeHooks"]
     end
 
     subgraph "Surrogate targets (pi/omp/hermes)"
         SS["surrogate = hermes→opencode, else pi"]
-        PT2["prepareTargetRulesyncInput(surrogate)"]
+        PT2["prepareTargetInput(surrogate)"]
         EM["emitHooksForSurrogateTarget<br/>(install.ts)"]
         HOOKS["hooks.ts<br/>emitPiStyleHooks / emitHermesHooks"]
     end
@@ -141,17 +141,17 @@ sequenceDiagram
     User->>Cmd: hook emit my-plugin --target pi
     Cmd->>MP: resolvePlugin(undefined, "my-plugin")
     MP-->>Cmd: pluginRoot
-    Cmd->>Map: mapPluginToRulesync(pluginRoot, name, ".rulesync")
-    Map->>FS: write .rulesync/hooks.json
+    Cmd->>Map: mapPluginToCanonical(pluginRoot, name, ".superskill-stage")
+    Map->>FS: write .superskill-stage/hooks.json
 
     alt native hook target (codex/opencode/antigravity-cli/antigravity-ide)
-        Cmd->>Cmd: prepareTargetRulesyncInput(".rulesync", target)
+        Cmd->>Cmd: prepareTargetInput(".superskill-stage", target)
         Cmd->>RS: emitCodexHooks / emitAntigravityHooks / emitOpenCodeNativeHooks
         RS->>FS: merge or write native hook config
         RS-->>Cmd: {count, message}
     else surrogate target (pi/omp/hermes)
         Cmd->>Cmd: surrogate = hermes→opencode, else pi
-        Cmd->>Cmd: prepareTargetRulesyncInput(".rulesync", surrogate)
+        Cmd->>Cmd: prepareTargetInput(".superskill-stage", surrogate)
         Cmd->>H: emitHooksForSurrogateTarget(target, surrogateDir, outputRoot, options, plugin)
         H->>H: emitPiNativeHooks (pi), emitPiStyleHooks (omp) or emitHermesHooks
         H->>FS: write ~/.pi/agent/extensions/superskill-<plugin>-<hook>.ts, ~/.omp/agent/hooks.json or ~/.hermes/hooks.json

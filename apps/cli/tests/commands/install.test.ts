@@ -281,7 +281,7 @@ describe('executeInstall', () => {
         });
 
         const output = stdout.mock.calls.map((call) => String(call[0])).join('');
-        expect(output).toContain('Mapping plugin to .rulesync/ canonical layout');
+        expect(output).toContain('Mapping plugin to .superskill-stage/ canonical layout');
         expect(output).toContain('Claude Code: registering marketplace and installing plugin');
         expect(output).toContain('Copying to Hermes');
         // OMP no longer copies skills — reads from ~/.agents/skills/ natively
@@ -293,15 +293,15 @@ describe('executeInstall', () => {
     });
 
     // F2 (task 0127 R2): canonical staging is invocation-local (ephemeral temp parent) — the
-    // cwd `.rulesync` directory is no longer an install artifact, on success or failure.
-    it('leaves no .rulesync staging in the working directory after a dry-run install', async () => {
+    // cwd `.superskill-stage` directory is no longer an install artifact, on success or failure.
+    it('leaves no staging directory in the working directory after a dry-run install', async () => {
         const workspace = createTempWorkspace();
         createPlugin(workspace);
         const stdout = spyOn(process.stdout, 'write').mockImplementation(() => true);
 
         await executeInstall('demo', ['claude'], { global: false, dryRun: true, verbose: false });
 
-        expect(existsSync(join(workspace, '.rulesync'))).toBe(false);
+        expect(existsSync(join(workspace, '.superskill-stage'))).toBe(false);
         stdout.mockRestore();
     });
 
@@ -327,7 +327,7 @@ describe('executeInstall', () => {
 
         // Staging lived outside the workspace and is gone after the failure.
         expect(stagedInputRoot.startsWith(workspace)).toBe(false);
-        expect(existsSync(join(workspace, '.rulesync'))).toBe(false);
+        expect(existsSync(join(workspace, '.superskill-stage'))).toBe(false);
         stdout.mockRestore();
     });
 
@@ -362,7 +362,7 @@ describe('executeInstall', () => {
         };
 
         const inspect = (plugin: string) => async (_targets: unknown, _features: unknown, inputRoot: string) => {
-            const skillsDir = join(inputRoot, '.rulesync', 'skills');
+            const skillsDir = join(inputRoot, '.superskill-stage', 'skills');
             const skills = existsSync(skillsDir) ? readdirSync(skillsDir) : [];
             if (!captured.some((row) => row.plugin === plugin)) {
                 captured.push({ plugin, root: inputRoot, skills });
@@ -398,11 +398,11 @@ describe('executeInstall', () => {
         expect(beta?.skills).not.toContain('alpha-a');
         expect(existsSync(alpha?.root ?? '')).toBe(false);
         expect(existsSync(beta?.root ?? '')).toBe(false);
-        expect(existsSync(join(workspace, '.rulesync'))).toBe(false);
+        expect(existsSync(join(workspace, '.superskill-stage'))).toBe(false);
         stdout.mockRestore();
     });
 
-    it('resolves a marketplace plugin and runs rulesync for supported targets', async () => {
+    it('resolves a marketplace plugin and runs the skill writer for supported targets', async () => {
         const workspace = createTempWorkspace();
         createPlugin(workspace, 'market');
         mkdirSync(join(workspace, '.claude-plugin'), { recursive: true });
@@ -481,7 +481,7 @@ describe('executeInstall', () => {
             },
         );
 
-        // omp is NOT passed to rulesync — it's installed natively now
+        // omp is NOT passed to the skill writer — it's installed natively now
         expect(skillWriterTargets).not.toContain('omp');
         // pi is NOT auto-added as a surrogate anymore
         expect(skillWriterTargets).not.toContain('pi');
@@ -494,7 +494,7 @@ describe('executeInstall', () => {
         stdout.mockRestore();
     });
 
-    it('runs rulesync for opencode when hermes is requested without opencode (M2 regression)', async () => {
+    it('runs the skill writer for opencode when hermes is requested without opencode (M2 regression)', async () => {
         const workspace = createTempWorkspace();
         createPlugin(workspace, 'm2b');
         const stdout = spyOn(process.stdout, 'write').mockImplementation(() => true);
@@ -525,9 +525,9 @@ describe('executeInstall', () => {
             },
         );
 
-        // opencode should be included in rulesync targets because hermes was requested
+        // opencode should be included in skill writer targets because hermes was requested
         expect(skillWriterTargets).toContain('opencode');
-        // hermes itself should NOT be passed to rulesync
+        // hermes itself should NOT be passed to the skill writer
         expect(skillWriterTargets).not.toContain('hermes');
         stdout.mockRestore();
     });
@@ -751,7 +751,7 @@ describe('executeInstall', () => {
             },
         );
 
-        // grok is NOT passed to rulesync — native Claude-format plugin install only
+        // grok is NOT passed to the skill writer — native Claude-format plugin install only
         expect(skillWriterTargets).not.toContain('grok');
         expect(grokInstallArgs[1]).toBe('superskill');
         expect(grokInstallArgs[2]).toBe('m-grok');
@@ -786,7 +786,7 @@ describe('executeInstall', () => {
         stdout.mockRestore();
     });
 
-    it('verbose dual-path warning when grok and a rulesync skill target share an install', async () => {
+    it('verbose dual-path warning when grok and a skill writer target share an install', async () => {
         const workspace = createTempWorkspace();
         createPlugin(workspace, 'dual');
         const stdout = spyOn(process.stdout, 'write').mockImplementation(() => true);
@@ -1934,7 +1934,7 @@ describe('executeInstall - codex native agent dispatch (task 0111)', () => {
             { runSkillWriter: recordingSkillWriter as never },
         );
 
-        // Native TOML written AND the rulesync skill pipeline still invoked for codex.
+        // Native TOML written AND the skill pipeline still invoked for codex.
         expect(existsSync(join(outRoot, '.codex', 'agents', 'demo-coder.toml'))).toBe(true);
         expect(skillWriterTargetsSeen.flat()).toContain('codex');
     });

@@ -358,7 +358,7 @@ describe('executeInstall provenance manifest', () => {
         expect(manifest.installed.files['.hermes/skills/demo-link.md']).toBeUndefined();
     });
 
-    it('expands rulesync receipt directories and ignores missing or symlink paths', async () => {
+    it('expands skill writer receipt directories and ignores missing or symlink paths', async () => {
         const workspace = createTempWorkspace();
         createPlugin(workspace, 'demo');
         const marketplacePath = writeMarketplace(workspace, 'demo');

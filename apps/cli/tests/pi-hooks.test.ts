@@ -40,10 +40,10 @@ afterEach(() => {
 });
 
 function writeHooks(config: object): string {
-    const rulesync = join(dir, '.rulesync');
-    mkdirSync(rulesync, { recursive: true });
-    writeFileSync(join(rulesync, 'hooks.json'), JSON.stringify(config));
-    return rulesync;
+    const canonicalDir = join(dir, '.superskill-stage');
+    mkdirSync(canonicalDir, { recursive: true });
+    writeFileSync(join(canonicalDir, 'hooks.json'), JSON.stringify(config));
+    return canonicalDir;
 }
 
 const cmd = (hook: string, timeout?: number) => ({
@@ -65,7 +65,7 @@ describe('emitPiNativeHooks — generation', () => {
     });
 
     it('writes one module per mappable hook into the global extensions dir, Pi events per canonical event', () => {
-        const rulesync = writeHooks({
+        const canonicalDir = writeHooks({
             hooks: {
                 PreToolUse: [{ matcher: 'Write|Edit', hooks: [cmd('guard', 5)] }],
                 PostToolUse: [{ matcher: 'Bash', hooks: [cmd('audit')] }],
@@ -78,7 +78,7 @@ describe('emitPiNativeHooks — generation', () => {
                 SubagentStop: [{ hooks: [{ type: 'prompt', prompt: 'x' }] }],
             },
         });
-        const result = emitPiNativeHooks(rulesync, dir, { dryRun: false, global: true }, 'acme');
+        const result = emitPiNativeHooks(canonicalDir, dir, { dryRun: false, global: true }, 'acme');
         const extDir = join(dir, '.pi', 'agent', 'extensions');
         expect(result).toMatchObject({ target: 'pi', emitted: true, count: 7, path: extDir });
         expect(result.message).toContain('7 hook(s) emitted as native extension module(s)');
@@ -118,27 +118,27 @@ describe('emitPiNativeHooks — generation', () => {
         expect(guard).not.toMatch(/%%[A-Z_]+%%/);
     });
 
-    it("maps rulesync's beforeSubmitPrompt (the installed name of UserPromptSubmit) to Pi's input event", () => {
+    it("maps canonicalDir's beforeSubmitPrompt (the installed name of UserPromptSubmit) to Pi's input event", () => {
         // `superskill install` stages hooks through the mapper, which renames UserPromptSubmit.
-        const rulesync = writeHooks({ hooks: { beforeSubmitPrompt: [cmd('prompt')] } });
-        const { files } = emitPiNativeHooks(rulesync, dir, { dryRun: false, global: true }, 'acme');
+        const canonicalDir = writeHooks({ hooks: { beforeSubmitPrompt: [cmd('prompt')] } });
+        const { files } = emitPiNativeHooks(canonicalDir, dir, { dryRun: false, global: true }, 'acme');
         const source = readFileSync(files[0] as string, 'utf-8');
         expect(source).toContain('const EVENT = "input";');
         expect(source).toContain('const CANONICAL_EVENT = "UserPromptSubmit";');
     });
 
     it('uses <root>/.pi/extensions for a project install and writes nothing in dry-run', () => {
-        const rulesync = writeHooks({ hooks: { Stop: [cmd('settle')] } });
-        const dry = emitPiNativeHooks(rulesync, dir, { dryRun: true, global: false }, 'acme');
+        const canonicalDir = writeHooks({ hooks: { Stop: [cmd('settle')] } });
+        const dry = emitPiNativeHooks(canonicalDir, dir, { dryRun: true, global: false }, 'acme');
         expect(dry.files).toEqual([join(dir, '.pi', 'extensions', 'superskill-acme-settle.ts')]);
         expect(existsSync(join(dir, '.pi'))).toBe(false);
-        emitPiNativeHooks(rulesync, dir, { dryRun: false, global: false }, 'acme');
+        emitPiNativeHooks(canonicalDir, dir, { dryRun: false, global: false }, 'acme');
         expect(existsSync(dry.files[0] as string)).toBe(true);
         expect(piExtensionsDir('/h', true)).toBe(join('/h', '.pi', 'agent', 'extensions'));
     });
 
     it('names repeated stems deterministically and derives a stem from non-superskill commands', () => {
-        const rulesync = writeHooks({
+        const canonicalDir = writeHooks({
             hooks: {
                 PreToolUse: [cmd('guard'), { matcher: 'Bash', hooks: [cmd('guard')] }],
                 Stop: [
@@ -147,7 +147,7 @@ describe('emitPiNativeHooks — generation', () => {
                 ],
             },
         });
-        const { files } = emitPiNativeHooks(rulesync, dir, { dryRun: false, global: true }, 'my.plugin');
+        const { files } = emitPiNativeHooks(canonicalDir, dir, { dryRun: false, global: true }, 'my.plugin');
         expect(files.map((f) => f.split('/').pop())).toEqual([
             'superskill-myplugin-guard.ts',
             'superskill-myplugin-guard-2.ts',
@@ -157,13 +157,13 @@ describe('emitPiNativeHooks — generation', () => {
     });
 
     it('reports no mappable hooks, and skips hooks the per-target policy keeps off Pi', () => {
-        const rulesync = writeHooks({
+        const canonicalDir = writeHooks({
             hooks: {
                 Notification: [cmd('notify')],
                 Stop: [{ type: 'command', command: 'superskill hook run cc anti-hallucination' }],
             },
         });
-        expect(emitPiNativeHooks(rulesync, dir, { dryRun: false, global: true }, 'cc')).toMatchObject({
+        expect(emitPiNativeHooks(canonicalDir, dir, { dryRun: false, global: true }, 'cc')).toMatchObject({
             emitted: false,
             count: 0,
             message: 'pi: no mappable hooks',
@@ -323,7 +323,7 @@ console.log(JSON.stringify({ outcomes, handlerTimes, sent, confirms, notes, even
 /** Generate a module for one canonical event whose command is the fixture in `mode`. */
 function generate(event: string, mode: string, extra: { matcher?: string; timeout?: number; command?: string } = {}) {
     const command = extra.command ?? `${process.execPath} ${FIXTURE} ${mode}`;
-    const rulesync = writeHooks({
+    const canonicalDir = writeHooks({
         hooks: {
             [event]: [
                 {
@@ -333,7 +333,7 @@ function generate(event: string, mode: string, extra: { matcher?: string; timeou
             ],
         },
     });
-    const { files } = emitPiNativeHooks(rulesync, join(dir, 'home'), { dryRun: false, global: true }, 'acme');
+    const { files } = emitPiNativeHooks(canonicalDir, join(dir, 'home'), { dryRun: false, global: true }, 'acme');
     return files[0] as string;
 }
 

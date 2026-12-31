@@ -25,7 +25,7 @@ describe('install-transaction helpers (0174)', () => {
     it('groups shared-path targets into one commit unit and keeps disjoint targets separate', () => {
         tmp = mkdtempSync(join(tmpdir(), 'superskill-tx-plan-'));
         const pluginRoot = join(tmp, 'plugins', 'demo');
-        const outputDir = join(tmp, 'stage', '.rulesync');
+        const outputDir = join(tmp, 'stage', '.superskill-stage');
         const scopeRoot = join(tmp, 'scope');
         const homeRoot = join(tmp, 'home');
         mkdirSync(join(pluginRoot, 'skills'), { recursive: true });

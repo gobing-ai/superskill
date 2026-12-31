@@ -212,7 +212,7 @@ describe('update-plan (task 0175)', () => {
         ).toBe(true);
 
         stdout.mockRestore();
-        // WHY: Runs real rulesync + Bun.build across 6 targets and global/project layouts (~3.1-5.1s under load).
+        // WHY: Runs the native writers + Bun.build across 6 targets and global/project layouts (~3.1-5.1s under load).
     }, 30_000);
 
     it('detects unsafe symlinked live files in inspectLiveOwnedDrift and evaluateTargetUpdate', async () => {
