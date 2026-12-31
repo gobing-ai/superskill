@@ -4,6 +4,13 @@ All notable changes to `@gobing-ai/superskill` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.4.13] - 2026-12-30
+
+### Fixed
+
+- Credit Codex-formatted line links such as `src/api.ts#L12` as verifiable source citations, while still rejecting host and heading fragments (82af6bc7)
+  <!-- src: plugins/cc/scripts/anti-hallucination/ah_guard.ts:65 · confidence: HIGH -->
+
 ## [0.4.12] - 2026-12-30
 
 ### Changed
