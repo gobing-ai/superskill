@@ -978,6 +978,7 @@ export async function executeInstall(
             options: options.scan,
             homeDir: resolveHomeDir(),
             scopeRoot: outputRoot,
+            extraScopeRoots: sandRoot === null ? [] : [sandRoot.dataRoot],
             verbose: options.verbose,
         });
     }

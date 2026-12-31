@@ -1,5 +1,5 @@
 import { resolve as resolvePath } from 'node:path';
-import { type GrokBotDoctorReport, getEnvVar, inspectGrokBotTarget } from '@gobing-ai/superskill-core';
+import { type GrokBotDoctorReport, getEnvVar, inspectGrokBotTarget, resolveSandRoot } from '@gobing-ai/superskill-core';
 import { echo, echoError } from '@gobing-ai/ts-utils';
 import type { Command } from 'commander';
 import { formatScanDoctorRows, listScanDoctorRows } from '../skillspector-scan';
@@ -58,7 +58,18 @@ function printHuman(report: GrokBotDoctorReport): void {
 function scanScopeRoots(): string[] {
     const home = resolveHomeDir();
     const cwd = process.cwd();
-    return home === cwd ? [home] : [home, cwd];
+    const roots = home === cwd ? [home] : [home, cwd];
+    try {
+        const sand = resolveSandRoot({
+            sandData: getEnvVar('SAND_DATA'),
+            homeDir: home,
+            createMissing: false,
+        });
+        if (!roots.includes(sand.dataRoot)) roots.push(sand.dataRoot);
+    } catch {
+        // No Sand root is a normal laptop state; grok-bot-only installs are absent then.
+    }
+    return roots;
 }
 
 function printScanDoctor(json: boolean): boolean {

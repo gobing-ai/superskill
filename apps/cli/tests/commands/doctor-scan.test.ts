@@ -72,4 +72,30 @@ describe('doctor SkillSpector scan listing', () => {
             rmSync(home, { recursive: true, force: true });
         }
     });
+
+    it('lists an unscanned grok-bot install whose Sand root is outside HOME and CWD', async () => {
+        const home = mkdtempSync(join(tmpdir(), 'superskill-doctor-scan-home-'));
+        const sand = mkdtempSync(join(tmpdir(), 'superskill-doctor-scan-sand-'));
+        const savedHome = getEnvVar('HOME_DIR');
+        const savedSand = getEnvVar('SAND_DATA');
+        setEnvVar('HOME_DIR', home);
+        setEnvVar('SAND_DATA', sand);
+        try {
+            mkdirSync(join(sand, '.superskill', 'manifests', 'grok-bot', 'demo'), { recursive: true });
+            writeFileSync(
+                join(sand, '.superskill', 'manifests', 'grok-bot', 'demo', '.superskill-manifest.json'),
+                '{}\n',
+            );
+            const result = await runDoctor([]);
+            expect(result.code).toBe(1);
+            expect(result.output).toContain('scan: demo: unscanned');
+        } finally {
+            if (savedHome === undefined) removeEnvVar('HOME_DIR');
+            else setEnvVar('HOME_DIR', savedHome);
+            if (savedSand === undefined) removeEnvVar('SAND_DATA');
+            else setEnvVar('SAND_DATA', savedSand);
+            rmSync(home, { recursive: true, force: true });
+            rmSync(sand, { recursive: true, force: true });
+        }
+    });
 });

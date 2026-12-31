@@ -313,7 +313,7 @@ For the `grok-bot` target the mapped staging `skills/` catalog (flat, one direct
   (task 0162 fields are written only when non-default, so pre-0162 receipts stay valid). `superskill update`
   reinstalls with the recorded `provides`/`unmet`.
 - **Summary**: `Installed '<plugin>' to <n> target(s)` counts `grok-bot` when it was requested and the emit succeeded.
-- **Doctor**: omitting `--targets` lists installed plugins whose SkillSpector scan is missing, mismatched with any installed target’s upstream content hash, or has new CRITICAL/HIGH findings vs the baseline (ADR-049). Exit 0 when none of those rows exist, otherwise 1. `superskill doctor --targets grok-bot [--json]` remains a read-only health check of the
+- **Doctor**: omitting `--targets` lists installed plugins whose SkillSpector scan is missing, mismatched with any installed target’s upstream content hash, or has new CRITICAL/HIGH findings vs the baseline (ADR-049). Discovery covers HOME, CWD, and a resolved Grok Bot Sand root when one exists. Exit 0 when none of those rows exist, otherwise 1. `superskill doctor --targets grok-bot [--json]` remains a read-only health check of the
   Sand root + catalog (per-workflow marker/canonical/drift issues). `--report-only` (ADR-044, H24) requires `--targets grok-bot --json` and no `--receipt`; it prints one complete JSON report (the report's `available` field and `issues` carry the health outcome) and exits **0**, while invalid report flag combinations exit 1 with stderr diagnostics. Exit 0 healthy/creatable, 1
   broken, 2 usage. No Sand root resolving is `available` for first install. Other install targets
   have no grok-bot-style doctor (ADR-036). Passing `--targets` with anything other than `grok-bot` prints

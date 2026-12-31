@@ -346,8 +346,15 @@ function persistReports(
     return { jsonReportPath, sarifReportPath };
 }
 
-function writeRecord(scopeRoot: string, record: ScanRecord): void {
-    writeJson(join(pluginScanDir(scopeRoot, record.plugin), SCAN_RECORD_NAME), record);
+function uniqueScopeRoots(scopeRoot: string, extraScopeRoots: readonly string[] = []): string[] {
+    const roots = [scopeRoot, ...extraScopeRoots].map((root) => resolve(root));
+    return [...new Set(roots)];
+}
+
+function writeRecord(scopeRoot: string, record: ScanRecord, extraScopeRoots: readonly string[] = []): void {
+    for (const root of uniqueScopeRoots(scopeRoot, extraScopeRoots)) {
+        writeJson(join(pluginScanDir(root, record.plugin), SCAN_RECORD_NAME), record);
+    }
 }
 
 function unscannedRecord(
@@ -396,10 +403,12 @@ export async function runPreInstallScan(args: {
     options: ScanInstallOptions;
     homeDir: string;
     scopeRoot: string;
+    extraScopeRoots?: readonly string[];
     verbose: boolean;
     executor?: ProcessExecutor;
 }): Promise<ScanRecord> {
     const { source, options, homeDir, scopeRoot, verbose } = args;
+    const extraScopeRoots = args.extraScopeRoots ?? [];
     const executor = args.executor ?? scanExecutor;
     assertSafePathSegment(source.plugin, 'plugin name');
     const contentHash = hashPluginSource(source.pluginRoot);
@@ -424,7 +433,7 @@ export async function runPreInstallScan(args: {
         const record = unscannedRecord(source, options, contentHash, 'skillspector not found', {
             trustedMarketplace: trusted,
         });
-        writeRecord(scopeRoot, record);
+        writeRecord(scopeRoot, record, extraScopeRoots);
         echo(formatSummary(record));
         failOrWarn(options, hint);
         return record;
@@ -447,7 +456,7 @@ export async function runPreInstallScan(args: {
             const record = unscannedRecord(source, options, contentHash, `timeout after ${options.timeoutSeconds}s`, {
                 trustedMarketplace: trusted,
             });
-            writeRecord(scopeRoot, record);
+            writeRecord(scopeRoot, record, extraScopeRoots);
             echo(formatSummary(record));
             failOrWarn(options, `SkillSpector baseline timed out after ${options.timeoutSeconds}s; plugin unscanned`);
             return record;
@@ -455,7 +464,7 @@ export async function runPreInstallScan(args: {
         if (generated.exitCode !== 0) {
             const message = `SkillSpector baseline failed: ${generated.stderr.trim() || `exit ${generated.exitCode}`}`;
             const record = unscannedRecord(source, options, contentHash, message, { trustedMarketplace: trusted });
-            writeRecord(scopeRoot, record);
+            writeRecord(scopeRoot, record, extraScopeRoots);
             echo(formatSummary(record));
             failOrWarn(options, message);
             return record;
@@ -516,7 +525,7 @@ export async function runPreInstallScan(args: {
                 usedShippedBaseline: useShippedBaseline,
                 trustedMarketplace: trusted,
             });
-            writeRecord(scopeRoot, record);
+            writeRecord(scopeRoot, record, extraScopeRoots);
             echo(formatSummary(record));
             failOrWarn(options, message);
             return record;
@@ -525,6 +534,9 @@ export async function runPreInstallScan(args: {
         }
     }
     const reports = persistReports(scopeRoot, source.plugin, cachedJson, cachedSarif);
+    for (const extra of extraScopeRoots) {
+        if (resolve(extra) !== resolve(scopeRoot)) persistReports(extra, source.plugin, cachedJson, cachedSarif);
+    }
     const record: ScanRecord = {
         schemaVersion: 1,
         plugin: source.plugin,
@@ -547,7 +559,7 @@ export async function runPreInstallScan(args: {
         scannedAt: new Date().toISOString(),
         cacheHit,
     };
-    writeRecord(scopeRoot, record);
+    writeRecord(scopeRoot, record, extraScopeRoots);
     echo(formatSummary(record));
 
     const gated = gatedCount(parsed.counts, options.failOn);
@@ -594,7 +606,15 @@ function listInstalledPlugins(scopeRoot: string): Map<string, Set<string>> {
     return new Map([...plugins].sort(([a], [b]) => Buffer.compare(Buffer.from(a), Buffer.from(b))));
 }
 
-function readScanRecord(scopeRoot: string, plugin: string): ScanRecord | undefined {
+function readScanRecord(scopeRoots: readonly string[], plugin: string): ScanRecord | undefined {
+    for (const scopeRoot of scopeRoots) {
+        const record = readScanRecordAt(scopeRoot, plugin);
+        if (record !== undefined) return record;
+    }
+    return undefined;
+}
+
+function readScanRecordAt(scopeRoot: string, plugin: string): ScanRecord | undefined {
     const path = join(pluginScanDir(scopeRoot, plugin), SCAN_RECORD_NAME);
     if (!existsSync(path)) return undefined;
     try {
@@ -623,7 +643,7 @@ export function listScanDoctorRows(scopeRoots: readonly string[]): ScanDoctorRow
             const key = `${resolve(scopeRoot)}\0${plugin}`;
             if (seen.has(key)) continue;
             seen.add(key);
-            const record = readScanRecord(scopeRoot, plugin);
+            const record = readScanRecord(scopeRoots, plugin);
             if (record === undefined || record.status === 'unscanned') {
                 rows.push({
                     plugin,
