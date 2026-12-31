@@ -653,7 +653,7 @@ var SOURCE_PATTERNS = [
   /Sources:\s*\n\s*-\s*\[?[^\n]+\]/i,
   /https?:\/\/[^\s)]+/i,
   /\*\*Source\*\*:\s*[^\n]+/i,
-  /\b[a-zA-Z][a-zA-Z0-9_-]*\.(?!(?:com|org|net|edu|gov|mil|io|dev|app|ai|co|info|biz|local|me|us|uk|cn|jp|de|fr|xyz|test|cloud|tech|site|online|store|shop|blog|tv|cc|pro|name|to|ly|gg|fm|au|ca|br|ru|kr|tw|hk|sg|nz|za|mx|es|it|nl|se|no|fi|ch|at|be|ie|pt|cz|ro|hu|tr|il|sa|ae|th|vn|ph|my|pk|bd|ng|eg|ar|cl|pe)[:#])[a-zA-Z0-9]+(?::\d+(?:-\d+)?|#L[1-9]\d*(?:-L[1-9]\d*)?(?![\w-]))/,
+  /\b[a-zA-Z][a-zA-Z0-9_-]*\.(?!(?:com|org|net|edu|gov|mil|io|dev|app|ai|co|info|biz|local|me|us|uk|cn|jp|de|fr|xyz|test|cloud|tech|site|online|store|shop|blog|tv|cc|pro|name|to|ly|gg|fm|au|ca|br|ru|kr|tw|hk|sg|nz|za|mx|es|it|nl|se|no|fi|ch|at|be|ie|pt|cz|ro|hu|tr|il|sa|ae|th|vn|ph|my|pk|bd|ng|eg|ar|cl|pe)[:#])[a-zA-Z0-9]+(?::\d+(?:-\d+)?|#L[1-9]\d*(?:-L[1-9]\d*)?(?=$|[\s)\],;:>\x60]|\.(?=\s|$)))/i,
   /\bexit(?:s|ed)?\s+(?:with\s+)?(?:code:?\s*)?\d+\b/i,
   /\b\d+\s+pass(?:ed)?\s+(?:\/|and)\s+\d+\s+fail(?:ed)?\b/i
 ];
@@ -904,7 +904,7 @@ var SOURCE_PATTERNS2 = [
   /Sources:\s*\n\s*-\s*\[?[^\n]+\]/i,
   /https?:\/\/[^\s)]+/i,
   /\*\*Source\*\*:\s*[^\n]+/i,
-  /\b[a-zA-Z][a-zA-Z0-9_-]*\.(?!(?:com|org|net|edu|gov|mil|io|dev|app|ai|co|info|biz|local|me|us|uk|cn|jp|de|fr|xyz|test|cloud|tech|site|online|store|shop|blog|tv|cc|pro|name|to|ly|gg|fm|au|ca|br|ru|kr|tw|hk|sg|nz|za|mx|es|it|nl|se|no|fi|ch|at|be|ie|pt|cz|ro|hu|tr|il|sa|ae|th|vn|ph|my|pk|bd|ng|eg|ar|cl|pe)[:#])[a-zA-Z0-9]+(?::\d+(?:-\d+)?|#L[1-9]\d*(?:-L[1-9]\d*)?(?![\w-]))/,
+  /\b[a-zA-Z][a-zA-Z0-9_-]*\.(?!(?:com|org|net|edu|gov|mil|io|dev|app|ai|co|info|biz|local|me|us|uk|cn|jp|de|fr|xyz|test|cloud|tech|site|online|store|shop|blog|tv|cc|pro|name|to|ly|gg|fm|au|ca|br|ru|kr|tw|hk|sg|nz|za|mx|es|it|nl|se|no|fi|ch|at|be|ie|pt|cz|ro|hu|tr|il|sa|ae|th|vn|ph|my|pk|bd|ng|eg|ar|cl|pe)[:#])[a-zA-Z0-9]+(?::\d+(?:-\d+)?|#L[1-9]\d*(?:-L[1-9]\d*)?(?=$|[\s)\],;:>\x60]|\.(?=\s|$)))/i,
   /\bexit(?:s|ed)?\s+(?:with\s+)?(?:code:?\s*)?\d+\b/i,
   /\b\d+\s+pass(?:ed)?\s+(?:\/|and)\s+\d+\s+fail(?:ed)?\b/i
 ];

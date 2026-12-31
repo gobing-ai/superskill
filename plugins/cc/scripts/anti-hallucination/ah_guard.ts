@@ -62,7 +62,7 @@ const SOURCE_PATTERNS = [
     // source file ends in `.com`/`.io`/`.dev`/`.xyz`, so excluding TLDs cannot cost a legitimate
     // anchor. Expand the denylist when a host:port form is observed clearing the gate.
     // TLD denylist only — never include real source extensions (ts/js/py/go/rs/sh/pl/…).
-    /\b[a-zA-Z][a-zA-Z0-9_-]*\.(?!(?:com|org|net|edu|gov|mil|io|dev|app|ai|co|info|biz|local|me|us|uk|cn|jp|de|fr|xyz|test|cloud|tech|site|online|store|shop|blog|tv|cc|pro|name|to|ly|gg|fm|au|ca|br|ru|kr|tw|hk|sg|nz|za|mx|es|it|nl|se|no|fi|ch|at|be|ie|pt|cz|ro|hu|tr|il|sa|ae|th|vn|ph|my|pk|bd|ng|eg|ar|cl|pe)[:#])[a-zA-Z0-9]+(?::\d+(?:-\d+)?|#L[1-9]\d*(?:-L[1-9]\d*)?(?![\w-]))/,
+    /\b[a-zA-Z][a-zA-Z0-9_-]*\.(?!(?:com|org|net|edu|gov|mil|io|dev|app|ai|co|info|biz|local|me|us|uk|cn|jp|de|fr|xyz|test|cloud|tech|site|online|store|shop|blog|tv|cc|pro|name|to|ly|gg|fm|au|ca|br|ru|kr|tw|hk|sg|nz|za|mx|es|it|nl|se|no|fi|ch|at|be|ie|pt|cz|ro|hu|tr|il|sa|ae|th|vn|ph|my|pk|bd|ng|eg|ar|cl|pe)[:#])[a-zA-Z0-9]+(?::\d+(?:-\d+)?|#L[1-9]\d*(?:-L[1-9]\d*)?(?=$|[\s)\],;:>\x60]|\.(?=\s|$)))/i,
     // (0079) explicit exit-code line, e.g. "exit 0", "exit code 1" — evidence a command ran.
     // Prose forms count too ("the gate exits 1", "exited with code 2"); a bare "exits" does not.
     /\bexit(?:s|ed)?\s+(?:with\s+)?(?:code:?\s*)?\d+\b/i,

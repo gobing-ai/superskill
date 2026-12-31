@@ -581,7 +581,15 @@ describe('hook run — cc/anti-hallucination (Stop, canonical output contract)',
             expect(result.code).toBe(0);
             return JSON.parse(result.out);
         };
-        for (const target of ['example.com#L12', 'docs/api.md#usage', 'src/api.ts#L0', 'src/api.ts#L12-extra']) {
+        for (const target of [
+            'example.com#L12',
+            'EXAMPLE.Com#L12',
+            'docs/api.md#usage',
+            'src/api.ts#L0',
+            'src/api.ts#L12-extra',
+            'src/api.ts#L12/extra',
+            'src/api.ts#L12.5',
+        ]) {
             expect((await check(target)).decision).toBe('block');
         }
         expect(await check('src/caller-registry.ts#L176')).toEqual({});
