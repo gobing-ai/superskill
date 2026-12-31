@@ -4,6 +4,18 @@ All notable changes to `@gobing-ai/superskill` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.4.14] - 2026-12-31
+
+### Changed
+
+- Add the 2026-12-31 session review report (993e5e50)
+  <!-- src: .spur/reports/session-review-2026-12-31.md · confidence: MEDIUM -->
+
+### Fixed
+
+- Tighten the Codex `#L` line-link boundary in source citations so mixed-case host fragments and trailing `/extra` or `.5` suffixes are no longer credited (f454b520)
+  <!-- src: plugins/cc/scripts/anti-hallucination/ah_guard.ts:65 · confidence: HIGH -->
+
 ## [0.4.13] - 2026-12-30
 
 ### Fixed
