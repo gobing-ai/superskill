@@ -2,10 +2,10 @@
 doc: 02_ROADMAP
 owns: WHEN — phases, current vs deferred, sequencing
 authority: derived
-version: 3.15.0
+version: 3.16.0
 derived_from: [00_ADR, 01_PRD]
 owner: Robin Min
-updated_at: 2026-12-30
+updated_at: 2026-12-31
 read_before: placing work in a phase; edit when phase status changes
 edit_rules: 99 §6.3
 sync: [T5]
@@ -127,7 +127,8 @@ sync: [T5]
     stays `bridge` until then (ADR-036).
 - [ ] Thin commands: `superskill list`, `doctor`, `init`.
   - `doctor` partially shipped (task 0128, ADR-036): `superskill doctor --targets grok-bot [--json]`
-    is a read-only Sand-filesystem health check for the Grok Bot target; general multi-target
+    is a read-only Sand-filesystem health check for the Grok Bot target. Omitting `--targets`
+    lists SkillSpector scan health for installed plugins (ADR-049). Other general multi-target
     diagnostics remain deferred.
 
 **Exit:** a remote marketplace source installs end-to-end; `list`/`doctor`/`init` ship and pass the gate.

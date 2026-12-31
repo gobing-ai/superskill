@@ -4,6 +4,12 @@ All notable changes to `@gobing-ai/superskill` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [Unreleased]
+
+### Added
+
+- Opt-in `superskill install --scan` runs SkillSpector 2.14.0 on the marketplace plugin source before any target write. Default install behavior is unchanged. The scan always passes `--no-llm` unless `--scan-llm` is set; `--scan-policy warn|block` (default warn) and `--scan-fail-on critical|high` (default critical) gate only on findings that SkillSpector's native baseline did not suppress. The aggregate 0–100 score is recorded and never used as a gate. Missing `skillspector` prints `uv tool install --python 3.13 skillspector`. Reports land under `<scope>/.superskill/scans/<plugin>/`. `--scan-update-baseline` writes a local baseline under `--scan-baseline-dir` (default `<home>/.superskill/scan-baselines`). Shipped `.skillspector-baseline.yaml` files apply only for trusted gobing-ai marketplaces. Scan-blocked installs exit 3. `superskill doctor` lists unscanned, stale-hash, and new CRITICAL/HIGH plugins.
+
 ## [0.4.15] - 2026-12-31
 
 ### Added
