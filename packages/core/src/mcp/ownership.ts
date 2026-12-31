@@ -4,7 +4,7 @@
  * Ownership lives in its own file (`<scopeRoot>/.superskill/mcp/ownership.json`), not in the
  * install manifest, and is keyed by real config path plus server name because
  * `antigravity-cli` and `antigravity-ide` share a global file. A live entry without a record is
- * external: never changed, adopted or deleted. Digests cover non-secret desired state only — no
+ * external unless explicitly bound. Bound entries remain user-managed. Digests cover non-secret desired state only — no
  * literal value is ever stored.
  */
 import { createHash } from 'node:crypto';
@@ -23,6 +23,7 @@ export interface McpOwnershipOwner {
 export interface McpOwnershipEntry {
     path: string;
     name: string;
+    external?: true;
     owners: McpOwnershipOwner[];
     definitionDigest: string;
     renderedDigest: string;
@@ -85,6 +86,7 @@ export function mcpDefinitionDigest(definition: McpServerDefinition): string {
                   command: definition.command,
                   args: definition.args,
                   ...(definition.cwd !== undefined ? { cwd: definition.cwd } : {}),
+                  ...(definition.envVars ? { envVars: definition.envVars } : {}),
                   env: redactMap(definition.env),
               }
             : {
@@ -157,6 +159,7 @@ export interface McpWriteDecision {
  */
 export function decideMcpWrite(input: McpWriteDecisionInput): McpWriteDecision {
     if (!input.liveEntryPresent) {
+        if (input.record?.external) return { action: 'conflict', reason: 'externally-edited' };
         const kept = input.record?.definitionDigest === input.definitionDigest ? input.record.owners : [];
         return { action: 'add', owners: mergeOwners(kept, input.owner) };
     }
@@ -174,7 +177,7 @@ export function decideMcpWrite(input: McpWriteDecisionInput): McpWriteDecision {
         return { action: 'unchanged', owners: mergeOwners(input.record.owners, input.owner) };
     }
     const soleOwner = input.record.owners.every((owner) => sameOwner(owner, input.owner));
-    if (soleOwner) {
+    if (soleOwner && !input.record.external) {
         return { action: 'update', owners: [input.owner] };
     }
     return { action: 'conflict', reason: 'different-definition' };
@@ -213,6 +216,6 @@ export function decideMcpRemove(input: McpRemoveDecisionInput): McpRemoveDecisio
         return { action: 'conflict', reason: 'unowned-entry' };
     }
     const remaining = input.record.owners.filter((owner) => !sameOwner(owner, input.owner));
-    if (remaining.length === 0) return { action: 'remove', owners: [] };
+    if (!input.record.external && remaining.length === 0) return { action: 'remove', owners: [] };
     return { action: 'unchanged', owners: remaining };
 }

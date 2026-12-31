@@ -20,6 +20,7 @@ export interface McpStdioServerDefinition {
     command: string;
     args: string[];
     cwd?: string;
+    envVars?: string[];
     env: Record<string, McpValueRef>;
 }
 
@@ -206,6 +207,17 @@ function parseEntry(
         }
         const env = parseValueMap(raw.env, false);
         if (!env.ok) return env;
+        const names = raw.envVars;
+        if (
+            names !== undefined &&
+            (!Array.isArray(names) ||
+                !names.every(
+                    (key): key is string =>
+                        typeof key === 'string' && /^[A-Za-z_][A-Za-z0-9_]*$/.test(key) && !Object.hasOwn(env.map, key),
+                ))
+        ) {
+            return { ok: false, reason: 'unsupported-reference' };
+        }
         const cwd = raw.cwd === '' ? undefined : raw.cwd;
         if (cwd !== undefined && hasUnsupportedReference(cwd)) return { ok: false, reason: 'unsupported-reference' };
         return {
@@ -216,6 +228,7 @@ function parseEntry(
                 command: raw.command,
                 args,
                 ...(cwd !== undefined ? { cwd } : {}),
+                ...(names?.length ? { envVars: [...new Set(names)] } : {}),
                 env: env.map,
             },
         };

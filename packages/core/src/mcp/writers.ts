@@ -597,7 +597,9 @@ function tomlEntry(target: InstallTarget, definition: McpServerDefinition): Rend
         const entries = Object.entries(definition.env);
         const forwarded = target === 'codex' ? entries.filter(([, value]) => 'ref' in value) : [];
         const env = clientValueMap(Object.fromEntries(entries.filter((entry) => !forwarded.includes(entry))));
-        if (forwarded.length > 0) clientEntry.env_vars = forwarded.map(([key]) => key);
+        const names = forwarded.map(([key]) => key);
+        if (target === 'codex' && definition.envVars) names.push(...definition.envVars);
+        if (names.length > 0) clientEntry.env_vars = names;
         if (Object.keys(env).length > 0) clientEntry.env = env;
     } else {
         clientEntry.url = definition.url;

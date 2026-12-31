@@ -80,6 +80,7 @@ function redactDefinition(definition: McpServerDefinition): Record<string, unkno
             command: definition.command,
             args: definition.args,
             ...(definition.cwd !== undefined ? { cwd: definition.cwd } : {}),
+            ...(definition.envVars ? { envVars: definition.envVars } : {}),
             env: redactValues(definition.env),
         };
     }
@@ -341,10 +342,14 @@ export function runMcpMutateAction(
         dryRun?: boolean;
         plan?: string;
         rollback?: boolean;
+        adopt?: boolean;
     },
     exitFn: (code: number) => never,
     overrides?: { home?: string; projectRoot?: string },
 ): void {
+    if (options.adopt && (mode !== 'install' || options.rollback)) {
+        fail('invalid_args', '--adopt requires mcp install without --rollback', options, exitFn);
+    }
     if (options.plan !== undefined && options.rollback === true) {
         const message = '--plan and --rollback are mutually exclusive';
         fail('invalid_args', message, options, exitFn);
@@ -361,6 +366,9 @@ export function runMcpMutateAction(
         return;
     }
     const targets = parseMcpTargets(options.targets, options, exitFn);
+    if (options.adopt && targets.some((target) => target !== 'codex' && target !== 'opencode')) {
+        fail('invalid_args', '--adopt supports codex and opencode only', options, exitFn);
+    }
     const planFile = options.plan;
     const plan =
         planFile === undefined ? undefined : orExit('invalid_plan', options, exitFn, () => readMcpPlanFile(planFile));
@@ -392,6 +400,7 @@ export function runMcpMutateAction(
         home,
         projectRoot,
         dryRun: options.dryRun === true,
+        adopt: options.adopt === true,
         ...(plan !== undefined ? { plan } : {}),
         ...(onInterrupt !== undefined ? { onInterrupt } : {}),
     };
@@ -667,6 +676,10 @@ export function registerMcp(program: Command, ci?: { exit(code: number): never }
             .option('--targets <list>', 'Comma-separated target agents (required)')
             .option('--no-global', 'Use project-level instead of user-level global config')
             .option('--dry-run', 'Preview without writing')
+            .option(
+                '--adopt',
+                'Register compatible external Codex or OpenCode entries without taking over their config (install only)',
+            )
             .option('--plan <file>', 'Apply against a saved `mcp plan --json` result (install only)')
             .option('--rollback', 'Restore pending MCP journals in the selected scope (install only)')
             .option('--json', 'Output as JSON object')
@@ -680,6 +693,7 @@ export function registerMcp(program: Command, ci?: { exit(code: number): never }
                         dryRun?: boolean;
                         plan?: string;
                         rollback?: boolean;
+                        adopt?: boolean;
                     },
                 ) => {
                     runMcpMutateAction(verb, source, options, exitFn, {

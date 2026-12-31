@@ -520,3 +520,62 @@ describe('mcp install / uninstall — ownership (R2)', () => {
         expect(JSON.parse(takeover.stdout).writtenFiles).toEqual([]);
     });
 });
+
+describe('legacy MCP migration', () => {
+    it('binds compatible external entries only by request, preserving host policy through reapply and removal', () => {
+        const roots = sandbox();
+        const source = join(roots.dir, 'sp');
+        mkdirSync(source);
+        const server = { command: 'spur', args: ['mcp', '--gateway'], envVars: ['SPUR_MCP_TOKEN'] };
+        writeFileSync(join(source, 'mcp.json'), JSON.stringify({ mcpServers: { spur: server } }));
+        const run = (adopt = false, dryRun = false, mode: 'install' | 'uninstall' = 'install') =>
+            capture((exit) =>
+                runMcpMutateAction(mode, source, { targets: 'codex,opencode', json: true, adopt, dryRun }, exit, roots),
+            );
+        const codex = join(roots.home, '.codex/config.toml');
+        const open = join(roots.home, '.config/opencode/opencode.jsonc');
+        mkdirSync(join(roots.home, '.codex'));
+        mkdirSync(join(roots.home, '.config/opencode'), { recursive: true });
+        const toml =
+            '[mcp_servers.spur]\ncommand="spur"\nargs=["mcp","--gateway"]\nenv_vars=["SPUR_MCP_TOKEN"]\n[mcp_servers.spur.tools.create]\napproval_mode="approve"\n';
+        const json = '{"mcp":{"spur":{"type":"local","command":["spur","mcp","--gateway"],"enabled":true}}}';
+        writeFileSync(codex, toml);
+        writeFileSync(open, json);
+        expect(run().exits).toContain(2);
+        expect(run(true, true).stdout).not.toContain('unowned-entry');
+        expect(run().exits).toContain(2);
+        expect(JSON.parse(run(true).stdout).outcomes.map((o: { action: string }) => o.action)).toEqual([
+            'unchanged',
+            'unchanged',
+        ]);
+        expect(run().exits).not.toContain(2);
+        writeFileSync(codex, toml.replace('approve', 'prompt'));
+        expect(run().exits).not.toContain(2);
+        writeFileSync(open, json.replace('true', 'false'));
+        expect(run(true).stdout).toContain('externally-edited');
+        writeFileSync(open, json);
+        expect(run(false, false, 'uninstall').exits).not.toContain(2);
+        expect(readFileSync(codex, 'utf8')).toBe(toml.replace('approve', 'prompt'));
+        expect(readFileSync(open, 'utf8')).toBe(json);
+        writeFileSync(codex, toml.replace('--gateway', '--other'));
+        writeFileSync(open, json.replace('true', 'false'));
+        expect(JSON.parse(run(true).stdout).outcomes.map((o: { reason: string }) => o.reason)).toEqual([
+            'unowned-entry',
+            'unowned-entry',
+        ]);
+    });
+
+    it('forwards legacy names on clean Codex installs and rejects invalid names', () => {
+        const roots = sandbox();
+        const source = join(roots.dir, 'source.json');
+        const install = (name: string) => {
+            writeFileSync(source, JSON.stringify({ mcpServers: { spur: { command: 'spur', envVars: [name] } } }));
+            return capture((exit) =>
+                runMcpMutateAction('install', source, { targets: 'codex', json: true }, exit, roots),
+            );
+        };
+        expect(install('SPUR_MCP_TOKEN').exits).not.toContain(2);
+        expect(readFileSync(join(roots.home, '.codex/config.toml'), 'utf8')).toContain('env_vars = ["SPUR_MCP_TOKEN"]');
+        expect(install('bad-name').exits).toContain(2);
+    });
+});
