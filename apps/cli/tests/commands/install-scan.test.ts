@@ -204,6 +204,21 @@ describe('superskill install --scan', () => {
         expect(listScanDoctorRows([workspace])[0]?.issue).toBe('stale-hash');
     });
 
+    it('does not count a global scan for an unscanned project install of the same plugin', async () => {
+        installFake(true);
+        setEnvVar('SKILLSPECTOR_FAKE_FINDING', 'NONE');
+        await executeInstall('demo', ['codex'], {
+            marketplacePath: writeMarketplace(workspace),
+            global: true,
+            dryRun: false,
+            verbose: false,
+            scan: block,
+        });
+        await installDemo(undefined);
+        expect(listScanDoctorRows([home])).toEqual([]);
+        expect(listScanDoctorRows([home, workspace])).toMatchObject([{ plugin: 'demo', issue: 'unscanned' }]);
+    });
+
     it('discovers Bot-only installs and associates Sand receipts with scans across target selections', async () => {
         installFake(true);
         setEnvVar('SKILLSPECTOR_FAKE_FINDING', 'NONE');

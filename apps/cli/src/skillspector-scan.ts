@@ -606,15 +606,7 @@ function listInstalledPlugins(scopeRoot: string): Map<string, Set<string>> {
     return new Map([...plugins].sort(([a], [b]) => Buffer.compare(Buffer.from(a), Buffer.from(b))));
 }
 
-function readScanRecord(scopeRoots: readonly string[], plugin: string): ScanRecord | undefined {
-    for (const scopeRoot of scopeRoots) {
-        const record = readScanRecordAt(scopeRoot, plugin);
-        if (record !== undefined) return record;
-    }
-    return undefined;
-}
-
-function readScanRecordAt(scopeRoot: string, plugin: string): ScanRecord | undefined {
+function readScanRecord(scopeRoot: string, plugin: string): ScanRecord | undefined {
     const path = join(pluginScanDir(scopeRoot, plugin), SCAN_RECORD_NAME);
     if (!existsSync(path)) return undefined;
     try {
@@ -643,7 +635,7 @@ export function listScanDoctorRows(scopeRoots: readonly string[]): ScanDoctorRow
             const key = `${resolve(scopeRoot)}\0${plugin}`;
             if (seen.has(key)) continue;
             seen.add(key);
-            const record = readScanRecord(scopeRoots, plugin);
+            const record = readScanRecord(scopeRoot, plugin);
             if (record === undefined || record.status === 'unscanned') {
                 rows.push({
                     plugin,
