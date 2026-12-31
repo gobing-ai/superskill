@@ -139,13 +139,7 @@ import {
     prunePiShimHooks,
 } from '../pi-hooks';
 import { SCRIPT_STAMP_FILENAME, snapshotScriptRootFiles, writeScriptStamp } from '../script-stamp';
-import {
-    runPreInstallScan,
-    ScanBlockedError,
-    type ScanFailOn,
-    type ScanInstallOptions,
-    type ScanPolicy,
-} from '../skillspector-scan';
+import { runPreInstallScan, ScanBlockedError, type ScanInstallOptions } from '../skillspector-scan';
 import { cliVersion } from '../version';
 import { createGrokBotRegisterAction, type GrokBotRegisterActionArgs } from './install-post-actions';
 
@@ -410,8 +404,8 @@ export function parseScanInstallOptions(options: {
     return {
         enabled: true,
         llm: options.scanLlm === true,
-        policy: policyRaw as ScanPolicy,
-        failOn: failOnRaw as ScanFailOn,
+        policy: policyRaw,
+        failOn: failOnRaw,
         timeoutSeconds,
         updateBaseline,
         baselineDir: options.scanBaselineDir === undefined ? undefined : resolve(options.scanBaselineDir),
@@ -966,12 +960,17 @@ export async function executeInstall(
     }
     const outputRoot = options.outputRoot ?? (options.global ? resolveHomeDir() : process.cwd());
     // Scan the marketplace plugin source before staging or writing any target.
-    if (options.scan?.enabled) {
+    if (options.scan?.enabled && options.dryRun) {
+        echo('Dry run: skipping SkillSpector scan and baseline updates.');
+    } else if (options.scan?.enabled) {
         await runPreInstallScan({
             source: {
                 plugin,
                 pluginRoot,
-                marketplaceLocator: originalMarketplaceLocator,
+                marketplaceLocator:
+                    resolvedCommitSha && resolution.marketplaceRoot === remoteCacheRoot
+                        ? originalMarketplaceLocator
+                        : undefined,
                 marketplaceRoot: resolution.marketplaceRoot,
                 channel: resolution.channel,
                 installedPackageRoot: resolveInstalledPackageRoot(),

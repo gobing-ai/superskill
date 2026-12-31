@@ -4,8 +4,11 @@ import {
     copyFileSync,
     existsSync,
     mkdirSync,
+    mkdtempSync,
     readdirSync,
     readFileSync,
+    renameSync,
+    rmSync,
     statSync,
     writeFileSync,
 } from 'node:fs';
@@ -14,7 +17,9 @@ import {
     assertSafePathSegment,
     computeContentHash,
     getEnvVar,
+    installManifestPath,
     listRegularFilesUnder,
+    readInstallManifest,
     snapshotFiles,
 } from '@gobing-ai/superskill-core';
 import { NodeProcessExecutor, type ProcessExecutor, type ProcessResult } from '@gobing-ai/ts-runtime';
@@ -35,9 +40,9 @@ const SCAN_RECORD_NAME = 'record.json';
 const SCAN_JSON_NAME = 'report.json';
 const SCAN_SARIF_NAME = 'report.sarif';
 
-export type ScanPolicy = 'warn' | 'block';
-export type ScanFailOn = 'critical' | 'high';
-export type ScanStatus = 'scanned' | 'unscanned';
+type ScanPolicy = 'warn' | 'block';
+type ScanFailOn = 'critical' | 'high';
+type ScanStatus = 'scanned' | 'unscanned';
 
 /** CLI / install options that control the optional SkillSpector pre-install scan. */
 export interface ScanInstallOptions {
@@ -85,7 +90,7 @@ export interface ScanRecord {
     cacheHit: boolean;
 }
 
-export interface SeverityCounts {
+interface SeverityCounts {
     critical: number;
     high: number;
     medium: number;
@@ -93,7 +98,7 @@ export interface SeverityCounts {
     other: number;
 }
 
-export interface ScanDoctorRow {
+interface ScanDoctorRow {
     plugin: string;
     issue: 'unscanned' | 'stale-hash' | 'new-findings';
     detail: string;
@@ -226,6 +231,7 @@ function cacheKey(contentHash: string, options: ScanInstallOptions, baselineIden
     return createHash('sha256')
         .update(
             JSON.stringify({
+                cacheVersion: 2,
                 contentHash,
                 llm: options.llm,
                 baselineIdentity,
@@ -251,13 +257,21 @@ interface ParsedReport {
 
 function parseSkillSpectorJson(raw: unknown): ParsedReport {
     const report = raw as {
+        execution_successful?: unknown;
         risk_assessment?: { score?: unknown };
         issues?: Array<{ severity?: unknown }>;
         suppressed?: unknown[];
         suppressed_count?: unknown;
         analysis_completeness?: { coverage_percent?: unknown };
     };
-    const issues = Array.isArray(report.issues) ? report.issues : [];
+    const issues = report?.issues;
+    if (
+        report?.execution_successful !== true ||
+        !Array.isArray(issues) ||
+        issues.some((issue) => typeof issue?.severity !== 'string' || !issue.severity.trim())
+    ) {
+        throw new Error('Invalid or unsuccessful SkillSpector report');
+    }
     const suppressedCount =
         typeof report.suppressed_count === 'number'
             ? report.suppressed_count
@@ -457,41 +471,46 @@ export async function runPreInstallScan(args: {
     const cachedJson = join(cacheDir, SCAN_JSON_NAME);
     const cachedSarif = join(cacheDir, SCAN_SARIF_NAME);
 
-    let cacheHit = false;
-    if (existsSync(cachedJson)) {
-        cacheHit = true;
+    let parsed: ParsedReport | undefined;
+    if (existsSync(cachedJson) && existsSync(cachedSarif)) {
+        try {
+            parsed = parseSkillSpectorJson(readJson(cachedJson));
+        } catch {
+            // A damaged cache entry needs a fresh scan.
+        }
+    }
+    const cacheHit = parsed !== undefined;
+    if (parsed) {
         if (verbose) echo(`SkillSpector cache hit for ${source.plugin} (${contentHash.slice(0, 12)})`);
     } else {
-        mkdirSync(cacheDir, { recursive: true });
-        const scanArgs = [
-            'scan',
-            source.pluginRoot,
-            '--format',
-            'json',
-            '--output',
-            cachedJson,
-            '--report',
-            `sarif=${cachedSarif}`,
-            '--show-suppressed',
-        ];
-        if (!options.llm) scanArgs.push('--no-llm');
-        if (useLocalBaseline) scanArgs.push('--baseline', localBaseline);
-        else if (useShippedBaseline) scanArgs.push('--use-shipped-baseline');
-        if (verbose) echo(`Scanning ${source.pluginRoot} with SkillSpector...`);
-        const scanned = await runSkillspector(binary, scanArgs, options.timeoutSeconds, executor);
-        if (scanned.outcome === 'timeout') {
-            const record = unscannedRecord(source, options, contentHash, `timeout after ${options.timeoutSeconds}s`, {
-                baselinePath,
-                usedShippedBaseline: useShippedBaseline,
-                trustedMarketplace: trusted,
-            });
-            writeRecord(scopeRoot, record);
-            echo(formatSummary(record));
-            failOrWarn(options, `SkillSpector scan timed out after ${options.timeoutSeconds}s; plugin unscanned`);
-            return record;
-        }
-        if (!scanCompleted(scanned) || !existsSync(cachedJson)) {
-            const message = `SkillSpector scan failed: ${scanned.stderr.trim() || `exit ${scanned.exitCode}`}`;
+        mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
+        const staging = mkdtempSync(join(cacheDir, 'pending-'));
+        try {
+            const json = join(staging, SCAN_JSON_NAME);
+            const sarif = join(staging, SCAN_SARIF_NAME);
+            const scanArgs = [
+                'scan',
+                source.pluginRoot,
+                '--format',
+                'json',
+                '--output',
+                json,
+                '--report',
+                `sarif=${sarif}`,
+                '--show-suppressed',
+            ];
+            if (!options.llm) scanArgs.push('--no-llm');
+            if (useLocalBaseline) scanArgs.push('--baseline', localBaseline);
+            else if (useShippedBaseline) scanArgs.push('--use-shipped-baseline');
+            if (verbose) echo(`Scanning ${source.pluginRoot} with SkillSpector...`);
+            const scanned = await runSkillspector(binary, scanArgs, options.timeoutSeconds, executor);
+            if (scanned.outcome === 'timeout') throw new Error(`timeout after ${options.timeoutSeconds}s`);
+            if (!scanCompleted(scanned)) throw new Error(scanned.stderr.trim() || `exit ${scanned.exitCode}`);
+            parsed = parseSkillSpectorJson(readJson(json));
+            renameSync(sarif, cachedSarif);
+            renameSync(json, cachedJson);
+        } catch (error) {
+            const message = `SkillSpector scan failed: ${error instanceof Error ? error.message : String(error)}`;
             const record = unscannedRecord(source, options, contentHash, message, {
                 baselinePath,
                 usedShippedBaseline: useShippedBaseline,
@@ -501,10 +520,10 @@ export async function runPreInstallScan(args: {
             echo(formatSummary(record));
             failOrWarn(options, message);
             return record;
+        } finally {
+            rmSync(staging, { recursive: true, force: true });
         }
     }
-
-    const parsed = parseSkillSpectorJson(readJson(cachedJson));
     const reports = persistReports(scopeRoot, source.plugin, cachedJson, cachedSarif);
     const record: ScanRecord = {
         schemaVersion: 1,
@@ -539,10 +558,10 @@ export async function runPreInstallScan(args: {
     return record;
 }
 
-function listInstalledPlugins(scopeRoot: string): string[] {
+function listInstalledPlugins(scopeRoot: string): Map<string, Set<string>> {
     const root = join(resolve(scopeRoot), '.superskill', 'manifests');
-    if (!existsSync(root) || !statSync(root).isDirectory()) return [];
-    const plugins = new Set<string>();
+    const plugins = new Map<string, Set<string>>();
+    if (!existsSync(root) || !statSync(root).isDirectory()) return plugins;
     for (const target of readdirSync(root)) {
         try {
             assertSafePathSegment(target, 'target name');
@@ -558,20 +577,38 @@ function listInstalledPlugins(scopeRoot: string): string[] {
         for (const plugin of readdirSync(targetDir)) {
             try {
                 assertSafePathSegment(plugin, 'plugin name');
-                plugins.add(plugin);
+                const path = installManifestPath(scopeRoot, target, plugin);
+                if (!existsSync(path)) continue;
+                const hashes = plugins.get(plugin) ?? new Set<string>();
+                plugins.set(plugin, hashes);
+                try {
+                    hashes.add(readInstallManifest(path).upstream.canonicalHash);
+                } catch {
+                    hashes.add('unknown');
+                }
             } catch {
                 // Ignore unsafe names.
             }
         }
     }
-    return [...plugins].sort((a, b) => Buffer.compare(Buffer.from(a, 'utf-8'), Buffer.from(b, 'utf-8')));
+    return new Map([...plugins].sort(([a], [b]) => Buffer.compare(Buffer.from(a), Buffer.from(b))));
 }
 
 function readScanRecord(scopeRoot: string, plugin: string): ScanRecord | undefined {
     const path = join(pluginScanDir(scopeRoot, plugin), SCAN_RECORD_NAME);
     if (!existsSync(path)) return undefined;
     try {
-        return readJson(path) as ScanRecord;
+        const record = readJson(path) as ScanRecord;
+        if (
+            record?.schemaVersion !== 1 ||
+            record.plugin !== plugin ||
+            (record.status !== 'scanned' && record.status !== 'unscanned') ||
+            typeof record.contentHash !== 'string' ||
+            !Number.isSafeInteger(record.counts?.critical) ||
+            !Number.isSafeInteger(record.counts?.high)
+        )
+            return undefined;
+        return record;
     } catch {
         return undefined;
     }
@@ -582,7 +619,7 @@ export function listScanDoctorRows(scopeRoots: readonly string[]): ScanDoctorRow
     const rows: ScanDoctorRow[] = [];
     const seen = new Set<string>();
     for (const scopeRoot of scopeRoots) {
-        for (const plugin of listInstalledPlugins(scopeRoot)) {
+        for (const [plugin, hashes] of listInstalledPlugins(scopeRoot)) {
             const key = `${resolve(scopeRoot)}\0${plugin}`;
             if (seen.has(key)) continue;
             seen.add(key);
@@ -595,23 +632,12 @@ export function listScanDoctorRows(scopeRoots: readonly string[]): ScanDoctorRow
                 });
                 continue;
             }
-            if (existsSync(record.pluginRoot)) {
-                try {
-                    const current = hashPluginSource(record.pluginRoot);
-                    if (current !== record.contentHash) {
-                        rows.push({
-                            plugin,
-                            issue: 'stale-hash',
-                            detail: `scanned ${record.contentHash.slice(0, 12)} but source is now ${current.slice(0, 12)}`,
-                        });
-                    }
-                } catch {
-                    rows.push({
-                        plugin,
-                        issue: 'stale-hash',
-                        detail: 'plugin source could not be rehashed',
-                    });
-                }
+            if (hashes.size !== 1 || !hashes.has(record.contentHash)) {
+                rows.push({
+                    plugin,
+                    issue: 'stale-hash',
+                    detail: 'scan does not match all installed target manifests',
+                });
             }
             const gated = gatedCount(record.counts, 'high');
             if (gated > 0) {

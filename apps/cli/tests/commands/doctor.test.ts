@@ -64,6 +64,9 @@ describe('doctor command (task 0128 / R6)', () => {
             expect((await runDoctor(['--targets', 'grok-bot'])).code).toBe(1);
             const sand = join(home, 'sand-data');
             mkdirSync(sand, { recursive: true });
+            const unrelated = join(home, '.superskill', 'manifests', 'codex', 'demo');
+            mkdirSync(unrelated, { recursive: true });
+            writeFileSync(join(unrelated, '.superskill-manifest.json'), '{}');
             const healthy = await runDoctor(['--targets', 'grok-bot', '--json']);
             expect(healthy.code).toBe(0);
             const report = JSON.parse(healthy.output) as { available: boolean; source: string; dataRoot: string };
@@ -73,6 +76,7 @@ describe('doctor command (task 0128 / R6)', () => {
             const humanHealthy = await runDoctor(['--targets', 'grok-bot']);
             expect(humanHealthy.code).toBe(0);
             expect(humanHealthy.output).toContain('OK');
+            expect(humanHealthy.output).not.toContain('scan:');
         } finally {
             if (savedHome === undefined) removeEnvVar('HOME_DIR');
             else setEnvVar('HOME_DIR', savedHome);

@@ -7,7 +7,7 @@ import { Command } from 'commander';
 import { executeInstall, registerInstall } from '../../src/commands/install';
 import {
     hashPluginSource,
-    isTrustedFirstPartyMarketplace,
+    listScanDoctorRows,
     pluginScanDir,
     SCAN_BLOCKED_EXIT,
     ScanBlockedError,
@@ -76,6 +76,8 @@ async function installDemo(scan: Parameters<typeof executeInstall>[2]['scan']) {
     });
 }
 
+let restoreOutput: () => void;
+
 beforeEach(() => {
     home = mkdtempSync(join(tmpdir(), 'superskill-scan-home-'));
     workspace = mkdtempSync(join(tmpdir(), 'superskill-scan-ws-'));
@@ -85,20 +87,29 @@ beforeEach(() => {
     remember('PATH');
     remember('SKILLSPECTOR_FAKE_LOG');
     remember('SKILLSPECTOR_FAKE_SLEEP');
+    remember('SKILLSPECTOR_FAKE_EXIT');
+    remember('SKILLSPECTOR_FAKE_PAYLOAD');
     remember('SKILLSPECTOR_FAKE_FINDING');
     remember('BUN_INSTALL');
     setEnvVar('HOME_DIR', home);
     setEnvVar('SKILLSPECTOR_FAKE_LOG', fakeLog);
     setEnvVar('BUN_INSTALL', join(home, 'bun'));
-    spyOn(process.stdout, 'write').mockImplementation(() => true);
-    spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const out = spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const err = spyOn(process.stderr, 'write').mockImplementation(() => true);
+    restoreOutput = () => {
+        out.mockRestore();
+        err.mockRestore();
+    };
 });
 
 afterEach(() => {
+    restoreOutput();
     restore('HOME_DIR');
     restore('PATH');
     restore('SKILLSPECTOR_FAKE_LOG');
     restore('SKILLSPECTOR_FAKE_SLEEP');
+    restore('SKILLSPECTOR_FAKE_EXIT');
+    restore('SKILLSPECTOR_FAKE_PAYLOAD');
     restore('SKILLSPECTOR_FAKE_FINDING');
     restore('BUN_INSTALL');
     rmSync(home, { recursive: true, force: true });
@@ -107,6 +118,90 @@ afterEach(() => {
 });
 
 describe('superskill install --scan', () => {
+    const block = {
+        enabled: true,
+        llm: false,
+        policy: 'block',
+        failOn: 'critical',
+        timeoutSeconds: 5,
+        updateBaseline: false,
+    } as const;
+
+    it('never reuses output from a failed scan on retry', async () => {
+        installFake(true);
+        setEnvVar('SKILLSPECTOR_FAKE_EXIT', '2');
+        await expect(installDemo(block)).rejects.toBeInstanceOf(ScanBlockedError);
+        await expect(installDemo(block)).rejects.toBeInstanceOf(ScanBlockedError);
+        expect(readLog()).toHaveLength(2);
+    });
+
+    for (const payload of ['{}', '{"execution_successful":false,"issues":[]}', 'invalid']) {
+        it(`applies scan policy to unusable report ${payload}`, async () => {
+            installFake(true);
+            setEnvVar('SKILLSPECTOR_FAKE_PAYLOAD', payload);
+            await expect(installDemo(block)).rejects.toBeInstanceOf(ScanBlockedError);
+            await installDemo({ ...block, policy: 'warn' });
+            expect(listScanDoctorRows([workspace])[0]?.issue).toBe('unscanned');
+        });
+    }
+
+    it('leaves reports, cache and baseline untouched in a preview', async () => {
+        installFake(true);
+        await executeInstall('demo', ['codex'], {
+            marketplacePath: writeMarketplace(workspace),
+            global: false,
+            dryRun: true,
+            verbose: false,
+            outputRoot: workspace,
+            scan: { ...block, updateBaseline: true },
+        });
+        expect(existsSync(join(home, '.superskill', 'scan-baselines'))).toBe(false);
+        expect(existsSync(join(home, '.cache', 'superskill', 'scans'))).toBe(false);
+        expect(existsSync(pluginScanDir(workspace, 'demo'))).toBe(false);
+    });
+
+    it('does not trust an existing local marketplace named like GitHub shorthand', async () => {
+        installFake(true);
+        setEnvVar('SKILLSPECTOR_FAKE_FINDING', 'CRITICAL');
+        const root = join(workspace, 'gobing-ai', 'local');
+        writeMarketplace(root);
+        writeFileSync(join(root, 'plugins', 'demo', '.skillspector-baseline.yaml'), 'version: 2');
+        const cwd = process.cwd();
+        try {
+            process.chdir(workspace);
+            await expect(
+                executeInstall('demo', ['codex'], {
+                    marketplacePath: 'gobing-ai/local',
+                    global: false,
+                    dryRun: false,
+                    verbose: false,
+                    outputRoot: workspace,
+                    scan: block,
+                }),
+            ).rejects.toBeInstanceOf(ScanBlockedError);
+        } finally {
+            process.chdir(cwd);
+        }
+    });
+
+    it('matches the scan to the installed content after a different source replaces it', async () => {
+        installFake(true);
+        setEnvVar('SKILLSPECTOR_FAKE_FINDING', 'NONE');
+        await installDemo(block);
+        expect(listScanDoctorRows([workspace])).toEqual([]);
+        const other = join(workspace, 'other');
+        const marketplacePath = writeMarketplace(other);
+        writeFileSync(join(other, 'plugins', 'demo', 'extra.md'), 'changed');
+        await executeInstall('demo', ['codex'], {
+            marketplacePath,
+            global: false,
+            dryRun: false,
+            verbose: false,
+            outputRoot: workspace,
+        });
+        expect(listScanDoctorRows([workspace])[0]?.issue).toBe('stale-hash');
+    });
+
     it('registers the scan flags and documents the defaults', () => {
         const program = new Command();
         registerInstall(program);
@@ -393,49 +488,5 @@ describe('superskill install --scan', () => {
             process.chdir(previousCwd);
         }
         expect(exits).toContain(3);
-    });
-});
-
-describe('trusted first-party marketplace check', () => {
-    it('trusts gobing-ai locators and the bundled channel only', () => {
-        expect(
-            isTrustedFirstPartyMarketplace({
-                plugin: 'cc',
-                pluginRoot: '/tmp/cc',
-                channel: 'marketplace',
-                marketplaceLocator: 'gobing-ai/superskill',
-            }),
-        ).toBe(true);
-        expect(
-            isTrustedFirstPartyMarketplace({
-                plugin: 'cc',
-                pluginRoot: '/tmp/cc',
-                channel: 'marketplace',
-                marketplaceLocator: 'https://github.com/gobing-ai/superskill',
-            }),
-        ).toBe(true);
-        expect(
-            isTrustedFirstPartyMarketplace({
-                plugin: 'cc',
-                pluginRoot: '/tmp/cc',
-                channel: 'bundled',
-            }),
-        ).toBe(true);
-        expect(
-            isTrustedFirstPartyMarketplace({
-                plugin: 'evil',
-                pluginRoot: '/tmp/evil',
-                channel: 'marketplace',
-                marketplaceLocator: '/tmp/third-party-marketplace',
-            }),
-        ).toBe(false);
-        expect(
-            isTrustedFirstPartyMarketplace({
-                plugin: 'evil',
-                pluginRoot: '/tmp/evil',
-                channel: 'marketplace',
-                marketplaceLocator: 'evil-org/plugin',
-            }),
-        ).toBe(false);
     });
 });

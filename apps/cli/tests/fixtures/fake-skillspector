@@ -92,7 +92,7 @@ body = {
     "suppressed_count": 1 if suppressed else 0,
 }
 
-payload = json.dumps(body, indent=2) + "\n"
+payload = os.environ.get("SKILLSPECTOR_FAKE_PAYLOAD") or json.dumps(body, indent=2) + "\n"
 if json_out:
     Path(json_out).parent.mkdir(parents=True, exist_ok=True)
     Path(json_out).write_text(payload, encoding="utf-8")
@@ -127,4 +127,4 @@ if report and report.startswith("sarif="):
     )
 
 # Real SkillSpector exits 1 when score > 50 even if we must not gate on score.
-raise SystemExit(1 if body["risk_assessment"]["score"] > 50 else 0)
+raise SystemExit(int(os.environ.get("SKILLSPECTOR_FAKE_EXIT", "1" if body["risk_assessment"]["score"] > 50 else "0")))

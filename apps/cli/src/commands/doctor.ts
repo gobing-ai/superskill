@@ -147,9 +147,7 @@ export function registerDoctor(program: Command): void {
             } else {
                 printHuman(report);
                 printCapabilities(report);
-                printScanDoctor(false);
             }
-            const scansHealthy = listScanDoctorRows(scanScopeRoots()).length === 0;
-            process.exit(report.available && scansHealthy ? 0 : 1);
+            process.exit(report.available ? 0 : 1);
         });
 }
