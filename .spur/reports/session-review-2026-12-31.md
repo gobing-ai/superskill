@@ -46,3 +46,52 @@ Both enforceable checks were applied inline. No pending proposals.
 ## Next actions
 
 Include the guard changes in the next authorized release. Reload the shell function in existing terminals.
+
+# PR #8 session review
+
+## Outcome
+
+[PR #8](https://github.com/gobing-ai/superskill/pull/8) merged at 2c9bf3ba. Its tree matches 38daa361. [Main CI](https://github.com/gobing-ai/superskill/actions/runs/53031139632) passed. The follow-up test remains local.
+
+## Time breakdown
+
+At the verification checkpoint, `spur history timeline --group "1,2,3-4" --json` measured 51:35 elapsed. Independent rounding accounts for one second in the wait column. Recovery time was not separately attributable.
+
+| Stage | Time | Wait | Tool calls | Token | Assessment |
+| --- | ---: | ---: | ---: | --- | --- |
+| Review | 4:40 | 2:40 | 41 | 2.8M / 94k | Eight failing regressions reproduced |
+| Push and merge | 16:21 | 25:58 | 42 | 4.2M / 32k | Includes GitHub CI watches and checking the concurrent Sand fix |
+| Session fixes | 1:55 | 0:00 | 18 | 2.2M / 19k | Dry-run controls and full gate |
+| Total | 22:56 | 28:39 | 101 | 9.2M / 145k | Operator idle time is separate from work |
+
+## Resolved issues
+
+| Issue | Root cause | Resolution | Evidence |
+| --- | --- | --- | --- |
+| Invalid scans accepted | Output existence implied success and missing issues counted as clean | Validate staged output before cache promotion | apps/cli/src/skillspector-scan.ts:269,520 at 2c9bf3ba. Eight regression cases failed on f5a55b60 and passed after fixes. |
+| Marketplace trust and preview writes | Raw locator and unconditional scanner invocation | Require resolved provenance and skip scanning during previews | apps/cli/src/commands/install.ts:963–981 and compiled CLI smoke test passed |
+| Incorrect doctor health | Shared target checks, mutable source paths and missing Sand scope | Separate readiness checks and match installed receipts across roots | apps/cli/src/commands/doctor.ts:68 and apps/cli/src/commands/install.ts:981. Merged head passed 3,299 tests. |
+| Extra core tag pushed | Inherited push.followTags=true | Kept the release tag per Robin and disabled following in this repository | Dry runs offered 0 tags by default and 123 explicitly. The core tag still points to b7a24035. |
+
+## Open issues and risks
+
+| Issue or risk | State | Evidence or confirmation needed |
+| --- | --- | --- |
+| Live scanner integration | Unverified locally | SkillSpector was absent. Tests used a PATH fixture. A real scan needs an available scanner and an isolated test source. |
+| Extra Sand regression | Local only | review/pr8-sand-regression worktree and .spur/run/pr8-review/sand-regression.patch |
+
+## Process and environment improvements
+
+- **branch-only-push** — Enforceable in repository Git config. The default dry run excluded all tags. Unsetting the local override restores inheritance.
+- **sand-scan-regression** — Enforceable in apps/cli/tests/commands/install-scan.test.ts:207. Check CLI exit and JSON across Bot-only and mixed targets. Reverse the saved patch to remove this test.
+
+## Triage
+
+| Applied fix / created task | Bucket | What + verification |
+| --- | --- | --- |
+| Repository push default | Direct | Both local dry runs left the test remote empty. Global setting remains true. |
+| Sand end-to-end test | Inline | The filtered test passed eight assertions but missed aggregate coverage. Full bun run spur-check passed 3,300 tests, 44 pre-checks and 4 post-checks. bun run build passed. |
+
+## Next actions
+
+Include the local regression in the next authorized test change. No tasks filed.
