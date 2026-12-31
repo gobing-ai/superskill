@@ -2,6 +2,7 @@ import { resolve as resolvePath } from 'node:path';
 import { type GrokBotDoctorReport, getEnvVar, inspectGrokBotTarget } from '@gobing-ai/superskill-core';
 import { echo, echoError } from '@gobing-ai/ts-utils';
 import type { Command } from 'commander';
+import { formatScanDoctorRows, listScanDoctorRows } from '../skillspector-scan';
 import { resolveHomeDir } from './install';
 
 function printSlashRegistry(report: GrokBotDoctorReport): void {
@@ -54,18 +55,36 @@ function printHuman(report: GrokBotDoctorReport): void {
     printSlashRegistry(report);
 }
 
+function scanScopeRoots(): string[] {
+    const home = resolveHomeDir();
+    const cwd = process.cwd();
+    return home === cwd ? [home] : [home, cwd];
+}
+
+function printScanDoctor(json: boolean): boolean {
+    const rows = listScanDoctorRows(scanScopeRoots());
+    if (json) {
+        echo(JSON.stringify({ scans: rows }, null, 2));
+    } else {
+        for (const line of formatScanDoctorRows(rows)) echo(line);
+    }
+    return rows.length === 0;
+}
+
 /**
- * Register `superskill doctor` (task 0128 / ADR-036): read-only grok-bot target
- * inspection. Exit 0 = available (or creatable root), 1 = broken catalog/root,
- * 2 = usage error. Other install targets have no doctor; that limit is intentional.
+ * Register `superskill doctor`: SkillSpector scan health for installed plugins,
+ * plus the grok-bot target inspection when `--targets grok-bot` is passed.
+ * Exit 0 = healthy, 1 = scan issues or broken grok-bot catalog/root, 2 = usage error.
  */
 export function registerDoctor(program: Command): void {
     program
         .command('doctor')
-        .description('Read-only health check for the grok-bot install target (other install targets have no doctor)')
+        .description(
+            'Read-only health check: SkillSpector scan status for installed plugins, or grok-bot with --targets grok-bot',
+        )
         .option(
             '--targets <list>',
-            "Required. The only supported value is 'grok-bot' — other install targets have no doctor",
+            "Optional. Pass 'grok-bot' to inspect the grok-bot Sand target. Omit to list SkillSpector scan health for installed plugins",
         )
         .option('--json', 'Emit the doctor report as JSON', false)
         .option(
@@ -107,10 +126,14 @@ export function registerDoctor(program: Command): void {
                 // Let queued stdout writes drain before the process exits.
                 return;
             }
+            if (requested.length === 0) {
+                const healthy = printScanDoctor(options.json === true);
+                process.exit(healthy ? 0 : 1);
+            }
             if (requested.length !== 1 || requested[0] !== 'grok-bot') {
                 echo(
-                    'Error: superskill doctor only inspects the grok-bot target. ' +
-                        'Pass --targets grok-bot. Other install targets have no doctor.',
+                    'Error: superskill doctor --targets only inspects the grok-bot target. ' +
+                        'Pass --targets grok-bot, or omit --targets to list SkillSpector scan health. Other install targets have no doctor.',
                 );
                 process.exit(2);
             }
@@ -124,7 +147,9 @@ export function registerDoctor(program: Command): void {
             } else {
                 printHuman(report);
                 printCapabilities(report);
+                printScanDoctor(false);
             }
-            process.exit(report.available ? 0 : 1);
+            const scansHealthy = listScanDoctorRows(scanScopeRoots()).length === 0;
+            process.exit(report.available && scansHealthy ? 0 : 1);
         });
 }

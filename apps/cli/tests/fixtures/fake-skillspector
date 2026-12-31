@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""PATH stub for SkillSpector. Tests must not require the real scanner."""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+argv = sys.argv[1:]
+log_path = os.environ.get("SKILLSPECTOR_FAKE_LOG")
+if log_path:
+    with open(log_path, "a", encoding="utf-8") as handle:
+        handle.write(json.dumps(argv) + "\n")
+
+sleep_seconds = float(os.environ.get("SKILLSPECTOR_FAKE_SLEEP") or "0")
+if sleep_seconds > 0:
+    time.sleep(sleep_seconds)
+
+
+def flag_value(name: str) -> str | None:
+    if name not in argv:
+        return None
+    index = argv.index(name)
+    if index + 1 >= len(argv):
+        return None
+    return argv[index + 1]
+
+
+command = argv[0] if argv else ""
+if command == "baseline":
+    output = flag_value("-o") or flag_value("--output") or ".skillspector-baseline.yaml"
+    Path(output).parent.mkdir(parents=True, exist_ok=True)
+    reason = flag_value("--reason") or "fake"
+    Path(output).write_text(
+        "\n".join(
+            [
+                "version: 2",
+                'scanner_version: "2.14.0"',
+                "fingerprints: []",
+                "rules: []",
+                f"reason: {reason}",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    raise SystemExit(0)
+
+if command != "scan":
+    sys.stderr.write(f"fake skillspector: unknown command {command}\n")
+    raise SystemExit(2)
+
+json_out = flag_value("--output") or flag_value("-o")
+report = flag_value("--report")
+baseline = flag_value("--baseline") or flag_value("-b")
+shipped = "--use-shipped-baseline" in argv
+plugin_root = argv[1] if len(argv) > 1 else ""
+shipped_file = Path(plugin_root) / ".skillspector-baseline.yaml"
+suppressed = (baseline is not None and Path(baseline).exists()) or (shipped and shipped_file.exists())
+finding = (os.environ.get("SKILLSPECTOR_FAKE_FINDING") or "HIGH").upper()
+
+issues = []
+if not suppressed and finding != "NONE":
+    issues.append(
+        {
+            "id": "FAKE1",
+            "severity": "CRITICAL" if finding == "CRITICAL" else "HIGH",
+            "location": {"file": "skills/a.md", "start_line": 1},
+            "finding": "fake finding",
+        }
+    )
+
+body = {
+    "skill": {
+        "name": "fake",
+        "source": plugin_root,
+        "scanned_at": datetime.now(timezone.utc).isoformat(),
+    },
+    "execution_successful": True,
+    "analysis_completeness": {"coverage_percent": 100, "is_complete": True, "status": "complete"},
+    "risk_assessment": {
+        "score": 100,
+        "severity": issues[0]["severity"] if issues else "LOW",
+        "recommendation": "DO_NOT_INSTALL" if issues else "SAFE",
+        "max_issue_severity": issues[0]["severity"] if issues else "NONE",
+    },
+    "issues": issues,
+    "suppressed": [{"id": "FAKE1", "severity": "CRITICAL" if finding == "CRITICAL" else "HIGH"}] if suppressed else [],
+    "suppressed_count": 1 if suppressed else 0,
+}
+
+payload = json.dumps(body, indent=2) + "\n"
+if json_out:
+    Path(json_out).parent.mkdir(parents=True, exist_ok=True)
+    Path(json_out).write_text(payload, encoding="utf-8")
+else:
+    sys.stdout.write(payload)
+
+if report and report.startswith("sarif="):
+    sarif_path = Path(report[len("sarif=") :])
+    sarif_path.parent.mkdir(parents=True, exist_ok=True)
+    sarif_path.write_text(
+        json.dumps(
+            {
+                "version": "2.1.0",
+                "runs": [
+                    {
+                        "tool": {"driver": {"name": "skillspector", "version": "2.14.0"}},
+                        "results": [
+                            {
+                                "ruleId": issue["id"],
+                                "level": "error",
+                                "properties": {"severity": issue["severity"]},
+                            }
+                            for issue in issues
+                        ],
+                    }
+                ],
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+# Real SkillSpector exits 1 when score > 50 even if we must not gate on score.
+raise SystemExit(1 if body["risk_assessment"]["score"] > 50 else 0)

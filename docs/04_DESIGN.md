@@ -2,10 +2,10 @@
 doc: 04_DESIGN
 owns: "SURFACE — concrete shapes: every CLI command, flag, config key, env var, table, DTO"
 authority: derived
-version: 2.30.0
+version: 2.31.0
 derived_from: [00_ADR, 01_PRD, 02_ROADMAP]
 owner: Robin Min
-updated_at: 2026-12-30
+updated_at: 2026-12-31
 read_before: changing a command, flag, env var, or schema
 edit_rules: 99 §6.5
 sync: [T3]
@@ -90,6 +90,8 @@ visibility and invocation are distinct evidence states.
 superskill install <plugin> [--marketplace <locator>] [--targets <list>] [--no-global] [--materialize <mode>]
     [--plugin-dir <path>] [--bot-provides <requirement>] [--bot-unmet <exclude|degrade>] [--magent <name>] [--list-magents]
     [--marketplace-source <directory|github>] [--dry-run] [--verbose]
+    [--scan] [--scan-llm] [--scan-policy <warn|block>] [--scan-fail-on <critical|high>]
+    [--scan-timeout <seconds>] [--scan-baseline-dir <path>] [--scan-update-baseline]
 
 superskill update [name] [--check] [--json] [--report-only] [--targets <list>] [--marketplace <locator>] [--no-global]
 ```
@@ -98,9 +100,11 @@ Every install prints `Always-on descriptions: <chars> chars across <n> entries (
 when the plugin has model-invocable skills, agents or commands — the description text agents list on
 every turn. Entries with `disable-model-invocation: true` are excluded (`measureAlwaysOnDescriptions`).
 
-`superskill install` exits 0 on success, 1 on failure, and 2 on an invalid flag combination or an MCP
-conflict. On a conflict everything else is installed and recorded, the conflicting entry is left as it
+`superskill install` exits 0 on success, 1 on failure, 2 on an invalid flag combination or an MCP
+conflict, and 3 when `--scan-policy block` refuses the plugin. On a conflict everything else is installed and recorded, the conflicting entry is left as it
 was, and `--dry-run` exits 2 as well. `superskill update` prints the conflict but keeps its own exit contract.
+
+`--scan` is off by default. When set, superskill resolves `skillspector` on PATH (then `<home>/.local/bin`) and scans the marketplace plugin source **before** any target write. The scan always passes `--no-llm` unless `--scan-llm` is set; semantic mode sends plugin file contents to a model. Static mode sends dependency names and versions to OSV.dev; `SKILLSPECTOR_OSV_DB_PATH` is passed through for offline snapshots. Missing `skillspector` prints `uv tool install --python 3.13 skillspector` and continues in warn mode or exits 3 in block mode. `--scan-timeout` defaults to 300 seconds; a timeout records the plugin as unscanned (warn continues, block exits 3). `--scan-policy` defaults to `warn`; `--scan-fail-on` defaults to `critical` and counts only findings SkillSpector's native baseline did not suppress. The 0–100 score is printed and stored, never gated. JSON + SARIF reports write to `<scopeRoot>/.superskill/scans/<plugin>/`. Unchanged plugin content hashes reuse `~/.cache/superskill/scans/`. Local baselines live in `--scan-baseline-dir` (default `<home>/.superskill/scan-baselines/<plugin>.skillspector-baseline.yaml`); `--scan-update-baseline` refreshes that file and implies `--scan`. A shipped `<pluginRoot>/.skillspector-baseline.yaml` is applied only for trusted gobing-ai sources (bundled package, `gobing-ai/*` locator, or the installed package root). Third-party shipped baselines are ignored.
 
 | Input | Shape and precedence |
 | ------- | ---------------------- |
@@ -112,6 +116,13 @@ was, and `--dry-run` exits 2 as well. `superskill update` prints the conflict bu
 | `--plugin-dir <path>` | `--materialize plugin` only: the Cursor-plugin bundle root itself, resolved against the invocation directory (one plugin per directory). No Sand root is resolved or created and no registration handoff is written |
 | `--bot-provides <requirement>` | Repeatable, grok-bot only (task 0162): declares a runtime requirement this Bot provides — `hooks`, `subagents`, `local-fs` or `cli:<name>`. Default is nothing provided. An invalid token, or the flag on any other target set, exits 2 before staging |
 | `--bot-unmet <exclude\|degrade>` | grok-bot only (task 0162), default `exclude`: drop entries needing an unprovided runtime, or `degrade` — keep them with a description suffix and a body notice. Invalid value or a non-grok-bot target exits 2 |
+| `--scan` | Opt-in SkillSpector scan of the plugin source before target writes. Default off; without it install behavior is unchanged |
+| `--scan-llm` | Enable SkillSpector semantic mode. Sends plugin file contents to a model. Requires `--scan` |
+| `--scan-policy <warn\|block>` | Default `warn`. `block` exits 3 on scanner failure, timeout, missing binary, or new findings at `--scan-fail-on` |
+| `--scan-fail-on <critical\|high>` | Default `critical`. Counts only findings not suppressed by the active baseline |
+| `--scan-timeout <seconds>` | Default `300`. Positive integer |
+| `--scan-baseline-dir <path>` | Local reviewed baseline directory. Default `<home>/.superskill/scan-baselines` |
+| `--scan-update-baseline` | Write/refresh the local baseline for this plugin, then scan. Implies `--scan` |
 | `superskill.jsonc` | Project-local JSONC; supports line/block comments and trailing commas |
 | `version` | Literal `1` |
 | `plugins` | `{ name: string, path: string }[]`; matching path is used when `--marketplace` is absent |
@@ -302,12 +313,12 @@ For the `grok-bot` target the mapped staging `skills/` catalog (flat, one direct
   (task 0162 fields are written only when non-default, so pre-0162 receipts stay valid). `superskill update`
   reinstalls with the recorded `provides`/`unmet`.
 - **Summary**: `Installed '<plugin>' to <n> target(s)` counts `grok-bot` when it was requested and the emit succeeded.
-- **Doctor**: `superskill doctor --targets grok-bot [--json]` is a read-only health check of the
+- **Doctor**: omitting `--targets` lists installed plugins whose SkillSpector scan is missing, older than the current plugin-source content hash, or has new CRITICAL/HIGH findings vs the baseline (ADR-049). Exit 0 when none of those rows exist, otherwise 1. `superskill doctor --targets grok-bot [--json]` remains a read-only health check of the
   Sand root + catalog (per-workflow marker/canonical/drift issues). `--report-only` (ADR-044, H24) requires `--targets grok-bot --json` and no `--receipt`; it prints one complete JSON report (the report's `available` field and `issues` carry the health outcome) and exits **0**, while invalid report flag combinations exit 1 with stderr diagnostics. Exit 0 healthy/creatable, 1
   broken, 2 usage. No Sand root resolving is `available` for first install. Other install targets
-  have no doctor (ADR-036). Omitting `--targets` or passing anything else prints
-  `Error: superskill doctor only inspects the grok-bot target. Pass --targets grok-bot. Other install targets have no doctor.`
-  and exits 2. `--help` states the same limit. Probe receipts (task 0160): the optional
+  have no grok-bot-style doctor (ADR-036). Passing `--targets` with anything other than `grok-bot` prints
+  `Error: superskill doctor --targets only inspects the grok-bot target. Pass --targets grok-bot, or omit --targets to list SkillSpector scan health. Other install targets have no doctor.`
+  and exits 2. Probe receipts (task 0160): the optional
   `--receipt <path>` flag points at a Bot-written probe receipt (default
   `<dataRoot>/.superskill/grok-bot/probe/receipt.json`, relative to the invocation dir); receipt
   state never affects `available` or exit codes, it is reported additively (schema version 1 below).
@@ -403,7 +414,7 @@ bundle through a plugin route stays **unverified** until a real-Bot probe receip
 
 | Additional signature | Flags |
 | ---------------------- | ------- |
-| `superskill doctor` | `--targets grok-bot` (required; the only supported value; other install targets have no doctor), `--json`, `--receipt <path>` (Bot-written probe receipt; default `<dataRoot>/.superskill/grok-bot/probe/receipt.json`), `--report-only` (requires `--targets grok-bot --json` and default receipt; prints one complete JSON report and exits 0, negative report-flag misuse exits 1 on stderr) — otherwise exit 0 healthy/creatable, 1 broken/unavailable, 2 usage. Usage error: `Error: superskill doctor only inspects the grok-bot target. Pass --targets grok-bot. Other install targets have no doctor.` (ADR-036, task 0128; receipt, task 0160) |
+| `superskill doctor` | omit `--targets` to list SkillSpector scan health for installed plugins (ADR-049); `--targets grok-bot` inspects the grok-bot Sand target; `--json`, `--receipt <path>` (Bot-written probe receipt; default `<dataRoot>/.superskill/grok-bot/probe/receipt.json`), `--report-only` (requires `--targets grok-bot --json` and default receipt; prints one complete JSON report and exits 0, negative report-flag misuse exits 1 on stderr) — otherwise exit 0 healthy/creatable, 1 broken/unavailable or scan issues, 2 usage. Usage error: `Error: superskill doctor --targets only inspects the grok-bot target. Pass --targets grok-bot, or omit --targets to list SkillSpector scan health. Other install targets have no doctor.` (ADR-036, task 0128; receipt, task 0160; scan listing ADR-049) |
 | `skill package <name>` | `-o, --output <dir>`, `--include-companions` |
 | `skill migrate <sources...>` | `--refine`, `--ingest <file>`, `-t, --target <agent>`, `--margin <n>` |
 | `skill update [names...]` | `-g, --global`, `-y, --yes`, `--json`, `--check` (read-only; exit 0 current/unchecked, 1 stale, 2 unavailable) |
