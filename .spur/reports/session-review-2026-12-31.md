@@ -51,18 +51,20 @@ Include the guard changes in the next authorized release. Reload the shell funct
 
 ## Outcome
 
-[PR #8](https://github.com/gobing-ai/superskill/pull/8) merged at 2c9bf3ba. Its tree matches 38daa361. [Main CI](https://github.com/gobing-ai/superskill/actions/runs/53031139632) passed. The follow-up test remains local.
+[PR #8](https://github.com/gobing-ai/superskill/pull/8) merged at 2c9bf3ba. Its tree matches 38daa361. [Main CI](https://github.com/gobing-ai/superskill/actions/runs/53031139632) passed. The follow-up test is committed locally on main at 5b792a99.
 
 ## Time breakdown
 
-At the verification checkpoint, `spur history timeline --group "1,2,3-4" --json` measured 51:35 elapsed. Independent rounding accounts for one second in the wait column. Recovery time was not separately attributable.
+The first review checkpoint covered 51:35. The final verification checkpoint measured 2:21:27 with `spur history timeline --group "1,2,3-4,5-6,7-8" --json`. The CLI rounds each duration independently. Wait includes idle time between prompts. Recovery time was not separately attributable.
 
 | Stage | Time | Wait | Tool calls | Token | Assessment |
 | --- | ---: | ---: | ---: | --- | --- |
-| Review | 4:40 | 2:40 | 41 | 2.8M / 94k | Eight failing regressions reproduced |
+| Review | 4:40 | 2:40 | 41 | 2.8M / 94k | Eight regressions reproduced |
 | Push and merge | 16:21 | 25:58 | 42 | 4.2M / 32k | Includes GitHub CI watches and checking the concurrent Sand fix |
-| Session fixes | 1:55 | 0:00 | 18 | 2.2M / 19k | Dry-run controls and full gate |
-| Total | 22:56 | 28:39 | 101 | 9.2M / 145k | Operator idle time is separate from work |
+| First review | 2:25 | 1:18:57 | 20 | 2.5M / 23k | Tag dry runs and regression coverage |
+| Local integration | 3:27 | 4:45 | 16 | 2.4M / 12k | Conflict resolution and combined gate |
+| Final review | 2:12 | 0:00 | 15 | 2.3M / 12k | Verified local commits, full gate and real static scan |
+| Total | 29:05 | 1:52:21 | 134 | 14.3M / 173k | 2:21:27 elapsed |
 
 ## Resolved issues
 
@@ -71,14 +73,16 @@ At the verification checkpoint, `spur history timeline --group "1,2,3-4" --json`
 | Invalid scans accepted | Output existence implied success and missing issues counted as clean | Validate staged output before cache promotion | apps/cli/src/skillspector-scan.ts:269,520 at 2c9bf3ba. Eight regression cases failed on f5a55b60 and passed after fixes. |
 | Marketplace trust and preview writes | Raw locator and unconditional scanner invocation | Require resolved provenance and skip scanning during previews | apps/cli/src/commands/install.ts:963–981 and compiled CLI smoke test passed |
 | Incorrect doctor health | Shared target checks, mutable source paths and missing Sand scope | Separate readiness checks and match installed receipts across roots | apps/cli/src/commands/doctor.ts:68 and apps/cli/src/commands/install.ts:981. Merged head passed 3,299 tests. |
+| Merge conflict | Both branches inserted a changelog section at the same location | Preserved both entries verbatim in c3723d2d | CHANGELOG.md:7–24. Both parents are present and git ls-files -u is empty. |
+| Missing mixed-target regression | The concurrent fix covered only unscanned Bot discovery | Committed the full regression on main in 5b792a99 | apps/cli/tests/commands/install-scan.test.ts:207 matches the checked branch at 95698628. The combined gate passed 3,304 tests. |
+| Live scanner verification gap | Local tests used a fixture | Ran the compiled CLI with temporary SkillSpector 2.14.0 on a synthetic plugin | /tmp/pr8-session-final.BhJ12Y/scan.log and retry.log. JSON reported llm_requested=false, 100% coverage and zero findings. SARIF had a run. Reinstall hit cache and doctor returned no rows. |
 | Extra core tag pushed | Inherited push.followTags=true | Kept the release tag per Robin and disabled following in this repository | Dry runs offered 0 tags by default and 123 explicitly. The core tag still points to b7a24035. |
 
 ## Open issues and risks
 
 | Issue or risk | State | Evidence or confirmation needed |
 | --- | --- | --- |
-| Live scanner integration | Unverified locally | SkillSpector was absent. Tests used a PATH fixture. A real scan needs an available scanner and an isolated test source. |
-| Extra Sand regression | Local only | review/pr8-sand-regression worktree and .spur/run/pr8-review/sand-regression.patch |
+| Scope of live test | Synthetic plugin only | Real scanner failure paths and LLM mode were outside this smoke test. |
 
 ## Process and environment improvements
 
@@ -91,7 +95,8 @@ At the verification checkpoint, `spur history timeline --group "1,2,3-4" --json`
 | --- | --- | --- |
 | Repository push default | Direct | Both local dry runs left the test remote empty. Global setting remains true. |
 | Sand end-to-end test | Inline | The filtered test passed eight assertions but missed aggregate coverage. Full bun run spur-check passed 3,300 tests, 44 pre-checks and 4 post-checks. bun run build passed. |
+| Review status | Direct | Verified both changelog sections against their parents, corrected the regression status and ran the real scanner. The final gate and build passed. |
 
 ## Next actions
 
-Include the local regression in the next authorized test change. No tasks filed.
+None. The regression is committed. No tasks filed.
