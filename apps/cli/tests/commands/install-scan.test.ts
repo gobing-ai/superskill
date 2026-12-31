@@ -83,6 +83,7 @@ beforeEach(() => {
     workspace = mkdtempSync(join(tmpdir(), 'superskill-scan-ws-'));
     fakeBin = mkdtempSync(join(tmpdir(), 'superskill-scan-bin-'));
     fakeLog = join(home, 'skillspector.log');
+    remember('SAND_DATA');
     remember('HOME_DIR');
     remember('PATH');
     remember('SKILLSPECTOR_FAKE_LOG');
@@ -104,6 +105,7 @@ beforeEach(() => {
 
 afterEach(() => {
     restoreOutput();
+    restore('SAND_DATA');
     restore('HOME_DIR');
     restore('PATH');
     restore('SKILLSPECTOR_FAKE_LOG');
@@ -200,6 +202,31 @@ describe('superskill install --scan', () => {
             outputRoot: workspace,
         });
         expect(listScanDoctorRows([workspace])[0]?.issue).toBe('stale-hash');
+    });
+
+    it('discovers Bot-only installs and associates Sand receipts with scans across target selections', async () => {
+        installFake(true);
+        setEnvVar('SKILLSPECTOR_FAKE_FINDING', 'NONE');
+        const sand = join(home, 'custom-sand');
+        setEnvVar('SAND_DATA', sand);
+        const options = { marketplacePath: writeMarketplace(workspace), global: true, dryRun: false, verbose: false };
+        const doctor = (expectedExit: number) => {
+            const result = Bun.spawnSync(
+                [process.execPath, join(import.meta.dir, '../../src/index.ts'), 'doctor', '--json'],
+                { cwd: workspace, env: { HOME: home, HOME_DIR: home, SAND_DATA: sand } },
+            );
+            expect(result.exitCode).toBe(expectedExit);
+            return JSON.parse(result.stdout.toString()).scans;
+        };
+        await executeInstall('demo', ['grok-bot'], options);
+        expect(doctor(1)).toMatchObject([{ plugin: 'demo', issue: 'unscanned' }]);
+        await executeInstall('demo', ['grok-bot'], { ...options, scan: block });
+        expect(doctor(0)).toEqual([]);
+        expect(listScanDoctorRows([sand])).toEqual([]);
+        writeFileSync(join(workspace, 'plugins', 'demo', 'extra.md'), 'changed');
+        await executeInstall('demo', ['grok-bot', 'codex'], { ...options, scan: block });
+        expect(listScanDoctorRows([home, sand])).toEqual([]);
+        expect(doctor(0)).toEqual([]);
     });
 
     it('registers the scan flags and documents the defaults', () => {
