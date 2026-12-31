@@ -4,6 +4,13 @@ All notable changes to `@gobing-ai/superskill` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.4.12] - 2026-12-30
+
+### Changed
+
+- Rename the canonical staging directory from `.rulesync` to `.superskill-stage`, with the mapper and target-input APIs renamed to match (d9a1d0c3)
+  <!-- src: packages/core/src/content/paths.ts:7 · confidence: HIGH -->
+
 ## [0.4.11] - 2026-12-30
 
 ### Added
