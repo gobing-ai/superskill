@@ -4,6 +4,18 @@ All notable changes to `@gobing-ai/superskill` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.4.15] - 2026-12-31
+
+### Added
+
+- `superskill mcp install --adopt` binds matching external Codex and OpenCode entries without taking ownership (2499b19c)
+  <!-- src: packages/core/src/mcp/install.ts:423 · confidence: HIGH -->
+
+### Fixed
+
+- Uninstalling an adopted registration detaches it even after launch settings change, and adoption previews no longer write ownership (3cc5cacf)
+  <!-- src: packages/core/src/mcp/ownership.ts:214 · confidence: HIGH -->
+
 ## [0.4.14] - 2026-12-31
 
 ### Changed
